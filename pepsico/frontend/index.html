@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a1d53" />
+    <meta name="description" content="Ashirwad Enterprises — Authorized PepsiCo Distributor. Order, track, and manage your PepsiCo product deliveries online." />
+    <meta name="robots" content="index, follow" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Ashirwad Enterprises" />
+    <meta property="og:description" content="Authorized PepsiCo distributor — fast delivery, easy ordering, real-time tracking." />
+    <meta property="og:image" content="/ashirwad_logo.png" />
+
+    <title>Ashirwad Enterprises</title>
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/png" href="/ashirwad_logo.png" />
+    <link rel="apple-touch-icon" href="/ashirwad_logo.png" />
+
+    <!-- DNS prefetch for external services -->
+    <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
+    <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
+
+    <!-- Preconnect to font origins -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+
+    <!-- Google Fonts: Inter — non-render-blocking -->
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
+    </noscript>
+
+
+    <!-- Minimal critical styles — NO blue skeleton that could get stuck -->
+    <style>
+      *,::before,::after{box-sizing:border-box;margin:0;padding:0}
+      :root{
+        --brand-navy:#0a1d53;
+        --brand-saffron:#f97316;
+        --brand-green:#16a34a;
+        --brand-amber:#f59e0b;
+        font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+      }
+      html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+      body{
+        background:#f8fafc;
+        color:#0f172a;
+        min-height:100vh;
+        overflow-x:hidden;
+        font-synthesis:none;
+        text-rendering:optimizeLegibility;
+        -webkit-font-smoothing:antialiased;
+      }
+      #root{min-height:100vh}
+    </style>
+
+    <!-- Restore Brand Video Palette & Footer Gradient before paint for zero-flash refresh -->
+    <script>
+      (function() {
+        try {
+          var bg = localStorage.getItem('app_brand_footer_bg');
+          if (bg) {
+            document.documentElement.style.setProperty('--brand-footer-bg', bg);
+            document.documentElement.style.setProperty('--brand-gradient-night', bg);
+          }
+          var pal = localStorage.getItem('app_brand_palette');
+          if (pal) {
+            var p = JSON.parse(pal);
+            if (p.saffron) document.documentElement.style.setProperty('--brand-saffron', p.saffron);
+            if (p.green) document.documentElement.style.setProperty('--brand-green', p.green);
+            if (p.navy) document.documentElement.style.setProperty('--brand-navy', p.navy);
+            if (p.accent) document.documentElement.style.setProperty('--brand-accent', p.accent);
+            if (p.gradient) document.documentElement.style.setProperty('--brand-gradient', p.gradient);
+            if (p.gradientSoft) document.documentElement.style.setProperty('--brand-gradient-soft', p.gradientSoft);
+          }
+        } catch(e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

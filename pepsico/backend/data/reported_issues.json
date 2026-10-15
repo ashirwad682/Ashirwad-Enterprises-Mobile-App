@@ -1,0 +1,17 @@
+[
+  {
+    "id": "issue_1787765128548",
+    "error_id": "ERR-FBDEE8",
+    "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+    "user_email": "ashirwad682@gmail.com",
+    "issue_summary": "Testing diagnostics capture",
+    "details": "Diagnostic test",
+    "browser": "Google Chrome",
+    "operating_system": "macOS",
+    "app_version": "v2.8.4-production",
+    "current_page": "/dashboard/settings#support",
+    "screen_resolution": "1440 × 900",
+    "status": "Open",
+    "created_at": "2026-08-26T17:25:28.548Z"
+  }
+]

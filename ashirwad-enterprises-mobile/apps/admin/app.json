@@ -1,0 +1,50 @@
+{
+  "expo": {
+    "name": "Ashirwad Enterprises Admin",
+    "slug": "ashirwad-enterprises-admin",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0a1d53"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ashirwadenterprises.admin"
+    },
+    "web": {
+      "favicon": "./assets/icon.png",
+      "bundler": "metro"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0a1d53"
+      },
+      "package": "com.ashirwadenterprises.admin",
+      "compileSdkVersion": 36,
+      "targetSdkVersion": 36,
+      "permissions": [
+        "CAMERA",
+        "INTERNET"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36
+          },
+          "ios": {
+            "deploymentTarget": "18.6"
+          }
+        }
+      ]
+    ]
+  }
+}

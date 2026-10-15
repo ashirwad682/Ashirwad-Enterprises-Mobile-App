@@ -1,0 +1,28 @@
+{
+  "name": "@ashirwad/app-manager",
+  "version": "1.0.0",
+  "main": "App.tsx",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios"
+  },
+  "dependencies": {
+    "@ashirwad/api": "1.0.0",
+    "@ashirwad/auth": "1.0.0",
+    "@ashirwad/theme": "1.0.0",
+    "@ashirwad/types": "1.0.0",
+    "@ashirwad/ui": "1.0.0",
+    "@ashirwad/utils": "1.0.0",
+    "expo": "~51.0.0",
+    "expo-application": "~5.9.1",
+    "expo-build-properties": "~0.12.5",
+    "expo-device": "~6.0.2",
+    "expo-local-authentication": "~14.0.1",
+    "expo-secure-store": "~13.0.2",
+    "expo-status-bar": "~1.12.1",
+    "react": "18.2.0",
+    "react-native": "0.74.5"
+  },
+  "private": true
+}

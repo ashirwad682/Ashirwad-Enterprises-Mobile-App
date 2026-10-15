@@ -1,0 +1,32 @@
+{
+  "name": "ashirwad-enterprises-backend",
+  "version": "1.0.0",
+  "description": "Full-stack PepsiCo Distributor Platform — Express API + React frontend",
+  "main": "index.js",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "build": "cd backend && npm install && cd ../frontend && npm install && npm run build && cd ..",
+    "start": "node index.js",
+    "dev": "node index.js",
+    "install-all": "npm install && cd backend && npm install && cd ../frontend && npm install"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.39.7",
+    "axios": "^1.13.5",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.1",
+    "express": "^4.19.2",
+    "handlebars": "^4.7.7",
+    "multer": "^2.0.2",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^7.0.12",
+    "pdfkit": "^0.13.0",
+    "razorpay": "^2.9.6",
+    "web-push": "^3.6.7",
+    "ws": "^8.21.0"
+  }
+}

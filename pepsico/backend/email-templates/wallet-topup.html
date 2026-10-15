@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Wallet Top-Up Successful</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f0f4f8; font-family: 'Segoe UI', Arial, sans-serif; }
+    .wrapper { max-width: 600px; margin: 32px auto; background: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 8px 40px rgba(0,0,0,0.10); }
+    .header { background: linear-gradient(135deg, #004b93 0%, #1a6abf 50%, #c8102e 100%); padding: 40px 32px 32px; text-align: center; }
+    .header-icon { width: 70px; height: 70px; border-radius: 50%; background: rgba(255,255,255,0.15); border: 3px solid rgba(255,255,255,0.35); display: inline-flex; align-items: center; justify-content: center; font-size: 32px; margin-bottom: 16px; }
+    .header h1 { color: #ffffff; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 4px; }
+    .header p { color: rgba(255,255,255,0.80); font-size: 14px; font-weight: 500; }
+    .body { padding: 36px 32px; }
+    .greeting { font-size: 16px; font-weight: 600; color: #0f172a; margin-bottom: 8px; }
+    .intro { font-size: 14px; color: #475569; line-height: 1.7; margin-bottom: 28px; }
+    .amount-card { background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); border: 1.5px solid #bae6fd; border-radius: 16px; padding: 24px; text-align: center; margin-bottom: 28px; }
+    .amount-label { font-size: 12px; font-weight: 700; color: #0369a1; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; }
+    .amount-value { font-size: 42px; font-weight: 900; color: #004b93; letter-spacing: -1px; }
+    .amount-sub { font-size: 13px; color: #64748b; margin-top: 6px; font-weight: 500; }
+    .details-table { width: 100%; border-collapse: collapse; margin-bottom: 28px; }
+    .details-table tr { border-bottom: 1px solid #f1f5f9; }
+    .details-table tr:last-child { border-bottom: none; }
+    .details-table td { padding: 12px 4px; font-size: 13px; }
+    .details-table td:first-child { color: #64748b; font-weight: 600; width: 45%; }
+    .details-table td:last-child { color: #0f172a; font-weight: 700; text-align: right; font-family: monospace; }
+    .status-badge { display: inline-block; background: #dcfce7; color: #15803d; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; }
+    .new-balance-row td:last-child { color: #004b93; font-size: 16px; }
+    .info-box { background: #fffbeb; border: 1px solid #fef3c7; border-radius: 12px; padding: 14px 18px; margin-bottom: 28px; font-size: 13px; color: #92400e; line-height: 1.6; }
+    .info-box strong { font-weight: 700; }
+    .cta { text-align: center; margin-bottom: 28px; }
+    .cta a { display: inline-block; background: linear-gradient(135deg, #004b93, #c8102e); color: #ffffff; padding: 14px 36px; border-radius: 50px; font-size: 14px; font-weight: 800; text-decoration: none; letter-spacing: 0.02em; box-shadow: 0 4px 16px rgba(0,75,147,0.3); }
+    .divider { border: none; border-top: 1px solid #f1f5f9; margin: 0 0 24px; }
+    .razorpay-badge { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 24px; }
+    .razorpay-badge span { font-size: 12px; color: #64748b; font-weight: 600; }
+    .footer { background: #f8fafc; border-top: 1px solid #f1f5f9; padding: 24px 32px; text-align: center; }
+    .footer p { font-size: 12px; color: #94a3b8; line-height: 1.7; }
+    .footer a { color: #004b93; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <!-- Header -->
+    <div class="header">
+      <div class="header-icon">✅</div>
+      <h1>Wallet Top-Up Successful!</h1>
+      <p>Payment received & credited to your Ashirwad Pay wallet</p>
+    </div>
+
+    <!-- Body -->
+    <div class="body">
+      <div class="greeting">Hello {{userName}},</div>
+      <div class="intro">
+        Great news! Your Razorpay payment was verified and the amount has been successfully credited to your <strong>Ashirwad Pay</strong> digital wallet. You can now use this balance for all future orders on our platform.
+      </div>
+
+      <!-- Amount Card -->
+      <div class="amount-card">
+        <div class="amount-label">💳 Amount Added to Wallet</div>
+        <div class="amount-value">₹{{amountFormatted}}</div>
+        <div class="amount-sub">Credited instantly · {{transactionDate}}</div>
+      </div>
+
+      <!-- Transaction Details -->
+      <table class="details-table">
+        <tr>
+          <td>Status</td>
+          <td><span class="status-badge">✓ Success</span></td>
+        </tr>
+        <tr>
+          <td>Transaction ID</td>
+          <td>{{paymentId}}</td>
+        </tr>
+        <tr>
+          <td>Razorpay Order ID</td>
+          <td>{{orderId}}</td>
+        </tr>
+        <tr>
+          <td>Payment Method</td>
+          <td>Razorpay · Online Payment</td>
+        </tr>
+        <tr>
+          <td>Amount Credited</td>
+          <td>₹{{amountFormatted}}</td>
+        </tr>
+        <tr class="new-balance-row">
+          <td>New Wallet Balance</td>
+          <td>₹{{newBalance}}</td>
+        </tr>
+        <tr>
+          <td>Date & Time</td>
+          <td>{{transactionDate}}</td>
+        </tr>
+      </table>
+
+      <!-- Info Box -->
+      <div class="info-box">
+        💡 <strong>Your wallet balance</strong> is automatically applied at checkout. You can use this balance to pay for any order on {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}} {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}} Platform.
+      </div>
+
+      <!-- CTA -->
+      <div class="cta">
+        <a href="https://pepsico-frontend.vercel.app/dashboard/wallet">View My Wallet →</a>
+      </div>
+
+      <hr class="divider"/>
+
+      <!-- Razorpay trust badge -->
+      <div class="razorpay-badge">
+        <span>🔐 Secured by Razorpay · 256-bit SSL Encryption · PCI DSS Compliant</span>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <p>
+        This email was sent by <strong>{{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}</strong> — {{#if authorizedTitle}}{{authorizedTitle}}{{else}}Authorized Distributor{{/if}}.<br/>
+        If you did not initiate this top-up, please <a href="mailto:{{supportEmail}}">contact support immediately</a>.<br/><br/>
+        © 2026 {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}. All rights reserved.
+      </p>
+    </div>
+  </div>
+</body>
+</html>

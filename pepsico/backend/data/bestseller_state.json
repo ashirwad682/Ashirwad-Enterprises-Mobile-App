@@ -1,0 +1,11 @@
+{
+  "config": {
+    "badgeValidityHours": 24,
+    "recalculationIntervalMs": 60000,
+    "rollingWindowHours": 24,
+    "minQuantityThreshold": 1000,
+    "topN": 5
+  },
+  "lastEvaluatedAt": "2026-10-15T06:45:19.435Z",
+  "activeBestSellers": {}
+}

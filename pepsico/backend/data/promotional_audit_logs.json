@@ -1,0 +1,103 @@
+[
+  {
+    "id": "166ef874-367c-4f89-9114-552a0b155bbc",
+    "admin_id": "admin",
+    "promotion_id": "ade76428-b130-40a2-b9f9-951196bc982e",
+    "action": "PUBLISHED",
+    "details": {
+      "template_name": "Ashirwad Enterprises Dussehra Light Festival 2026",
+      "slug": "ashirwad-enterprises-dussehra-light-festival--2C2193",
+      "version": 1
+    },
+    "created_at": "2026-09-20T15:55:27.552Z"
+  },
+  {
+    "id": "8649b146-6657-48ac-8a94-a0eb7ce5b6d4",
+    "admin_id": "admin",
+    "promotion_id": "ade76428-b130-40a2-b9f9-951196bc982e",
+    "action": "UPDATED",
+    "details": {
+      "template_name": "Ashirwad Enterprises Dussehra Light Festival 2026"
+    },
+    "created_at": "2026-09-20T15:55:26.886Z"
+  },
+  {
+    "id": "2076cb20-c858-4dff-9b14-c7d975f9ed85",
+    "admin_id": "admin",
+    "promotion_id": "b8c543d2-d643-4a63-8811-22e49bf287e9",
+    "action": "CREATED_VERSION",
+    "details": {
+      "version": 2,
+      "parent_id": "ade76428-b130-40a2-b9f9-951196bc982e",
+      "template_name": "Ashirwad Enterprises Dussehra Light Festival 2026"
+    },
+    "created_at": "2026-09-20T15:55:22.752Z"
+  },
+  {
+    "id": "f000feb1-cd00-41b5-a0e8-f385793aa7a1",
+    "admin_id": "admin",
+    "promotion_id": "ade76428-b130-40a2-b9f9-951196bc982e",
+    "action": "PUBLISHED",
+    "details": {
+      "template_name": "Ashirwad Enterprises Dussehra Light Festival 2026",
+      "slug": "ashirwad-enterprises-dussehra-light-festival--2C2193",
+      "version": 1
+    },
+    "created_at": "2026-09-20T14:02:18.485Z"
+  },
+  {
+    "id": "ca28a8f2-5323-4906-8a85-a7547fa866f1",
+    "admin_id": "admin",
+    "promotion_id": "ade76428-b130-40a2-b9f9-951196bc982e",
+    "action": "UPDATED",
+    "details": {
+      "template_name": "Ashirwad Enterprises Dussehra Light Festival 2026"
+    },
+    "created_at": "2026-09-20T14:02:17.625Z"
+  },
+  {
+    "id": "20d9b327-e854-4f0a-b7e3-236d0c958cca",
+    "admin_id": "admin",
+    "promotion_id": "ade76428-b130-40a2-b9f9-951196bc982e",
+    "action": "PUBLISHED",
+    "details": {
+      "template_name": "Ashirwad Enterprises Dussehra Light Festival 2026",
+      "slug": "ashirwad-enterprises-dussehra-light-festival--2C2193",
+      "version": 1
+    },
+    "created_at": "2026-09-20T14:00:12.987Z"
+  },
+  {
+    "id": "0587353f-b75d-4fe1-9d1c-068ad8e8aeac",
+    "admin_id": "admin",
+    "promotion_id": "ade76428-b130-40a2-b9f9-951196bc982e",
+    "action": "CREATED",
+    "details": {
+      "template_name": "Ashirwad Enterprises Dussehra Light Festival 2026",
+      "slug": "ashirwad-enterprises-dussehra-light-festival--2C2193"
+    },
+    "created_at": "2026-09-20T14:00:10.959Z"
+  },
+  {
+    "id": "a5321147-da43-43a1-a091-b2f25625a6d7",
+    "admin_id": "admin",
+    "promotion_id": "22f5e216-3996-4552-b0d4-48e5ecfe2402",
+    "action": "PUBLISHED",
+    "details": {
+      "template_name": "Diwali Festive Dhamaka 2026",
+      "slug": "diwali-festive-dhamaka-2026-FEST9",
+      "version": 1
+    },
+    "created_at": "2026-09-20T13:40:57.938Z"
+  },
+  {
+    "id": "bd4cfaf2-5655-486b-b6e4-310a8f867512",
+    "admin_id": "admin",
+    "promotion_id": "22f5e216-3996-4552-b0d4-48e5ecfe2402",
+    "action": "UPDATED",
+    "details": {
+      "template_name": "Diwali Festive Dhamaka 2026"
+    },
+    "created_at": "2026-09-20T13:40:55.654Z"
+  }
+]

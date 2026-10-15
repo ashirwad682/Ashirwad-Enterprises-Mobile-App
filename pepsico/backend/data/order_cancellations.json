@@ -1,0 +1,14 @@
+{
+  "9f9e8016-3f42-4b65-9014-ef877e6e5f48": {
+    "orderId": "9f9e8016-3f42-4b65-9014-ef877e6e5f48",
+    "reason": "Requested by User, Cancelled by AI Chat Assistant",
+    "cancelled_by": "AI Chat Assistant",
+    "cancelled_at": "2026-08-19T05:29:33.709Z"
+  },
+  "78caf3a6-f9ba-42f1-98a1-0b71a8404d47": {
+    "orderId": "78caf3a6-f9ba-42f1-98a1-0b71a8404d47",
+    "reason": "Requested by User, Cancelled by AI Chat Assistant",
+    "cancelled_by": "AI Chat Assistant",
+    "cancelled_at": "2026-08-21T13:00:43.458Z"
+  }
+}

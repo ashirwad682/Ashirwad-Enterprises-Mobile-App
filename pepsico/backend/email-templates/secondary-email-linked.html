@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Secondary Gmail Linked - Security Notice</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #334155;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrapper {
+      max-width: 600px;
+      margin: 32px auto;
+      background: #ffffff;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      border: 1px solid #e2e8f0;
+    }
+    .header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #0369a1 100%);
+      padding: 40px 32px 36px;
+      text-align: center;
+      position: relative;
+    }
+    .header-badge {
+      display: inline-block;
+      background: rgba(14, 165, 233, 0.2);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #7dd3fc;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 5px 14px;
+      border-radius: 9999px;
+      margin-bottom: 16px;
+    }
+    .header-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.1);
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 30px;
+      margin-bottom: 14px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    }
+    .header h1 {
+      color: #ffffff;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+    .header p {
+      color: #94a3b8;
+      font-size: 13.5px;
+      max-width: 440px;
+      margin: 0 auto;
+    }
+    .body-content {
+      padding: 32px 32px 28px;
+    }
+    .greeting {
+      font-size: 16px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 12px;
+    }
+    .lead-text {
+      font-size: 14px;
+      color: #475569;
+      margin-bottom: 22px;
+      line-height: 1.6;
+    }
+    .details-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 24px;
+    }
+    .details-card-title {
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #0369a1;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .detail-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 0;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 13px;
+    }
+    .detail-row:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+    .detail-label {
+      color: #64748b;
+      font-weight: 600;
+    }
+    .detail-value {
+      color: #0f172a;
+      font-weight: 700;
+      text-align: right;
+    }
+    .badge-primary {
+      background: #dcfce7;
+      color: #15803d;
+      border: 1px solid #86efac;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .badge-secondary {
+      background: #e0f2fe;
+      color: #0369a1;
+      border: 1px solid #bae6fd;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .info-box {
+      background: #f0f9ff;
+      border: 1.5px solid #bae6fd;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 24px;
+    }
+    .info-box-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #0369a1;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .info-box-text {
+      font-size: 12.5px;
+      color: #0c4a6e;
+      line-height: 1.5;
+    }
+    .security-notice {
+      background: #fffbeb;
+      border: 1.5px solid #fde68a;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 24px;
+    }
+    .security-notice-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #92400e;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .security-notice-text {
+      font-size: 12.5px;
+      color: #78350f;
+      line-height: 1.5;
+    }
+    .cta-container {
+      text-align: center;
+      margin: 28px 0 16px;
+    }
+    .btn-action {
+      display: inline-block;
+      background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+      color: #ffffff !important;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 700;
+      padding: 12px 28px;
+      border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(2, 132, 199, 0.3);
+    }
+    .footer {
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      padding: 24px 32px;
+      text-align: center;
+      font-size: 12px;
+      color: #94a3b8;
+      line-height: 1.6;
+    }
+    .footer a {
+      color: #0284c7;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <!-- Header -->
+    <div class="header">
+      <div class="header-badge">Security & Identity Update</div>
+      <div class="header-icon">🛡️</div>
+      <h1>Secondary Email Linked Successfully</h1>
+      <p>A verified secondary Gmail address has been connected to your {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}} account.</p>
+    </div>
+
+    <!-- Body -->
+    <div class="body-content">
+      <div class="greeting">Hello, {{userName}}</div>
+      <p class="lead-text">
+        This is an official security confirmation from <strong>{{companyName}}</strong>. A new secondary email has been successfully verified via OTP and connected to your distributor profile.
+      </p>
+
+      <!-- Account & Email Details Table -->
+      <div class="details-card">
+        <div class="details-card-title">📋 Connected Email Details</div>
+        
+        <div class="detail-row">
+          <span class="detail-label">Primary Account Email:</span>
+          <span class="detail-value">
+            {{primaryEmail}} <span class="badge-primary">PRIMARY</span>
+          </span>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">Connected Secondary Email:</span>
+          <span class="detail-value">
+            {{secondaryEmail}} <span class="badge-secondary">VERIFIED</span>
+          </span>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">Assigned Role / Label:</span>
+          <span class="detail-value">{{tag}}</span>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">Verification Status:</span>
+          <span class="detail-value" style="color: #16a34a;">✅ Verified via OTP</span>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">Timestamp (IST):</span>
+          <span class="detail-value">{{connectedAt}}</span>
+        </div>
+
+        {{#if ipAddress}}
+        <div class="detail-row">
+          <span class="detail-label">IP Address:</span>
+          <span class="detail-value">{{ipAddress}}</span>
+        </div>
+        {{/if}}
+      </div>
+
+      <!-- Feature Permissions Box -->
+      <div class="info-box">
+        <div class="info-box-title">⚙️ Active Multi-Email Capabilities</div>
+        <div class="info-box-text">
+          • Duplicate PDF invoices & order confirmations can be dispatched to both emails.<br/>
+          • Real-time shipment dispatch alerts and OTPs are accessible on both emails.<br/>
+          • Master security authority and password reset permissions remain strictly controlled by your <strong>Primary Email</strong> ({{primaryEmail}}).
+        </div>
+      </div>
+
+      <!-- Security Advisory Notice -->
+      <div class="security-notice">
+        <div class="security-notice-title">⚠️ Didn't authorize this secondary email?</div>
+        <div class="security-notice-text">
+          If you did not initiate or approve adding <strong>{{secondaryEmail}}</strong>, please log into your account settings immediately and remove this secondary email, or change your account password.
+        </div>
+      </div>
+
+      <div class="cta-container">
+        <a href="http://localhost:5173/dashboard/settings#connected_accounts" class="btn-action">
+          Manage Connected Accounts in Settings →
+        </a>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <p><strong>{{companyName}}</strong> — {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}}</p>
+      <p>Contact Support: <a href="mailto:{{supportEmail}}">{{supportEmail}}</a> | Phone: {{supportPhone}}</p>
+      <p style="margin-top: 8px; font-size: 11px; color: #cbd5e1;">This is an automated transactional security notification regarding your distributor profile.</p>
+    </div>
+  </div>
+</body>
+</html>

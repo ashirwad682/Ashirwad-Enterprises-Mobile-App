@@ -1,0 +1,66 @@
+{
+  "d75742a9-ab01-434f-ae7e-ed664f39966d": [
+    {
+      "id": "SUB-D75742A9-01",
+      "cycleNumber": 1,
+      "plan": "PepsiCo B2B VIP Annual Partner",
+      "amount": 999,
+      "invoiceNo": "PEP-INV-D59A27",
+      "membershipId": "MEM-E32C53",
+      "startDate": "2026-10-05T03:20:25.064Z",
+      "scheduledExpiryDate": "2027-10-04T18:30:00.000Z",
+      "endDate": null,
+      "status": "ACTIVE",
+      "terminationType": "ACTIVE",
+      "cancellationReason": null,
+      "createdAt": "2026-10-05T03:20:25.064Z"
+    }
+  ],
+  "3d85319d-1ec5-48fa-8797-cfe7771b2a84": [
+    {
+      "id": "SUB-3D85319D-01",
+      "cycleNumber": 1,
+      "plan": "PepsiCo B2B VIP Annual Partner",
+      "amount": 999,
+      "invoiceNo": "PEP-INV-B6C922",
+      "membershipId": "MEM-AD68D6",
+      "startDate": "2026-08-23T10:02:53.785Z",
+      "scheduledExpiryDate": "2027-08-22T18:30:00.000Z",
+      "endDate": "2026-08-23T10:19:35.477Z",
+      "status": "USER_CANCELLED",
+      "terminationType": "USER_CANCELLED",
+      "cancellationReason": "Cancelled before 1-Year expiry by user via Email OTP verification",
+      "createdAt": "2026-08-23T10:14:49.086Z"
+    },
+    {
+      "id": "SUB-3D85319D-02",
+      "cycleNumber": 2,
+      "plan": "PepsiCo B2B VIP Annual Partner",
+      "amount": 999,
+      "invoiceNo": "PEP-INV-72D543",
+      "membershipId": "MEM-D9A2DE",
+      "startDate": "2026-08-23T10:28:27.435Z",
+      "scheduledExpiryDate": "2027-08-22T18:30:00.000Z",
+      "endDate": "2026-08-23T10:36:09.642Z",
+      "status": "USER_CANCELLED",
+      "terminationType": "USER_CANCELLED",
+      "cancellationReason": "Cancelled before 1-Year expiry by user via Email OTP verification",
+      "createdAt": "2026-08-23T10:28:28.465Z"
+    },
+    {
+      "id": "SUB-3D85319D-03",
+      "cycleNumber": 3,
+      "plan": "PepsiCo B2B VIP Annual Partner",
+      "amount": 999,
+      "invoiceNo": "PEP-INV-1E946B",
+      "membershipId": "MEM-CF6C10",
+      "startDate": "2026-08-23T10:38:09.000Z",
+      "scheduledExpiryDate": "2027-08-22T18:30:00.000Z",
+      "endDate": null,
+      "status": "ACTIVE",
+      "terminationType": "ACTIVE",
+      "cancellationReason": null,
+      "createdAt": "2026-08-23T10:38:19.698Z"
+    }
+  ]
+}

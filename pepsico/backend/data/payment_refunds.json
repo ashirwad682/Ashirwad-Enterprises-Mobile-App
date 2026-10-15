@@ -1,0 +1,30 @@
+[
+  {
+    "id": "ref_TIlsVsaz6KIbI5",
+    "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+    "order_id": null,
+    "order_number": null,
+    "razorpay_payment_id": "pay_TIlsLCMNHZWg9o",
+    "razorpay_order_id": "order_TIls94n4qKlw4K",
+    "razorpay_refund_id": "rfnd_TIlsVsaz6KIbI5",
+    "amount": 5355.00,
+    "payment_amount": 5355.00,
+    "refund_amount": 5355.00,
+    "reason": "SERVER_EXCEPTION_DURING_ORDER",
+    "failure_details": {
+      "exception": "SERVER_EXCEPTION_DURING_ORDER",
+      "stage": "order_confirmation",
+      "gateway": "Razorpay"
+    },
+    "failure_reason": "Your payment was received, but the order could not be confirmed (SERVER_EXCEPTION_DURING_ORDER). Auto-refund initiated to your source account.",
+    "refund_status": "initiated",
+    "status": "Refund Initiated",
+    "expected_timeline": "Typically 3–5 working days",
+    "customer_name": "ASHIRWAD KUMAR",
+    "customer_email": "ashirwad.work@gmail.com",
+    "bank_reference_no": null,
+    "notes": "Payment received & verified. Auto-refund initiated to original payment method.",
+    "created_at": "2026-10-09T09:45:12.000Z",
+    "updated_at": "2026-10-09T09:45:12.000Z"
+  }
+]

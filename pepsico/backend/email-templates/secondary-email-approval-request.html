@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Security Authorization: Approve Secondary Email Connection</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #334155;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrapper {
+      max-width: 600px;
+      margin: 32px auto;
+      background: #ffffff;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      border: 1px solid #e2e8f0;
+    }
+    .header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #b45309 100%);
+      padding: 40px 32px 36px;
+      text-align: center;
+      position: relative;
+    }
+    .header-badge {
+      display: inline-block;
+      background: rgba(245, 158, 11, 0.2);
+      border: 1px solid rgba(251, 191, 36, 0.4);
+      color: #fde68a;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 5px 14px;
+      border-radius: 9999px;
+      margin-bottom: 16px;
+    }
+    .header-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.1);
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 30px;
+      margin-bottom: 14px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    }
+    .header h1 {
+      color: #ffffff;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+    .header p {
+      color: #cbd5e1;
+      font-size: 13.5px;
+      max-width: 440px;
+      margin: 0 auto;
+    }
+    .body-content {
+      padding: 32px 32px 28px;
+    }
+    .greeting {
+      font-size: 16px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 12px;
+    }
+    .lead-text {
+      font-size: 14px;
+      color: #475569;
+      margin-bottom: 22px;
+      line-height: 1.6;
+    }
+    .details-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 24px;
+    }
+    .details-card-title {
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #b45309;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .detail-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 0;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 13px;
+    }
+    .detail-row:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+    .detail-label {
+      color: #64748b;
+      font-weight: 600;
+    }
+    .detail-value {
+      color: #0f172a;
+      font-weight: 700;
+      text-align: right;
+    }
+    .badge-primary {
+      background: #dcfce7;
+      color: #15803d;
+      border: 1px solid #86efac;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .badge-pending {
+      background: #fef3c7;
+      color: #b45309;
+      border: 1px solid #fde68a;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .info-box {
+      background: #f0fdf4;
+      border: 1.5px solid #bbf7d0;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 24px;
+    }
+    .info-box-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #15803d;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .info-box-text {
+      font-size: 12.5px;
+      color: #166534;
+      line-height: 1.5;
+    }
+    .actions-box {
+      background: #ffffff;
+      border: 1.5px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 24px 20px;
+      text-align: center;
+      margin-bottom: 24px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
+    }
+    .btn-approve {
+      display: inline-block;
+      background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+      color: #ffffff !important;
+      text-decoration: none;
+      font-size: 15px;
+      font-weight: 800;
+      padding: 14px 34px;
+      border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(22, 163, 74, 0.35);
+      margin-bottom: 12px;
+    }
+    .btn-reject {
+      display: inline-block;
+      color: #dc2626 !important;
+      text-decoration: underline;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 12px;
+    }
+    .security-notice {
+      background: #fffbeb;
+      border: 1.5px solid #fde68a;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+    .security-notice-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #92400e;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .security-notice-text {
+      font-size: 12.5px;
+      color: #78350f;
+      line-height: 1.5;
+    }
+    .footer {
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      padding: 24px 32px;
+      text-align: center;
+      font-size: 12px;
+      color: #94a3b8;
+      line-height: 1.6;
+    }
+    .footer a {
+      color: #0284c7;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <!-- Header -->
+    <div class="header">
+      <div class="header-badge">Master Primary Authorization</div>
+      <div class="header-icon">🔐</div>
+      <h1>Approval Required: Connect Secondary Gmail</h1>
+      <p>A request to link a verified secondary email requires your primary authorization.</p>
+    </div>
+
+    <!-- Body -->
+    <div class="body-content">
+      <div class="greeting">Hello, {{userName}}</div>
+      <p class="lead-text">
+        A request has been initiated to link a secondary email address to your {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}} account. The secondary address has verified 6-digit OTP ownership and is now awaiting your <strong>Master Primary Authorization</strong> to become active.
+      </p>
+
+      <!-- Details Card -->
+      <div class="details-card">
+        <div class="details-card-title">📋 Connection Request Details</div>
+        
+        <div class="detail-row">
+          <span class="detail-label">Master Primary Account:</span>
+          <span class="detail-value">
+            {{primaryEmail}} <span class="badge-primary">PRIMARY</span>
+          </span>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">Requested Secondary Email:</span>
+          <span class="detail-value">
+            {{secondaryEmail}} <span class="badge-pending">AWAITING APPROVAL</span>
+          </span>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">Assigned Role / Label:</span>
+          <span class="detail-value">{{tag}}</span>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">OTP Ownership:</span>
+          <span class="detail-value" style="color: #16a34a;">✅ Verified by Secondary Mailbox</span>
+        </div>
+
+        <div class="detail-row">
+          <span class="detail-label">Request Time (IST):</span>
+          <span class="detail-value">{{requestedAt}}</span>
+        </div>
+
+        {{#if ipAddress}}
+        <div class="detail-row">
+          <span class="detail-label">Origin IP Address:</span>
+          <span class="detail-value">{{ipAddress}}</span>
+        </div>
+        {{/if}}
+      </div>
+
+      <!-- Action Box -->
+      <div class="actions-box">
+        <p style="font-size: 14px; font-weight: 700; color: #0f172a; margin-bottom: 16px;">
+          Do you authorize <strong>{{secondaryEmail}}</strong> to be connected to this account?
+        </p>
+        <a href="{{approveUrl}}" class="btn-approve" target="_blank">
+          ✓ Approve &amp; Connect Secondary Email
+        </a>
+        <br/>
+        <a href="{{rejectUrl}}" class="btn-reject" target="_blank">
+          ✕ Deny / Reject This Request
+        </a>
+        <p style="font-size: 11.5px; color: #94a3b8; margin-top: 14px;">
+          This approval link is valid for 24 hours.
+        </p>
+      </div>
+
+      <!-- Capabilities Box -->
+      <div class="info-box">
+        <div class="info-box-title">ℹ️ What happens when approved?</div>
+        <div class="info-box-text">
+          Once approved, {{secondaryEmail}} will receive duplicate order receipts, PDF invoices, and dispatch tracking alerts. Master security authority and password management remain exclusively under your control.
+        </div>
+      </div>
+
+      <!-- Security Notice -->
+      <div class="security-notice">
+        <div class="security-notice-title">⚠️ Didn't request this connection?</div>
+        <div class="security-notice-text">
+          If you did not initiate or approve adding <strong>{{secondaryEmail}}</strong>, simply click the <strong>Deny / Reject</strong> link above or ignore this email. No changes will be made to your account.
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <p><strong>{{companyName}}</strong> — {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}}</p>
+      <p>Contact Support: <a href="mailto:{{supportEmail}}">{{supportEmail}}</a> | Phone: {{supportPhone}}</p>
+      <p style="margin-top: 8px; font-size: 11px; color: #cbd5e1;">This is an automated operational security dispatch sent to your primary login email.</p>
+    </div>
+  </div>
+</body>
+</html>

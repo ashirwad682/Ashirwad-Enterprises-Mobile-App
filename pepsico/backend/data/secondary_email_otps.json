@@ -1,0 +1,17 @@
+{
+  "anonymous:nomop13752@daugr.com": {
+    "otp": "404392",
+    "expiresAt": 1788530832907,
+    "attempts": 0
+  },
+  "nomop13752@daugr.com": {
+    "otp": "439210",
+    "expiresAt": 1788531008266,
+    "attempts": 0
+  },
+  "3d85319d-1ec5-48fa-8797-cfe7771b2a84:nomop13752@daugr.com": {
+    "otp": "439210",
+    "expiresAt": 1788531008266,
+    "attempts": 0
+  }
+}

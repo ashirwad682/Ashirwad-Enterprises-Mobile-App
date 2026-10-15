@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "Ashirwad Enterprises Delivery",
+    "slug": "ashirwad-enterprises-delivery",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0a1d53"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ashirwadenterprises.delivery",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Allow camera access for daily delivery attendance selfie and biometric verification.",
+        "NSLocationWhenInUseUsageDescription": "Allow GPS location access to verify delivery depot arrival."
+      }
+    },
+    "web": {
+      "favicon": "./assets/icon.png",
+      "bundler": "metro"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0a1d53"
+      },
+      "package": "com.ashirwadenterprises.delivery",
+      "compileSdkVersion": 36,
+      "targetSdkVersion": 36,
+      "permissions": [
+        "CAMERA",
+        "INTERNET",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36
+          },
+          "ios": {
+            "deploymentTarget": "18.6"
+          }
+        }
+      ]
+    ]
+  }
+}

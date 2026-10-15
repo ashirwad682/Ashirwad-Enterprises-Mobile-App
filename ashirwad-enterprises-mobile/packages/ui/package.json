@@ -1,0 +1,15 @@
+{
+  "name": "@ashirwad/ui",
+  "version": "1.0.0",
+  "main": "src/index.tsx",
+  "types": "src/index.tsx",
+  "private": true,
+  "dependencies": {
+    "@ashirwad/theme": "1.0.0",
+    "@ashirwad/types": "1.0.0"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "react-native": "*"
+  }
+}

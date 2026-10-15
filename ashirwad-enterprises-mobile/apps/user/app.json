@@ -1,0 +1,70 @@
+{
+  "expo": {
+    "name": "Ashirwad Connect — User",
+    "slug": "ashirwad-enterprises-user",
+    "scheme": ["ashirwad", "com.ashirwadenterprises.user"],
+    "version": "2.7.1",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ashirwadenterprises.user",
+      "buildNumber": "28",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "Ashirwad Enterprises requires camera access to capture live profile photos and identification documents.",
+        "NSPhotoLibraryUsageDescription": "Ashirwad Enterprises requires photo library access to select profile photos and business documents.",
+        "NSPhotoLibraryAddUsageDescription": "Ashirwad Enterprises requires permission to save invoices, receipts, and order documents to your photo library.",
+        "NSFaceIDUsageDescription": "Ashirwad Enterprises uses Face ID to securely authenticate you without entering your password every time."
+      }
+    },
+    "web": {
+      "favicon": "./assets/icon.png",
+      "bundler": "metro"
+    },
+    "android": {
+      "versionCode": 28,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#181a1f"
+      },
+      "package": "com.ashirwadenterprises.user",
+      "compileSdkVersion": 36,
+      "targetSdkVersion": 36,
+      "permissions": [
+        "CAMERA",
+        "INTERNET",
+        "ACCESS_FINE_LOCATION",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36
+          },
+          "ios": {
+            "deploymentTarget": "18.6"
+          }
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Ashirwad Enterprises to use Face ID for secure authentication."
+        }
+      ]
+    ]
+  }
+}

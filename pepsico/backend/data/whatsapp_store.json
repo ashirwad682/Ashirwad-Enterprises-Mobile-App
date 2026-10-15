@@ -1,0 +1,287 @@
+{
+  "settings": {
+    "business_account_id": "",
+    "phone_number_id": "",
+    "access_token": "",
+    "webhook_verify_token": "ashirwad_pepsico_verify_token_2026",
+    "status": "coming_soon",
+    "enabled": false,
+    "sender_name": "Ashirwad Enterprises",
+    "support_phone": "+91 6204938006",
+    "templates": {
+      "order_confirmation": "order_confirmation_v1",
+      "dispatch_alert": "dispatch_alert_v1",
+      "delivery_update": "delivery_update_v1",
+      "otp": "otp_verification_v1"
+    },
+    "updated_at": "2026-08-27T09:40:23.298Z"
+  },
+  "messages": [
+    {
+      "id": "wmsg_1791221264280_aemo7",
+      "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+      "order_id": "a9c5cd54-69ff-40d5-897b-f2d26469de4a",
+      "phone_number": "916275645837",
+      "message_type": "order_confirmation",
+      "template_name": "order_confirmation_v1",
+      "provider_message_id": "wam_1791221264280_89teuut",
+      "status": "simulated",
+      "content": "Order Confirmed ✅\n\nOrder ID: AE-2026-A9C5CD54\nCustomer: ASHIRWAD KUMAR\n\nProducts:\n• 7UP Revive — 1 cases\n\nSubtotal: ₹240\nDiscount: ₹0\nGST: ₹12\nDelivery: ₹0\nTotal Paid: ₹252\n\nPayment: Paid\nOrder Status: Confirmed\n\nThank you for ordering from Ashirwad Enterprises.",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-10-05T17:27:44.280Z",
+      "delivered_at": "2026-10-05T17:27:44.280Z",
+      "created_at": "2026-10-05T17:27:44.280Z"
+    },
+    {
+      "id": "wmsg_1791220462235_w0u3u",
+      "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+      "order_id": "b41647d8-e5c9-4eeb-bd99-77ce80271459",
+      "phone_number": "916275645837",
+      "message_type": "order_confirmation",
+      "template_name": "order_confirmation_v1",
+      "provider_message_id": "wam_1791220462235_sdx77ql",
+      "status": "simulated",
+      "content": "Order Confirmed ✅\n\nOrder ID: AE-2026-B41647D8\nCustomer: ASHIRWAD KUMAR\n\nProducts:\n• 7UP Revive — 26 cases\n\nSubtotal: ₹6,240\nDiscount: ₹936\nGST: ₹265.2\nDelivery: ₹0\nTotal Paid: ₹5,569.2\n\nPayment: Paid\nOrder Status: Confirmed\n\nThank you for ordering from Ashirwad Enterprises.",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-10-05T17:14:22.235Z",
+      "delivered_at": "2026-10-05T17:14:22.235Z",
+      "created_at": "2026-10-05T17:14:22.235Z"
+    },
+    {
+      "id": "wmsg_1791179501140_ujzol",
+      "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+      "order_id": "abb275e9-eed6-4701-9976-bfed5acfc3b1",
+      "phone_number": "916275645837",
+      "message_type": "order_confirmation",
+      "template_name": "order_confirmation_v1",
+      "provider_message_id": "wam_1791179501140_kdnwql2",
+      "status": "simulated",
+      "content": "Order Confirmed ✅\n\nOrder ID: AE-2026-ABB275E9\nCustomer: ASHIRWAD KUMAR\n\nProducts:\n• 7UP — 25 cases\n\nSubtotal: ₹5,500\nDiscount: ₹825\nGST: ₹233.75\nDelivery: ₹0\nTotal Paid: ₹4,908.75\n\nPayment: Paid\nOrder Status: Confirmed\n\nThank you for ordering from Ashirwad Enterprises.",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-10-05T05:51:41.140Z",
+      "delivered_at": "2026-10-05T05:51:41.140Z",
+      "created_at": "2026-10-05T05:51:41.140Z"
+    },
+    {
+      "id": "wmsg_1791178344001_iwy18",
+      "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+      "order_id": "420617fc-4bee-4994-b812-1672b81c2559",
+      "phone_number": "916275645837",
+      "message_type": "order_confirmation",
+      "template_name": "order_confirmation_v1",
+      "provider_message_id": "wam_1791178344001_kvmv9h6",
+      "status": "simulated",
+      "content": "Order Confirmed ✅\n\nOrder ID: AE-2026-420617FC\nCustomer: ASHIRWAD KUMAR\n\nProducts:\n• 7UP — 25 cases\n\nSubtotal: ₹5,500\nDiscount: ₹825\nGST: ₹233.75\nDelivery: ₹0\nTotal Paid: ₹4,908.75\n\nPayment: Paid\nOrder Status: Confirmed\n\nThank you for ordering from Ashirwad Enterprises.",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-10-05T05:32:24.001Z",
+      "delivered_at": "2026-10-05T05:32:24.001Z",
+      "created_at": "2026-10-05T05:32:24.001Z"
+    },
+    {
+      "id": "wmsg_1791169180590_kpy74",
+      "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+      "order_id": "d53622b8-0210-4165-89ab-b1f240d7f476",
+      "phone_number": "916275645837",
+      "message_type": "order_confirmation",
+      "template_name": "order_confirmation_v1",
+      "provider_message_id": "wam_1791169180590_3d7g2yz",
+      "status": "simulated",
+      "content": "Order Confirmed ✅\n\nOrder ID: AE-2026-D53622B8\nCustomer: ASHIRWAD KUMAR\n\nProducts:\n• 7UP Revive — 1 cases\n• 7UP — 25 cases\n\nSubtotal: ₹5,740\nDiscount: ₹832.2\nGST: ₹0\nDelivery: ₹0\nTotal Paid: ₹1,853.39\n\nPayment: Paid\nOrder Status: Confirmed\n\nThank you for ordering from Ashirwad Enterprises.",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-10-05T02:59:40.590Z",
+      "delivered_at": "2026-10-05T02:59:40.590Z",
+      "created_at": "2026-10-05T02:59:40.590Z"
+    },
+    {
+      "id": "wmsg_1787910610522_8ngsl",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "916275645837",
+      "message_type": "test",
+      "template_name": "direct_text",
+      "provider_message_id": "wam_1787910610522_qy0j0bg",
+      "status": "simulated",
+      "content": "👋 *Hello ASHIRWAD KUMAR [PREMIUM]!*\n\nThis is a sample receipt from Ashirwad Enterprises WhatsApp Gateway.\n\nYour automated WhatsApp notifications are active and working! ✅\nTimestamp: 28/8/2026, 3:20:10 pm",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-28T09:50:10.522Z",
+      "delivered_at": "2026-08-28T09:50:10.522Z",
+      "created_at": "2026-08-28T09:50:10.522Z"
+    },
+    {
+      "id": "wmsg_1787852933181_530wt",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "916204938006",
+      "message_type": "otp",
+      "template_name": "otp_verification_v1",
+      "provider_message_id": "wam_1787852933181_7jaefjt",
+      "status": "simulated",
+      "content": "🔐 *Ashirwad Enterprises Verification Code*\n\nYour secure OTP for login and verification is: *531293*\n\nThis code is valid for 10 minutes. Never share your OTP with anyone.\n\nAshirwad Enterprises B2B Logistics",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-27T17:48:53.181Z",
+      "delivered_at": "2026-08-27T17:48:53.181Z",
+      "created_at": "2026-08-27T17:48:53.181Z"
+    },
+    {
+      "id": "wmsg_1787852920060_5ikfo",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "919110944588",
+      "message_type": "otp",
+      "template_name": "otp_verification_v1",
+      "provider_message_id": "wam_1787852920060_1q2eq59",
+      "status": "simulated",
+      "content": "🔐 *Ashirwad Enterprises Verification Code*\n\nYour secure OTP for login and verification is: *317905*\n\nThis code is valid for 10 minutes. Never share your OTP with anyone.\n\nAshirwad Enterprises B2B Logistics",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-27T17:48:40.060Z",
+      "delivered_at": "2026-08-27T17:48:40.060Z",
+      "created_at": "2026-08-27T17:48:40.060Z"
+    },
+    {
+      "id": "wmsg_1787828365818_6rbf0",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "914895656038",
+      "message_type": "otp",
+      "template_name": "otp_verification_v1",
+      "provider_message_id": "wam_1787828365818_f1v9oae",
+      "status": "simulated",
+      "content": "🔐 *Ashirwad Enterprises Verification Code*\n\nYour secure OTP for login and verification is: *915886*\n\nThis code is valid for 10 minutes. Never share your OTP with anyone.\n\nAshirwad Enterprises B2B Logistics",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-27T10:59:25.818Z",
+      "delivered_at": "2026-08-27T10:59:25.819Z",
+      "created_at": "2026-08-27T10:59:25.819Z"
+    },
+    {
+      "id": "wmsg_1787825657778_k7yjo",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "917340875787",
+      "message_type": "otp",
+      "template_name": "otp_verification_v1",
+      "provider_message_id": "wam_1787825657778_6bkwyt4",
+      "status": "simulated",
+      "content": "🔐 *Ashirwad Enterprises Verification Code*\n\nYour secure OTP for login and verification is: *413891*\n\nThis code is valid for 10 minutes. Never share your OTP with anyone.\n\nAshirwad Enterprises B2B Logistics",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-27T10:14:17.778Z",
+      "delivered_at": "2026-08-27T10:14:17.778Z",
+      "created_at": "2026-08-27T10:14:17.778Z"
+    },
+    {
+      "id": "wmsg_1787824761886_tm5kj",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "919110944588",
+      "message_type": "test",
+      "template_name": "direct_text",
+      "provider_message_id": "wam_1787824761886_ajp8w15",
+      "status": "simulated",
+      "content": "Order Confirmed ✅\n\nOrder ID: AE-2026-000123\nCustomer: Ashirwad Kumar\n\nProducts:\n• Lays Classic — 10 cases\n• Kurkure Masala — 5 cases\n\nSubtotal: ₹14,500.00\nDiscount: ₹500.00\nGST: ₹2,520.00\nDelivery: ₹0.00\nTotal Paid: ₹16,520.00\n\nPayment: Paid\nOrder Status: Confirmed\n\nThank you for ordering from Ashirwad Enterprises.",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-27T09:59:21.886Z",
+      "delivered_at": "2026-08-27T09:59:21.886Z",
+      "created_at": "2026-08-27T09:59:21.886Z"
+    },
+    {
+      "id": "wmsg_1787824088076_k5b8u",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "916204938006",
+      "message_type": "test",
+      "template_name": "direct_text",
+      "provider_message_id": "wam_1787824088076_n0jymj2",
+      "status": "simulated",
+      "content": "Automated test",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-27T09:48:08.076Z",
+      "delivered_at": "2026-08-27T09:48:08.076Z",
+      "created_at": "2026-08-27T09:48:08.076Z"
+    },
+    {
+      "id": "wmsg_1787823678778_l51el",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "916204938006",
+      "message_type": "otp",
+      "template_name": "otp_verification_v1",
+      "provider_message_id": "wam_1787823678778_5305bmm",
+      "status": "simulated",
+      "content": "🔐 *Ashirwad Enterprises Verification Code*\n\nYour secure OTP for login and verification is: *483913*\n\nThis code is valid for 10 minutes. Never share your OTP with anyone.\n\nAshirwad Enterprises B2B Logistics",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-27T09:41:18.778Z",
+      "delivered_at": "2026-08-27T09:41:18.778Z",
+      "created_at": "2026-08-27T09:41:18.778Z"
+    },
+    {
+      "id": "wmsg_1787823634193_br5gn",
+      "user_id": null,
+      "order_id": null,
+      "phone_number": "916204938006",
+      "message_type": "test",
+      "template_name": "direct_text",
+      "provider_message_id": "wam_1787823634193_e8wqb2j",
+      "status": "simulated",
+      "content": "👋 *Hello from Ashirwad Enterprises!*\n\nThis is a test notification from your WhatsApp Business Gateway.\n\nIntegration Status: ACTIVE ✅\nTimestamp: 27/8/2026, 3:10:34 pm",
+      "error_message": null,
+      "metadata": {
+        "live_api": false,
+        "meta_response": null
+      },
+      "sent_at": "2026-08-27T09:40:34.193Z",
+      "delivered_at": "2026-08-27T09:40:34.193Z",
+      "created_at": "2026-08-27T09:40:34.193Z"
+    }
+  ]
+}

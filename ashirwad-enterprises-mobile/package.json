@@ -1,0 +1,42 @@
+{
+  "name": "ashirwad-enterprises-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "user:start": "npm --workspace=@ashirwad/app-user run start",
+    "user:android": "npm --workspace=@ashirwad/app-user run android",
+    "user:ios": "npm --workspace=@ashirwad/app-user run ios",
+    "delivery:start": "npm --workspace=@ashirwad/app-delivery run start",
+    "delivery:android": "npm --workspace=@ashirwad/app-delivery run android",
+    "delivery:ios": "npm --workspace=@ashirwad/app-delivery run ios",
+    "warehouse:start": "npm --workspace=@ashirwad/app-warehouse run start",
+    "warehouse:android": "npm --workspace=@ashirwad/app-warehouse run android",
+    "warehouse:ios": "npm --workspace=@ashirwad/app-warehouse run ios",
+    "manager:start": "npm --workspace=@ashirwad/app-manager run start",
+    "manager:android": "npm --workspace=@ashirwad/app-manager run android",
+    "manager:ios": "npm --workspace=@ashirwad/app-manager run ios",
+    "admin:start": "npm --workspace=@ashirwad/app-admin run start",
+    "admin:android": "npm --workspace=@ashirwad/app-admin run android",
+    "admin:ios": "npm --workspace=@ashirwad/app-admin run ios",
+    "build:apk": "npx eas build --platform android --profile preview",
+    "build:aab": "npx eas build --platform android --profile production",
+    "build:ipa": "npx eas build --platform ios --profile production",
+    "build:all": "npx eas build --platform all --profile production"
+  },
+  "devDependencies": {
+    "@types/react": "~18.2.45",
+    "@types/react-native": "~0.73.0",
+    "eas-cli": "^24.7.0",
+    "expo-build-properties": "~0.12.5",
+    "typescript": "^5.3.3"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "~3.2.3",
+    "react-dom": "18.2.0",
+    "react-native-web": "~0.19.10"
+  }
+}
