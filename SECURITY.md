@@ -21,7 +21,7 @@ We provide active security patches and vulnerability mitigations for the followi
 If you believe you have found a security vulnerability in Ashirwad Connect (Android / iOS / Backend APIs), please report it to us responsibly. **Do not create public GitHub issues or discussions for undisclosed security vulnerabilities.**
 
 ### Contact Channels
-- **Primary Security Email**: [ashirwad682@gmail.com](mailto:ashirwad682@gmail.com)
+- **Primary Security Email**: [ashirwad682@gmail.com](mailto:ashirwadenterprisesbihar@gmail.com)
 - **Email Subject**: `[SECURITY VULNERABILITY] Ashirwad Connect - <Brief Title>`
 
 ### What to Include in Your Report
