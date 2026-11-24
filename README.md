@@ -37,9 +37,6 @@
       <td align="center">
         <img src="docs/images/app_login_preview.png" alt="Ashirwad Connect Login Screen on iPhone 18 Pro" width="340" />
       </td>
-      <td align="center">
-        <img src="docs/images/app_dev_auth_preview.png" alt="Local Dev Auth Matrix with 5 Roles" width="340" />
-      </td>
     </tr>
     <tr>
       <td align="center"><em>Brand welcome interface, floating Dev Auth trigger, and secure OTP verification.</em></td>
