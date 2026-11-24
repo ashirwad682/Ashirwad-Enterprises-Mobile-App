@@ -2,21 +2,15 @@ import React, { useEffect, useState } from 'react'
 
 export const BRAND_MATCHERS = [
   { label: 'Pepsi', regex: /pepsi/i },
-  { label: 'Mountain Dew', regex: /mountain\s*dew|dew/i },
-  { label: "Lay's", regex: /lay'?s/i },
-  { label: 'Kurkure', regex: /kurkure/i },
-  { label: 'Doritos', regex: /doritos/i },
-  { label: 'Cheetos', regex: /cheetos/i },
-  { label: 'Uncle Chipps', regex: /uncle\s*chipps/i },
+  { label: 'Mountain Dew', regex: /mountain\s*dew/i },
+  { label: 'Lays', regex: /\blays\b/i },
   { label: 'Mirinda', regex: /\bmirinda\b/i },
   { label: '7UP', regex: /7up/i },
   { label: 'Aquafina', regex: /aquafina/i },
   { label: 'Sting', regex: /\bsting\b/i },
   { label: 'Gatorade', regex: /gatorade/i },
   { label: 'Tropicana', regex: /tropicana/i },
-  { label: 'Quaker', regex: /quaker/i },
-  { label: 'Slice', regex: /\bslice\b/i },
-  { label: 'Nimbooz', regex: /nimbooz/i }
+  { label: 'Quaker', regex: /quaker/i }
 ]
 
 export function formatDescriptionText(text) {
@@ -141,44 +135,46 @@ export function deriveBrand(name = '') {
   return fallback ? `${fallback.charAt(0).toUpperCase()}${fallback.slice(1)}` : 'Other'
 }
 
+function computeTimeLeft(targetDate) {
+  if (!targetDate) return null
+  const difference = +new Date(targetDate) - +new Date()
+  if (difference <= 0) return null
+
+  return {
+    days: Math.floor(difference / (1000 * 60 * 60 * 24)),
+    hours: Math.floor((difference / (1000 * 60 * 60)) % 24),
+    minutes: Math.floor((difference / (1000 * 60)) % 60),
+    seconds: Math.floor((difference / 1000) % 60)
+  }
+}
+
 export function CountdownTimer({ targetDate }) {
-  const [timeLeft, setTimeLeft] = useState(null)
+  const [timeLeft, setTimeLeft] = useState(() => computeTimeLeft(targetDate))
 
   useEffect(() => {
     if (!targetDate) return
-
-    const calculateTimeLeft = () => {
-      const difference = +new Date(targetDate) - +new Date()
-      if (difference <= 0) return null
-
-      return {
-        days: Math.floor(difference / (1000 * 60 * 60 * 24)),
-        hours: Math.floor((difference / (1000 * 60 * 60)) % 24),
-        minutes: Math.floor((difference / 1000 / 60) % 60),
-        seconds: Math.floor((difference / 1000) % 60)
-      }
-    }
-
-    setTimeLeft(calculateTimeLeft())
+    setTimeLeft(computeTimeLeft(targetDate))
     const timer = setInterval(() => {
-      setTimeLeft(calculateTimeLeft())
+      setTimeLeft(computeTimeLeft(targetDate))
     }, 1000)
 
     return () => clearInterval(timer)
   }, [targetDate])
 
-  if (!timeLeft) {
-    return <div style={{ fontSize: 11, fontWeight: 700, color: '#f97316', marginTop: 4 }}>Launching Soon! 🚀</div>
-  }
-
   return (
-    <div style={{ display: 'flex', gap: 4, justifyContent: 'center', marginTop: 6 }}>
-      {Object.entries(timeLeft).map(([unit, val]) => (
-        <div key={unit} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '2px 6px', minWidth: 36 }}>
-          <span style={{ fontSize: 11, fontWeight: 800, color: '#1e293b' }}>{val}</span>
-          <span style={{ fontSize: 8, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>{unit.slice(0, 3)}</span>
+    <div style={{ minHeight: 38, display: 'flex', alignItems: 'center', justifyContent: 'center', contain: 'layout size' }}>
+      {!timeLeft ? (
+        <div style={{ fontSize: 11, fontWeight: 700, color: '#f97316' }}>Launching Soon! 🚀</div>
+      ) : (
+        <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
+          {Object.entries(timeLeft).map(([unit, val]) => (
+            <div key={unit} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '2px 6px', minWidth: 36 }}>
+              <span style={{ fontSize: 11, fontWeight: 800, color: '#1e293b' }}>{val}</span>
+              <span style={{ fontSize: 8, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>{unit.slice(0, 3)}</span>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </div>
   )
 }

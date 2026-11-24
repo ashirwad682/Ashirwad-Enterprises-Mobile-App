@@ -3,13 +3,66 @@ import { Link, Routes, Route, Navigate, useLocation, useNavigate } from 'react-r
 import { supabase } from '../lib/supabaseClient'
 import BrandLoadingOverlay from '../components/BrandLoadingOverlay'
 import Ashirwad3DLoader from '../components/Ashirwad3DLoader'
-import AshirwadChatbot from '../components/AshirwadChatbot'
 import FloatingCart from '../components/FloatingCart'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import { useBranding } from '../context/BrandingContext'
 import { useTheme } from '../theme/ThemeContext'
 import { useLanguage } from '../context/LanguageContext'
 import { fetchOffers, fetchProducts, fetchUserOrders, fetchNotifications, fetchUserWallet } from '../api/client'
+
+const AshirwadChatbot = lazy(() => import('../components/AshirwadChatbot'))
+
+class DashboardSubErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = { hasError: false, error: null }
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error }
+  }
+  componentDidCatch(error, info) {
+    console.error('[DashboardSubErrorBoundary]', error, info)
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{
+          padding: 32,
+          textAlign: 'center',
+          background: '#fff',
+          borderRadius: 16,
+          border: '1px solid #fed7aa',
+          boxShadow: '0 4px 16px rgba(234, 88, 12, 0.06)'
+        }}>
+          <div style={{ fontSize: 32, marginBottom: 12 }}>🔄</div>
+          <h3 style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 800, color: '#9a3412' }}>
+            Section Temporarily Unavailable
+          </h3>
+          <p style={{ margin: '0 auto 16px', fontSize: 13, color: '#64748b', maxWidth: 440, lineHeight: 1.5 }}>
+            We encountered a temporary network delay loading this section.
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, error: null })}
+            style={{
+              padding: '10px 22px',
+              borderRadius: 10,
+              border: 'none',
+              background: 'linear-gradient(135deg, #004b93, #0284c7)',
+              color: '#fff',
+              fontWeight: 700,
+              fontSize: 13,
+              cursor: 'pointer'
+            }}
+          >
+            Retry Loading
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 function lazyRetry(componentImport) {
   return lazy(async () => {
@@ -42,6 +95,7 @@ const Analytics = lazyRetry(() => import('./Analytics'))
 const UserWallet = lazyRetry(() => import('./UserWallet'))
 const PremiumPortal = lazyRetry(() => import('./PremiumPortal'))
 const Settings = lazyRetry(() => import('./Settings'))
+const RefundDetails = lazyRetry(() => import('./RefundDetails'))
 
 // Fast Preload Handler for instant 0ms tab switching
 function preloadSubPage(path) {
@@ -90,7 +144,7 @@ function SubPageFallback() {
 }
 
 const rawBase = (import.meta.env.VITE_API_BASE || '').trim();
-const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : 'http://localhost:5001';
+const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : (import.meta.env.PROD ? '' : 'http://localhost:5001');
 
 function truncateEmail(value) {
   if (!value) return ''
@@ -127,7 +181,7 @@ function HomeOverview({ displayName, isPremium, email, canOrder, createdAt, prof
       style={{
         background: isDark ? '#111827' : '#ffffff',
         borderRadius: isMobile ? 20 : 24,
-        border: isDark ? '1px solid #1f2937' : (isPremium ? '1.5px solid #fbbf24' : '1px solid #e2e8f0'),
+        border: isDark ? '1px solid #1f2937' : (isPremium ? '1.5px solid #fbbf24' : '1px solid #ecddc4'),
         padding: isMobile ? '20px 16px' : '24px 28px',
         display: 'flex',
         flexDirection: isMobile ? 'column' : 'row',
@@ -394,107 +448,8 @@ function HomeOverview({ displayName, isPremium, email, canOrder, createdAt, prof
     </section>
   )
 }
-function DesktopNavBar({ navItems, isHomeView, normalisedPath, isMobile, onLinkClick, unreadNotifCount, isDark, t }) {
-  if (isMobile) return null
-
-  return (
-    <nav
-      style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: 14,
-        padding: '11px 14px',
-        background: isDark ? 'rgba(19, 27, 46, 0.95)' : 'rgba(250, 245, 236, 0.95)',
-        borderRadius: 16,
-        border: isDark ? '1px solid #26334d' : '1px solid #ecdcc4',
-        boxShadow: isDark ? '0 14px 28px rgba(0, 0, 0, 0.4)' : '0 14px 28px rgba(53, 36, 20, 0.06)',
-        backdropFilter: 'blur(10px)',
-        transition: 'all 0.3s ease'
-      }}
-    >
-      <div style={{ display: 'flex', gap: 8, overflowX: 'auto', flex: 1 }}>
-        {navItems.map((item) => {
-          const isActive = item.path === 'home'
-            ? isHomeView
-            : normalisedPath.includes(`/${item.path}`)
-          const disabled = Boolean(item.disabled)
-          const hasNotifDot = item.path === 'notifications' && unreadNotifCount > 0
-
-          return (
-            <Link
-              key={item.path}
-              to={disabled ? '#' : `/dashboard/${item.path}`}
-              aria-disabled={disabled}
-              onMouseEnter={() => preloadSubPage(item.path)}
-              onTouchStart={() => preloadSubPage(item.path)}
-              onFocus={() => preloadSubPage(item.path)}
-              onClick={(event) => {
-                if (disabled) {
-                  event.preventDefault()
-                  return
-                }
-                if (typeof onLinkClick === 'function') {
-                  onLinkClick(item.path)
-                }
-              }}
-              style={{
-                padding: '10px 22px',
-                borderRadius: 12,
-                textDecoration: 'none',
-                fontSize: 14,
-                fontWeight: 600,
-                background: isActive ? 'linear-gradient(135deg, #f7a938 0%, #f08a25 100%)' : 'transparent',
-                color: isActive ? '#fff' : (isDark ? '#cbd5e1' : '#334155'),
-                border: isActive ? '1px solid #ef962f' : '1px solid transparent',
-                pointerEvents: disabled ? 'none' : 'auto',
-                opacity: disabled ? 0.45 : 1,
-                whiteSpace: 'nowrap',
-                position: 'relative',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                transition: 'all 0.2s ease'
-              }}
-            >
-              {item.label}
-              {hasNotifDot && (
-                <span style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  background: '#ef4444',
-                  display: 'inline-block',
-                  flexShrink: 0
-                }} />
-              )}
-            </Link>
-          )
-        })}
-      </div>
-      <div
-        style={{
-          padding: '9px 18px',
-          borderRadius: 999,
-          border: isDark ? '1px solid #475569' : '1px solid #ebd2aa',
-          background: isDark ? '#1a243a' : '#f9efe0',
-          color: isDark ? '#fb923c' : '#d66022',
-          fontSize: 13,
-          fontWeight: 800,
-          letterSpacing: '0.6px',
-          textTransform: 'uppercase',
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 8,
-          whiteSpace: 'nowrap',
-          transition: 'all 0.3s ease'
-        }}
-      >
-        <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#d6b341', display: 'inline-block' }} />
-        Ashirwad Enterprises
-      </div>
-    </nav>
-  )
+function DesktopNavBar() {
+  return null
 }
 
 function getCachedProfile() {
@@ -741,29 +696,44 @@ export default function UserDashboard() {
     }
   }, [loadUser])
 
+  useEffect(() => {
+    const rootEl = document.documentElement
+    const bodyEl = document.body
+    if (!bodyEl) return
+
+    bodyEl.classList.add('user-dashboard-active')
+    rootEl?.classList.add('user-dashboard-active')
+
+    const prevBodyBg = bodyEl.style.background
+    const prevHtmlBg = rootEl ? rootEl.style.background : ''
+
+    const bgGradient = isDark
+      ? 'linear-gradient(180deg, #0b1120 0%, #0f172a 60%, #0d1527 100%)'
+      : 'linear-gradient(180deg, #faf7f2 0%, #fdfbf7 25%, #f7f4ed 70%, #faf7f2 100%)'
+    
+    bodyEl.style.background = bgGradient
+    if (rootEl) {
+      rootEl.style.background = isDark ? '#0b1120' : '#faf7f2'
+    }
+
+    return () => {
+      bodyEl.classList.remove('user-dashboard-active')
+      rootEl?.classList.remove('user-dashboard-active')
+      bodyEl.style.background = prevBodyBg
+      if (rootEl) {
+        rootEl.style.background = prevHtmlBg
+      }
+    }
+  }, [isDark])
+
   const isPremium = Boolean(user?.is_premium || (user?.full_name && (user.full_name.endsWith(' [PREMIUM]') || user.full_name.includes(' [PREMIUM:'))))
   const displayName = isPremium 
     ? user.full_name.replace(/ \[PREMIUM(:\d+)?\]/, '').trim() 
     : (user?.full_name || 'Ashirwad').trim()
 
-  const navItems = [
-    { path: 'home', label: t('nav.overview', 'Overview') },
-    { path: 'products', label: t('nav.products', 'Products') },
-    { path: 'orders', label: t('nav.orders', 'Orders') },
-    { path: 'track', label: t('nav.trackOrder', 'Track Order') },
-    { path: 'analytics', label: t('nav.analytics', 'Analytics') }
-  ]
-
   const isMobile = useMediaQuery('(max-width: 900px)')
 
   const normalisedPath = location.pathname.replace(/\/+$/, '')
-  const activeNav = navItems.find((item) => {
-    if (item.path === 'home') {
-      return normalisedPath === '/dashboard' || normalisedPath.endsWith('/home')
-    }
-    return normalisedPath.includes(`/${item.path}`)
-  }) || navItems[0]
-
   const isHomeView = normalisedPath === '/dashboard' || normalisedPath.endsWith('/home')
   const isCheckoutView = normalisedPath.includes('/checkout')
 
@@ -785,10 +755,19 @@ export default function UserDashboard() {
   const isOrderSuccessView = normalisedPath.includes('/order-success');
   const isWalletView = normalisedPath.includes('/wallet');
   const isPremiumView = normalisedPath.includes('/premium');
-  const showBareSection = isCheckoutView || isCartView || isHomeView || isOrderSuccessView || isWalletView || isPremiumView
+  const isSettingsView = normalisedPath.includes('/settings');
+  const isTrackView = normalisedPath.includes('/track');
+  const showBareSection = isCheckoutView || isCartView || isHomeView || isOrderSuccessView || isWalletView || isPremiumView || isSettingsView || isTrackView
 
   return (
-    <div style={{ minHeight: '100vh', background: isDark ? 'linear-gradient(180deg, #090d16 0%, #0d1322 100%)' : 'linear-gradient(180deg, #f7f2e9 0%, #f4efe6 100%)', color: isDark ? '#f8fafc' : '#0f172a', transition: 'all 0.3s ease' }}>
+    <div style={{
+      minHeight: '100vh',
+      background: 'transparent',
+      color: isDark ? '#f8fafc' : '#4b2b17',
+      transition: 'all 0.3s ease',
+      position: 'relative',
+      zIndex: 1
+    }}>
       <style>{`
         .no-scrollbar::-webkit-scrollbar {
           display: none;
@@ -816,93 +795,9 @@ export default function UserDashboard() {
         .wallet-badge:hover .note1 { animation-play-state: paused !important; }
         .wallet-badge:hover { transform: translateY(-3px) scale(1.02) !important; }
       `}</style>
-      <div style={{ maxWidth: 1240, width: '100%', margin: '0 auto', padding: isMobile ? '12px 12px 32px' : '22px 24px 56px', display: 'flex', flexDirection: 'column', gap: isMobile ? 12 : 20, minWidth: 0, boxSizing: 'border-box' }}>
-        {!isCheckoutView && !isCartView && (
-          <DesktopNavBar
-            navItems={navItems}
-            isHomeView={isHomeView}
-            normalisedPath={normalisedPath}
-            isMobile={isMobile}
-            onLinkClick={() => { }}
-            unreadNotifCount={unreadNotifCount}
-            isDark={isDark}
-            t={t}
-          />
-        )}
+      <div style={{ maxWidth: isSettingsView ? 1440 : 1240, width: '100%', margin: '0 auto', padding: isMobile ? '12px 12px 32px' : '22px 24px 56px', display: 'flex', flexDirection: 'column', gap: isMobile ? 12 : 20, minWidth: 0, boxSizing: 'border-box' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 24, alignItems: 'stretch', width: '100%', minWidth: 0 }}>
-          <main style={{ flex: 1, display: 'grid', gap: isCheckoutView || isCartView ? 12 : 20, width: '100%', minWidth: 0 }}>
-            {isMobile && !isCheckoutView && !isCartView && (
-              <nav
-                className="no-scrollbar"
-                style={{
-                  display: 'flex',
-                  gap: 8,
-                  overflowX: 'auto',
-                  width: '100%',
-                  maxWidth: '100%',
-                  minWidth: 0,
-                  boxSizing: 'border-box',
-                  padding: '12px 8px',
-                  background: isDark ? '#131b2e' : '#fff',
-                  borderRadius: 16,
-                  border: isDark ? '1px solid #26334d' : '1px solid #e2e8f0',
-                  boxShadow: isDark ? '0 8px 16px rgba(0,0,0,0.4)' : '0 8px 16px rgba(15,23,42,0.04)',
-                  scrollbarWidth: 'none',
-                  msOverflowStyle: 'none',
-                  WebkitOverflowScrolling: 'touch',
-                  transition: 'all 0.3s ease'
-                }}
-              >
-                {navItems.map((item) => {
-                  const isActive = item.path === 'home'
-                    ? isHomeView
-                    : normalisedPath.includes(`/${item.path}`)
-                  const disabled = Boolean(item.disabled)
-                  const hasNotifDot = item.path === 'notifications' && unreadNotifCount > 0
-                  return (
-                    <Link
-                      key={item.path}
-                      to={disabled ? '#' : `/dashboard/${item.path}`}
-                      aria-disabled={disabled}
-                      onMouseEnter={() => preloadSubPage(item.path)}
-                      onTouchStart={() => preloadSubPage(item.path)}
-                      onFocus={() => preloadSubPage(item.path)}
-                      onClick={(event) => { if (disabled) event.preventDefault() }}
-                      style={{
-                        padding: '10px 16px',
-                        borderRadius: '12px',
-                        fontSize: 13,
-                        fontWeight: 700,
-                        textDecoration: 'none',
-                        background: isActive ? 'linear-gradient(135deg, #f7a938 0%, #f08a25 100%)' : (isDark ? '#1a243a' : '#fffdfa'),
-                        color: isActive ? '#fff' : (isDark ? '#cbd5e1' : '#475569'),
-                        border: isActive ? '1px solid #ef962f' : (isDark ? '1px solid #334155' : '1px solid #ebdcc4'),
-                        pointerEvents: disabled ? 'none' : 'auto',
-                        opacity: disabled ? 0.5 : 1,
-                        whiteSpace: 'nowrap',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        boxShadow: isActive ? '0 4px 10px rgba(240, 138, 37, 0.25)' : 'none',
-                        transition: 'all 0.2s ease'
-                      }}
-                    >
-                      {item.label}
-                      {hasNotifDot && (
-                        <span style={{
-                          width: 8,
-                          height: 8,
-                          borderRadius: '50%',
-                          background: '#ef4444',
-                          display: 'inline-block',
-                          flexShrink: 0
-                        }} />
-                      )}
-                    </Link>
-                  )
-                })}
-              </nav>
-            )}
+          <div className="user-dashboard-content-area" style={{ flex: 1, display: 'grid', gap: isCheckoutView || isCartView ? 12 : 20, width: '100%', minWidth: 0 }}>
             {logoutError && !isCheckoutView && !isCartView && (
               <div style={{ background: isDark ? '#1e1b2e' : '#fff', border: '1px solid #fecaca', color: '#b91c1c', padding: '12px 16px', borderRadius: 12, fontSize: 13, boxShadow: '0 12px 24px rgba(248,113,113,0.16)' }}>
                 {logoutError}
@@ -914,59 +809,74 @@ export default function UserDashboard() {
               </div>
             )}
             {isHomeView && !isCheckoutView && !isCartView && (
-              <HomeOverview
-                displayName={displayName}
-                isPremium={isPremium}
-                email={user?.email}
-                canOrder={canOrder}
-                createdAt={user?.created_at}
-                profilePhotoUrl={user?.profile_photo_url}
-                refreshing={refreshing}
-                onRefresh={() => loadUser(true)}
-                walletBalance={walletBalance}
-                isDark={isDark}
-                t={t}
-              />
+              <div data-section="profile" className="home-overview-container">
+                <HomeOverview
+                  displayName={displayName}
+                  isPremium={isPremium}
+                  email={user?.email}
+                  canOrder={canOrder}
+                  createdAt={user?.created_at}
+                  profilePhotoUrl={user?.profile_photo_url}
+                  refreshing={refreshing}
+                  onRefresh={() => loadUser(true)}
+                  walletBalance={walletBalance}
+                  isDark={isDark}
+                  t={t}
+                />
+              </div>
             )}
             <section
+              data-section="dashboard-content"
               style={{
-                background: showBareSection ? 'transparent' : (isDark ? '#131b2e' : '#fff'),
-                borderRadius: showBareSection ? 0 : 18,
-                border: showBareSection ? 'none' : (isDark ? '1px solid #26334d' : '1px solid #e2e8f0'),
+                background: showBareSection ? 'transparent' : (isDark ? 'rgba(15, 23, 42, 0.82)' : 'rgba(255, 255, 255, 0.85)'),
+                backdropFilter: showBareSection ? 'none' : 'blur(20px)',
+                WebkitBackdropFilter: showBareSection ? 'none' : 'blur(20px)',
+                borderRadius: showBareSection ? 0 : 20,
+                border: showBareSection ? 'none' : (isDark ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid rgba(226, 218, 204, 0.75)'),
                 padding: showBareSection ? 0 : (isMobile ? 12 : 28),
-                boxShadow: showBareSection ? 'none' : (isDark ? '0 18px 36px rgba(0,0,0,0.35)' : '0 18px 36px rgba(15,23,42,0.05)'),
+                boxShadow: showBareSection ? 'none' : (isDark ? '0 18px 40px rgba(0,0,0,0.40)' : '0 14px 34px -4px rgba(140, 126, 108, 0.08)'),
                 transition: 'all 0.3s ease',
                 width: '100%',
                 minWidth: 0,
                 boxSizing: 'border-box'
               }}
             >
-              <Suspense fallback={<SubPageFallback />}>
-                <Routes>
-                  <Route index element={<Navigate to="home" replace />} />
-                  <Route path="home" element={<DashboardHome />} />
-                  <Route path="products" element={<Products />} />
-                  <Route path="orders" element={<Orders userId={user?.id} />} />
-                  <Route path="track" element={<TrackOrder userId={user?.id} />} />
-                  <Route path="track-order" element={<TrackOrder userId={user?.id} />} />
-                  <Route path="analytics" element={<Analytics userId={user?.id} />} />
-                  <Route path="wallet" element={<UserWallet userId={user?.id} />} />
-                  <Route path="order-success" element={<OrderSuccess />} />
-                  <Route path="cart" element={<Cart />} />
-                  <Route path="profile" element={<Profile userId={user?.id} />} />
-                  <Route path="notifications" element={<Notifications userId={user?.id} />} />
-                  <Route path="settings" element={<Settings userId={user?.id} />} />
-                  <Route path="checkout" element={canOrder ? <Checkout /> : <BlockedOrder />} />
-                  <Route path="premium" element={<PremiumPortal user={user} isPremium={isPremium} />} />
-                </Routes>
-              </Suspense>
+              <DashboardSubErrorBoundary>
+                <Suspense fallback={<SubPageFallback />}>
+                  <Routes>
+                    <Route index element={<Navigate to="home" replace />} />
+                    <Route path="home" element={<div data-section="dashboard-home"><DashboardHome /></div>} />
+                    <Route path="products" element={<div data-section="products"><Products /></div>} />
+                    <Route path="orders" element={<div data-section="orders"><Orders userId={user?.id} /></div>} />
+                    <Route path="track" element={<div data-section="track"><TrackOrder userId={user?.id} /></div>} />
+                    <Route path="track-order" element={<div data-section="track"><TrackOrder userId={user?.id} /></div>} />
+                    <Route path="analytics" element={<Navigate to="/dashboard/settings?tab=analytics" replace />} />
+                    <Route path="wallet" element={<UserWallet userId={user?.id} />} />
+                    <Route path="order-success" element={<OrderSuccess />} />
+                    <Route path="cart" element={<div data-section="cart"><Cart /></div>} />
+                    <Route path="profile" element={<div data-section="profile"><Profile userId={user?.id} /></div>} />
+                    <Route path="notifications" element={<Notifications userId={user?.id} />} />
+                    <Route path="settings" element={<div data-section="settings"><Settings userId={user?.id} /></div>} />
+                    <Route path="refunds" element={<Navigate to="/dashboard/settings?tab=refunds" replace />} />
+                    <Route path="refund-tracking" element={<Navigate to="/dashboard/settings?tab=refunds" replace />} />
+                    <Route path="checkout" element={<div data-section="checkout">{canOrder ? <Checkout /> : <BlockedOrder />}</div>} />
+                    <Route path="premium" element={<PremiumPortal user={user} isPremium={isPremium} />} />
+                    <Route path="refunds/:refundId" element={<RefundDetails />} />
+                    <Route path="refund-status/:refundId" element={<RefundDetails />} />
+                    <Route path="refund-status" element={<RefundDetails />} />
+                    <Route path="*" element={<Navigate to="home" replace />} />
+                  </Routes>
+                </Suspense>
+              </DashboardSubErrorBoundary>
             </section>
-          </main>
+          </div>
         </div>
       </div>
       {/* Floating AI Chat Assistant & Floating Cart */}
       <FloatingCart />
-      <AshirwadChatbot user={{ ...user, wallet_balance: walletBalance }} canOrder={canOrder} />
+      <Suspense fallback={null}>
+        <AshirwadChatbot user={{ ...user, wallet_balance: walletBalance }} canOrder={canOrder} />
+      </Suspense>
     </div>
   );
 }

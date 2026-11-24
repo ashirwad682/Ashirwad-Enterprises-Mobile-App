@@ -99,29 +99,49 @@ class BestSellerService {
       const nowIso = now.toISOString();
       const rollingCutoff = new Date(now.getTime() - this.config.rollingWindowHours * 60 * 60 * 1000).toISOString();
 
-      // 1. Fetch valid, non-cancelled orders from the rolling 24-hour window
-      const { data: orders, error: ordersErr } = await this.supabase
-        .from('orders')
-        .select('id, status, created_at, items')
-        .neq('status', 'Cancelled')
-        .gte('created_at', rollingCutoff)
-        .order('created_at', { ascending: false });
+      const safeQuery = async (promise, ms = 1500) => {
+        let timer;
+        const timeoutPromise = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Supabase query timeout')), ms);
+        });
+        try {
+          return await Promise.race([promise, timeoutPromise]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
 
-      if (ordersErr) {
-        console.error('[BestSellerService] Orders fetch error:', ordersErr);
-        this.isEvaluating = false;
-        return this.getActiveBestSellers();
+      // 1. Fetch valid, non-cancelled orders from the rolling 24-hour window
+      let orders = [];
+      try {
+        let q = this.supabase
+          .from('orders')
+          .select('id, status, created_at, items');
+        if (typeof q.neq === 'function') q = q.neq('status', 'Cancelled');
+        if (typeof q.gte === 'function') q = q.gte('created_at', rollingCutoff);
+        if (typeof q.order === 'function') q = q.order('created_at', { ascending: false });
+        const res = await safeQuery(q);
+        orders = res?.data || [];
+        if (res?.error) {
+          console.error('[BestSellerService] Orders fetch error:', res.error);
+        }
+      } catch (err) {
+        console.error('[BestSellerService] Orders fetch error:', err);
       }
 
       // 2. Fetch current in-stock, active products
-      const { data: products, error: prodsErr } = await this.supabase
-        .from('products')
-        .select('id, name, stock, is_active');
-
-      if (prodsErr) {
-        console.error('[BestSellerService] Products fetch error:', prodsErr);
-        this.isEvaluating = false;
-        return this.getActiveBestSellers();
+      let products = [];
+      try {
+        const q = this.supabase
+          .from('products')
+          .select('id, name, stock, is_active');
+        const res = await safeQuery(q);
+        products = res?.data || [];
+        if (res?.error) {
+          console.error('[BestSellerService] Products fetch error:', res.error);
+        }
+      } catch (err) {
+        console.error('[BestSellerService] Products fetch error:', err);
       }
 
       const productMap = new Map();

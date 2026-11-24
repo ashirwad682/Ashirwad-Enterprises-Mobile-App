@@ -17,22 +17,36 @@ export const DeliveryAttendanceScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadAttendance = async () => {
+  const loadAttendance = async (forceRefresh = false) => {
     try {
       const { data, error } = await supabase
         .from('delivery_attendance')
-        .select('*')
+        .select('id, partner_id, timestamp, type, lat, lng')
         .order('timestamp', { ascending: false })
         .limit(20);
 
       if (!error && data && data.length > 0) {
         setAttendanceList(data);
       } else {
-        // Fallback default fleet status if no punches yet today
-        setAttendanceList([
-          { id: '1', partner_id: 'Ramesh Kumar', timestamp: new Date().toISOString(), type: 'in', lat: 25.5941, lng: 85.1376 },
-          { id: '2', partner_id: 'Suresh Singh', timestamp: new Date().toISOString(), type: 'in', lat: 25.6012, lng: 85.1420 },
-        ]);
+        // Query registered partners to show current roster status
+        const { data: partners } = await supabase
+          .from('delivery_partners')
+          .select('id, name, status, vehicle_number');
+
+        if (partners && partners.length > 0) {
+          setAttendanceList(
+            partners.map((p) => ({
+              id: p.id,
+              partner_id: p.name || `Partner ${p.id.slice(0, 6)}`,
+              timestamp: new Date().toISOString(),
+              type: p.status === 'active' ? 'in' : 'out',
+              lat: null,
+              lng: null,
+            }))
+          );
+        } else {
+          setAttendanceList([]);
+        }
       }
     } catch (err) {
       console.warn('Supabase delivery attendance error:', err);
@@ -49,7 +63,7 @@ export const DeliveryAttendanceScreen: React.FC = () => {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: theme.background }]}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadAttendance(); }} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadAttendance(true); }} />}
     >
       <View style={styles.content}>
         <Text style={[styles.title, { color: theme.textPrimary }]}>
@@ -61,6 +75,12 @@ export const DeliveryAttendanceScreen: React.FC = () => {
 
         {loading ? (
           <ActivityIndicator size="small" color={theme.primary} style={{ marginVertical: 20 }} />
+        ) : attendanceList.length === 0 ? (
+          <View style={{ padding: 32, alignItems: 'center' }}>
+            <Text style={{ fontSize: 14, color: theme.textMuted, textAlign: 'center' }}>
+              No fleet attendance punches recorded today yet.
+            </Text>
+          </View>
         ) : (
           attendanceList.map((driver) => {
             const isOnDuty = driver.type === 'in';

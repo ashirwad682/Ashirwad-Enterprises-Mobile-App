@@ -39,7 +39,7 @@ export async function registerServiceWorker() {
 // 2) Get Subscription State
 export async function getSubscriptionState() {
   const result = {
-    supported: 'serviceWorker' in navigator && 'PushManager' in window,
+    supported: typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof window !== 'undefined' && 'PushManager' in window,
     permission: 'default',
     subscribed: false,
     subscription: null
@@ -47,7 +47,9 @@ export async function getSubscriptionState() {
 
   if (!result.supported) return result
 
-  result.permission = Notification.permission
+  if (typeof Notification !== 'undefined') {
+    result.permission = Notification.permission
+  }
 
   try {
     const registration = await navigator.serviceWorker.getRegistration('/')

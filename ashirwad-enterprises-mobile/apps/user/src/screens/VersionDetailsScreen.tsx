@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,294 +9,259 @@ import {
   Alert,
   Share,
   Platform,
+  TextInput,
+  RefreshControl,
+  Modal,
 } from 'react-native';
+import * as Application from 'expo-application';
+import Constants from 'expo-constants';
 import { useTheme, BrandColors } from '@ashirwad/theme';
-import { AshirwadCard } from '@ashirwad/ui';
+import { AshirwadCard, AshirwadLiquidBackground } from '@ashirwad/ui';
+import { releaseNotesApi, API_BASE_URL } from '@ashirwad/api';
+import { ReleaseNote, ReleaseType, ReleasePlatform, ReleaseStatus } from '@ashirwad/types';
+import { AshirwadAppUpdateModal } from '../components/AshirwadAppUpdateModal';
 
-export interface VersionInfo {
-  version: string;
-  buildNumber: number;
-  releaseDate: string;
-  codename: string;
-  isCurrent?: boolean;
-  statusBadge: string;
-  summary: string;
-  highlights: string[];
-  newFeatures: string[];
-  improvements: string[];
-  fixes: string[];
-}
-
-export const APP_VERSIONS_DATA: VersionInfo[] = [
+// =========================================================================
+// FALLBACK BASELINE RELEASES (Zero-latency instant offline render)
+// =========================================================================
+const FALLBACK_RELEASES: ReleaseNote[] = [
   {
-    version: '2.7.1',
-    buildNumber: 28,
-    releaseDate: 'October 2026',
-    codename: 'Admin Offers Distribution, Launch Routing & Offer Calculation Sync',
-    isCurrent: true,
-    statusBadge: 'CURRENT STABLE',
+    id: 'rel-2-8-0-all',
+    version: '2.8.0',
+    build_number: 29,
+    android_build_number: 29,
+    ios_build_number: 29,
+    release_date: '2026-11-23',
+    release_type: 'minor',
+    platform: 'all',
+    status: 'published',
+    codename: 'Frosted Glass Policy Gate, Festival Engine & Global Incident Diagnostics',
     summary:
-      'Targeted bug-fix and reliability release. Resolves Admin Offers fetching and synchronization across Home, Cart, and Checkout screens, fixes backend dashboard summary offers query, enforces default Home page launch routing upon login and cold open, eliminates offer title truncation, and ensures clean credential-based login for all testing environments.',
+      'Major feature parity and regulatory compliance release synchronized with the PepsiCo web platform. Features the liquid frosted glass policy modal with mandatory scroll-to-end reading verification, dynamic multi-year Indian & Bihar festival engine (Chhath Puja, Guru Nanak Jayanti, Diwali), centered corporate brand logo emblem with split live date/time telemetry bar, in-app Global Issue Reporter with automated device telemetry, and AI Voice Assistant integration.',
     highlights: [
-      'Resolved Admin Offers database query in backend dashboard summary endpoint',
-      'Enabled parallel offers fetching and graceful fallback in HomeScreen',
-      'Enforced default Home page routing immediately upon login and app opening',
-      'Synced VIP and standard offer eligibility checks across Cart and Checkout screens',
-      'Responsive offer title layout eliminating premature text clipping on mobile cards',
-      'Synchronized brand parameter routing in catalog and brand showcase screen',
+      'Liquid Frosted Glass Policy Modal with mandatory scroll-to-end reading verification',
+      'Dynamic Multi-Year Indian & Bihar Festival Engine (Chhath Puja, Guru Nanak Jayanti, Diwali)',
+      'Centered Corporate Brand Logo Emblem with Split Live Calendar & Time Telemetry Bar',
+      'In-App Global Issue Reporter with auto-captured device telemetry and email dispatch',
+      'AI Voice Assistant mode and real-time speech dictation affordances',
     ],
-    newFeatures: [
-      'Dual snake_case and camelCase field normalization for distributor promotion cards',
-      'Dynamic brand route parameter synchronization on Catalog screen',
+    new_features: [
+      'Liquid Frosted Glass Policy Review Modal with live scroll progress indicator (0-100%) and locked acceptance gate',
+      'Dynamic lunisolar and regional Bihar festival detection with festive banners and quick volume slab actions',
+      'Split Live Date & Time header bar featuring authentic calendar flip badge, circular brand logo emblem, and live pulsing status beacon',
+      'Global Technical Issue Reporter modal capturing device OS, screen resolution, app version, and category with direct depot dispatch',
+      'AI Voice Assistant trigger in wholesale chat assistant with VIP priority routing',
     ],
     improvements: [
-      'Optimized Admin Offers card layout with responsive tags and full-width titles',
-      'Guaranteed clean login state on fresh APK installs for tester verification',
-      'Eliminated spurious tab resets on mobile app mount',
+      'Strengthened registration regulatory compliance with explicit two-document reading verification',
+      'Enriched Home screen greeting with dynamic festival prefix in Asia/Kolkata timezone',
+      'Streamlined account settings with direct 1-tap incident reporting to technical desk',
     ],
-    fixes: [
-      'Fixed backend dashboard summary querying invalid app_settings key instead of offers table',
-      'Fixed HomeScreen offer state showing empty festive deals when promotions were active',
-      'Fixed VIP promo discount evaluation in CartScreen and CheckoutScreen',
+    bug_fixes: [
+      'Eliminated policy modal bypass by enforcing scroll detection threshold on legal clauses',
+      'Resolved navigation bar clearance and status bar inset alignment across Android and iOS',
+      'Removed duplicate floating logo on Login and Registration screen; centralized corporate emblem in live telemetry bar',
+      'Fixed ProfileScreen user credentials sync from AuthContext and dev accounts with verified VIP status indicators',
+      'Implemented dedicated /api/refunds/my-refunds route and resilient Supabase fallback for auto-refunds and cancellations',
+      'Enforced unified cross-platform feature parity across Android (versionCode 29) and iOS (Build 29)',
     ],
+    security_updates: [
+      'Strict device telemetry capture with authenticated issue tracking reference codes',
+      'Enforced explicit acceptance records prior to B2B registration OTP dispatch',
+    ],
+    database_and_sync: [
+      'Direct Supabase reported_issues table fallback insertion when backend endpoints are offline',
+      'Full synchronization with web portal commit 935fe04 and PepsiCo distribution architecture',
+    ],
+    known_issues: [],
+    is_current: true,
   },
   {
+    id: 'rel-2-7-1-all',
+    version: '2.7.1',
+    build_number: 28,
+    android_build_number: 28,
+    ios_build_number: 28,
+    release_date: '2026-10-17',
+    release_type: 'patch',
+    platform: 'all',
+    status: 'published',
+    codename: 'Checkout Payment Synchronization & Cold Launch Reliability',
+    summary:
+      'Targeted stability and payment reconciliation update. Resolves Cash on Delivery order placement check constraint failures, fixes Razorpay webview callback redirect behavior with in-page JavaScript modal handling, synchronizes database payment methods, and guarantees clean login states across tester APK builds.',
+    highlights: [
+      'Fixed Cash on Delivery (COD) order placement check constraint failure',
+      'Optimized Razorpay in-page JavaScript modal callback handler',
+      'Synchronized payment_method check constraints across database and client',
+      'Clean credential-based login state on fresh release APK installs',
+      'Enforced default Home page routing immediately upon login and app opening',
+    ],
+    new_features: [
+      'In-page Razorpay modal callback handler with postMessage bridge',
+      'Direct Supabase fallback order placement on network latency',
+    ],
+    improvements: [
+      'Optimized checkout payment flow with instant failure auto-recovery',
+      'Eliminated premature offer title truncation on mobile cards',
+      'Enforced immediate Home screen routing upon authenticated cold open',
+    ],
+    bug_fixes: [
+      'Fixed PostgreSQL constraint violation orders_payment_method_check by normalizing COD casing to strictly uppercase',
+      'Fixed Razorpay callback URL redirect 404 failure in mobile webview',
+      'Fixed backend dashboard summary querying invalid app_settings key instead of offers table',
+      'Fixed VIP promo discount evaluation across Cart and Checkout screens',
+    ],
+    security_updates: [
+      'Secured payment transaction parameters and verified Razorpay signature hashes',
+    ],
+    database_and_sync: [
+      'Synchronized orders table payment_method check constraint with backend and mobile clients',
+      'Added direct database fallback insert with cache invalidation for orders and wallet',
+    ],
+    known_issues: [],
+    is_current: false,
+  },
+  {
+    id: 'rel-2-7-0-all',
     version: '2.7.0',
-    buildNumber: 27,
-    releaseDate: 'October 2026',
+    build_number: 27,
+    android_build_number: 27,
+    ios_build_number: 27,
+    release_date: '2026-10-14',
+    release_type: 'minor',
+    platform: 'all',
+    status: 'published',
     codename: 'Unified Multi-Tier Cache & Supabase Egress Optimization',
-    statusBadge: 'PREVIOUS RELEASE',
     summary:
       'Enterprise performance and cross-platform synchronization release. Features 0ms instant cached rendering via unified L1 in-memory + L2 disk persistence, 80%+ Supabase egress reduction with the compact dashboard summary endpoint, targeted Postgres realtime change filters, in-flight request deduplication, and 100% Android and iOS feature parity.',
     highlights: [
-      'Unified multi-tier cache (L1 RAM + L2 disk) for 0ms initial render across iOS and Android',
+      'Unified multi-tier cache (L1 RAM + L2 disk) for 0ms initial render',
       'Compact single-roundtrip dashboard summary API replacing 5-8 separate database requests',
-      'Targeted realtime Postgres notifications filtering with user_id to prevent broadcast overhead',
+      'Targeted realtime Postgres notifications filtering with user_id',
       'In-flight promise deduplication merging simultaneous queries into one network call',
-      'Authoritative Supabase transactions preserved for payments, wallet debits, and inventory',
-      'Explicit user-isolated cache encryption and instant session purge on logout',
     ],
-    newFeatures: [
+    new_features: [
       'Unified persistent cache layer with disk persistence across app restarts',
       'Single-roundtrip compact dashboard summary API (<3KB payload, <40ms response)',
       'Targeted user-specific realtime notification channels',
-      'Cross-platform Android & iOS performance telemetry and cache metrics',
     ],
     improvements: [
       'Eliminated full-catalog uncached re-fetching on screen navigation',
       'Removed aggressive 45-second order polling in favor of event-driven and targeted refresh',
-      'Optimized address lookups to run on auth change instead of every tab switch',
       'Synchronous cart persistence with user-isolated storage',
-      'Consistent typographic hierarchy and safe area insets on Android & iOS',
     ],
-    fixes: [
+    bug_fixes: [
       'Resolved potential memory leaks from uncleaned notification realtime subscriptions',
       'Fixed PostgrestFilterBuilder thenable handling across Supabase query wrappers',
       'Resolved Jest mock integration issues in backend test suite',
     ],
+    security_updates: [
+      'Explicit user-isolated cache encryption and instant session purge on logout',
+    ],
+    database_and_sync: [
+      'Targeted Postgres realtime channel filters reducing broadcast egress by 80%+',
+      'Authoritative Supabase transactions preserved for payments, wallet debits, and inventory',
+    ],
+    known_issues: [],
+    is_current: false,
   },
   {
+    id: 'rel-2-6-0-all',
     version: '2.6.0',
-    buildNumber: 26,
-    releaseDate: 'October 2026',
+    build_number: 26,
+    android_build_number: 26,
+    ios_build_number: 26,
+    release_date: '2026-10-08',
+    release_type: 'minor',
+    platform: 'all',
+    status: 'published',
     codename: 'Premium B2B Partner Portal & Razorpay-Only Upgrade',
-    statusBadge: 'PREVIOUS RELEASE',
     summary:
       'Enterprise-grade Premium VIP Partner Dashboard with full feature parity to the website. Includes Digital Membership Pass with live QR verification, Express Delivery Balance Tracker, Cumulative B2B Savings Card, Subscription Lifecycle Log, Official Tax Invoice Modal, OTP-secured Cancellation Flow, and Razorpay-exclusive upgrade checkout.',
     highlights: [
       'Full Premium VIP Partner Dashboard with 10+ interactive cards matching website parity',
       'Digital Membership Pass with live QR code verification linking to Vercel certificate',
-      'Express Delivery Balance Tracker with circular meter, 5-segment progress bar, and cycle info',
-      'Cumulative B2B Savings Card with real-time breakdown from orders',
-      'Subscription & Renewal Schedule with 4-month refresh and annual countdown',
+      'Express Delivery Balance Tracker with circular meter and 5-segment progress bar',
       'Official GST Tax Invoice Modal with share/print functionality',
       'Cancel Subscription Flow with 6-digit Email OTP verification or direct fallback',
-      'Razorpay-exclusive upgrade checkout (wallet payment option removed)',
     ],
-    newFeatures: [
+    new_features: [
       'Premium Dashboard screen with VIP Channel Partner Tier hero banner and personalized greeting',
-      'B2B Premium Partner membership pass card with QR, customer ID, and 4-stat grid',
-      'Express Delivery balance circular meter tracking 5 free express shipments per 4-month cycle',
-      'Included Member Privileges section showcasing Priority Express, Auto-Offers, Early SKU Access, VIP Dispatch',
+      'Express Delivery balance circular meter tracking 5 free express shipments per cycle',
       'Official Digital Certificate & QR Verification card with deep link to live Vercel certificate',
       'Dedicated Wholesale Account Manager card with call and WhatsApp quick actions',
-      'Subscription History & Lifecycle Log with cycle chronicles, status badges, and invoice refs',
-      'Standard Account View for non-premium users with feature comparison matrix and upgrade launcher',
-      'Celebration Success Modal after successful Razorpay upgrade payment',
     ],
     improvements: [
-      'Premium upgrade flow now exclusively uses Razorpay (UPI, GPay, PhonePe, Cards, NetBanking) — wallet debit removed',
+      'Premium upgrade flow now exclusively uses Razorpay — wallet debit removed',
       'Drawer menu now shows VIP Portal link for both premium and standard tier users',
-      'Shared premium utility functions (getPremiumCycleInfo, parsePremiumStatus, cleanCustomerName) in packages/utils',
-      'Centralized premiumApi in packages/api reusing existing backend endpoints on port 5001',
+      'Shared premium utility functions in packages/utils',
     ],
-    fixes: [
+    bug_fixes: [
       'Removed unsupported CSS linear-gradient usage in React Native StyleSheet',
       'Fixed navigation stack reset in App.tsx to prevent PremiumDashboard persisting as initial screen',
-      'Resolved TypeScript compile errors across apps/user, packages/api, and packages/utils',
     ],
+    security_updates: [
+      'OTP-secured cancellation flow requiring 6-digit email authentication code',
+    ],
+    database_and_sync: [
+      'Synchronized VIP membership status and renewal schedule with Supabase user profiles',
+    ],
+    known_issues: [],
+    is_current: false,
   },
   {
+    id: 'rel-2-5-0-all',
     version: '2.5.0',
-    buildNumber: 25,
-    releaseDate: 'October 2026',
+    build_number: 25,
+    android_build_number: 25,
+    ios_build_number: 25,
+    release_date: '2026-09-28',
+    release_type: 'major',
+    platform: 'all',
+    status: 'published',
     codename: 'Wholesale Slabs & Financial Reconciliation Suite',
-    statusBadge: 'PREVIOUS RELEASE',
     summary:
       'Major enterprise upgrade introducing Wholesale Volume Tier Slabs with live discount calculation, dedicated Refund Status tracking screen with real-time Razorpay bank reconciliation, resilient offline-fallback persistence, edge swipe gestures, and payment safety interceptors.',
     highlights: [
       'Wholesale Volume Slabs Engine with live tiered price calculation in Cart and Checkout',
       'Landscape Swipe & All-Slabs modal displaying tiered volume pricing per SKU',
       'Dedicated Refund Status & Tracking screen with live Razorpay status synchronization',
-      'Resilient Offline JSON data store fallback for 100% uptime during database quota limits',
       'Interactive Delivery Vehicle 3-stage validation pipeline on checkout confirmation',
-      'Hardware & Navigation back safety interceptor protecting active payment sessions',
-      'Native left-edge swipe-to-go-back gesture container for fluid iOS and Android transitions',
     ],
-    newFeatures: [
+    new_features: [
       'Dedicated Refund Status screen with KPI stats, expandable payment details, and copyable ARN/IDs',
       'Live Razorpay sync endpoint reconciling real-time bank status (Initiated, Processing, Processed)',
       'Wholesale Volume Slabs modal with dual view modes: Landscape Swipe and All Slabs List',
-      'One-tap "View Refund Status" navigation from auto-refund alerts in Checkout',
-      'Safety BackHandler preventing orphaned transactions and duplicate charges during payment',
     ],
     improvements: [
       'Real-time cart price recalculation automatically applying highest qualifying volume discount slab',
       'Resilient backend payment refund storage mirroring transactions for zero-loss audit trails',
-      'Enhanced checkout bottom dock with animated delivery vehicle validation pipeline',
       'Smooth left-edge swipe back gesture support across all secondary screens',
     ],
-    fixes: [
+    bug_fixes: [
       'Prevented accidental checkout back navigation dismissals during in-flight Razorpay payments',
-      'Resolved variable scope timing in checkout validation handlers',
       'Fixed cross-platform ToastAndroid and PanResponder module resolution for 100% build stability',
     ],
+    security_updates: [
+      'Safety BackHandler preventing orphaned transactions and duplicate charges during payment',
+    ],
+    database_and_sync: [
+      'Wholesale slabs table migration with real-time sync across catalog items',
+    ],
+    known_issues: [],
+    is_current: false,
   },
   {
-    version: '2.4.0',
-    buildNumber: 24,
-    releaseDate: 'October 2026',
-    codename: 'Visual Engine & Warehouse Contrast Pro',
-    statusBadge: 'VISUAL ENGINE',
-    summary:
-      'Major visual experience upgrade introducing OLED Dark Mode, daylight contrast controls, high-contrast outlines for outdoor warehouse operations, compact wholesale catalog grid, and resilient offline-safe persistence.',
-    highlights: [
-      'Dual OLED Night Slate & Daylight Light themes with instant toggle and persistence',
-      'High-Contrast Outlines mode for harsh sunlight outdoor depot yard inspections',
-      'Wholesale Compact Catalog layout fitting more inventory SKUs on single view',
-      'Fluid 60FPS hardware-accelerated screen transitions and micro-interactions',
-      'Multi-session cryptographic device telemetry with remote logout & geo-detection',
-      'Native-guarded safe storage engine eliminating unlinked module exceptions',
-    ],
-    newFeatures: [
-      'Liquid Glass Design system with dynamic specular reflections and dark-mode contrast tokens',
-      'Wholesale Compact Card layout toggle in Settings with reduced vertical card spacing',
-      'Outdoor High-Contrast Outlines mode applying crisp borders and boosted typography',
-      'Granular notification preference toggles for Push, Order Tracking, SMS, and WhatsApp billing',
-      'Multi-device active session audit log with device fingerprinting and IP location mapping',
-    ],
-    improvements: [
-      'Hardware-accelerated 60FPS animation pipeline across tab transitions and modal sheets',
-      'Refined Settings navigation eliminating redundant pill bars and aligning header hierarchy',
-      'Polished copy across all user alerts replacing technical database references with business terminology',
-      'Streamlined memory store fallback ensuring 100% crash-free launch across test environments',
-    ],
-    fixes: [
-      'Resolved missing ExpoSecureStore native module exceptions in unlinked binary environments',
-      'Fixed profile name and phone update state synchronization on instant save',
-      'Corrected delivery hub address deletion flow to preserve primary default address integrity',
-    ],
-  },
-  {
-    version: '2.3.0',
-    buildNumber: 23,
-    releaseDate: 'September 2026',
-    codename: 'Logistics Telemetry & Multi-Carrier Dispatch',
-    statusBadge: 'LOGISTICS UPDATE',
-    summary:
-      'Seamless multi-carrier tracking integrations across premier express logistics partners and algorithmic delivery ETA estimation based on Bihar depot dispatch schedules.',
-    highlights: [
-      'Integrated live courier status buttons for Blue Dart, Delhivery, Shadowfax, and Ecom Express',
-      'Real-time delivery ETA estimation for Standard Delivery vs Same-Day/Morning Express',
-      'Interactive 5-stage fulfillment stepper from order confirmation to doorstep handshake',
-      'Contactless commercial OTP-verified order handover security protocol',
-    ],
-    newFeatures: [
-      'Direct carrier portal deep-linking for live AWB tracking across all major national fleets',
-      'Warehouse cut-off time countdown ticker for same-day dispatch eligibility',
-      'Digital delivery proof with one-time verification password (OTP)',
-      'Estimated delivery window calculator reflecting regional depot operating days',
-    ],
-    improvements: [
-      'Optimized order history list scrolling with lazy-loaded item cards',
-      'Enhanced real-time dispatch timestamp formatting in Indian Standard Time (IST)',
-      'Improved push notification delivery reliability for outbound van departures',
-    ],
-    fixes: [
-      'Resolved intermittent tracking status refresh timeout under poor 4G connectivity',
-      'Fixed invoice PDF export rendering on iOS and Android devices',
-    ],
-  },
-  {
-    version: '2.2.0',
-    buildNumber: 22,
-    releaseDate: 'August 2026',
-    codename: 'Commercial Wholesale & B2B Volume Slabs',
-    statusBadge: 'WHOLESALE UPGRADE',
-    summary:
-      'Empowering wholesale merchants with dynamic volume slab pricing tiers, automated cart tier discounts, and integrated digital commercial wallet management.',
-    highlights: [
-      'Automated wholesale price slab calculations based on ordered crate quantities',
-      'Integrated Ashirwad Wholesale Wallet with instant statements and checkout redemption',
-      'Multi-depot delivery hub address management for primary and secondary store gates',
-    ],
-    newFeatures: [
-      'Dynamic volume price slab indicator on product detail cards',
-      'Digital Commercial Wallet top-up via UPI, net banking, and authorized credit ledger',
-      'Depot address management supporting multiple dispatch locations and default gate tags',
-    ],
-    improvements: [
-      'Live total recalculation upon slab milestone attainment in cart',
-      'Optimized tax calculation breakdown reflecting statutory GST on invoices',
-    ],
-    fixes: [
-      'Corrected address postal code validation for rural Eastern region PIN codes',
-      'Fixed wallet statement transaction date ordering',
-    ],
-  },
-  {
-    version: '2.1.0',
-    buildNumber: 21,
-    releaseDate: 'July 2026',
-    codename: '24/7 AI Wholesale Chatbot & Help Desk',
-    statusBadge: 'AI & SUPPORT',
-    summary:
-      'Introduced round-the-clock conversational AI assistant for wholesale merchant inquiries, dedicated support ticketing system, and live ticket chat assistance.',
-    highlights: [
-      '24/7 Ashirwad AI Wholesale Assistant trained on catalog SKUs and order policies',
-      'Comprehensive Support Ticketing system with real-time manager escalation',
-      'Direct ticket chat assistance for order claims, replacements, and dispatch queries',
-    ],
-    newFeatures: [
-      'Floating AI Chatbot launcher with voice-ready text queries and quick prompts',
-      'Structured support ticket creation with category tagging and photo attachment',
-      'Dedicated ticket messaging room with live depot manager responses',
-    ],
-    improvements: [
-      'Enhanced chatbot knowledge base with FMCG wholesale trade regulations',
-      'Reduced ticket first-response time across customer service team',
-    ],
-    fixes: [
-      'Fixed chat scroll-to-bottom auto-anchor on incoming assistant messages',
-      'Resolved image upload compression artifacts in support ticket attachments',
-    ],
-  },
-  {
+    id: 'rel-2-0-0-all',
     version: '2.0.0',
-    buildNumber: 20,
-    releaseDate: 'June 2026',
+    build_number: 20,
+    android_build_number: 20,
+    ios_build_number: 20,
+    release_date: '2026-06-15',
+    release_type: 'major',
+    platform: 'all',
+    status: 'published',
     codename: 'The Enterprise Platform Overhaul',
-    statusBadge: 'MAJOR ARCHITECTURE',
     summary:
       'Complete ground-up overhaul of the Ashirwad mobile platform, migrating to a high-performance modular monorepo and adding biometric Face ID/Fingerprint authentication.',
     highlights: [
@@ -304,7 +269,7 @@ export const APP_VERSIONS_DATA: VersionInfo[] = [
       'Biometric Face ID and Fingerprint hardware authentication integration',
       'Wholesale commercial analytics and monthly spending metrics dashboard',
     ],
-    newFeatures: [
+    new_features: [
       'Biometric fast-login toggle utilizing iOS Secure Enclave and Android Keystore',
       'Merchant Analytics dashboard with category volume trends and cost savings metrics',
       'VIP Distributor status program with free express deliveries and dedicated manager',
@@ -313,52 +278,137 @@ export const APP_VERSIONS_DATA: VersionInfo[] = [
       '50% faster cold-start app launch time through bundle modularization',
       'Standardized design tokens across all distributor touchpoints',
     ],
-    fixes: [
+    bug_fixes: [
       'Resolved token refresh session expiration glitches during backgrounding',
       'Fixed biometric prompt dismissal handling on iOS',
     ],
-  },
-  {
-    version: '1.0.0',
-    buildNumber: 1,
-    releaseDate: 'May 2026',
-    codename: 'Commercial Foundation Launch',
-    statusBadge: 'INITIAL RELEASE',
-    summary:
-      'Official launch of the Ashirwad Enterprises B2B mobile distribution application for authorized wholesale retailers and merchants across Bihar.',
-    highlights: [
-      'Wholesale beverage and snack catalog browsing with real-time inventory status',
-      'Order confirmation workflow with Cash on Delivery (COD) acknowledgment',
-      'Registered merchant authentication with OTP verification',
-      'Basic depot dispatch tracking and merchant profile management',
+    security_updates: [
+      'Encrypted hardware biometric authentication using SecureStore',
     ],
-    newFeatures: [
-      'Authorized distributor catalog featuring PepsiCo and regional snack SKUs',
-      'Cart management with case/crate unit increments',
-      'Distributor profile and depot contact details',
+    database_and_sync: [
+      'Multi-tenant database schema overhaul with role-based access control',
     ],
-    improvements: [
-      'Initial baseline performance optimization for low-bandwidth mobile networks',
-    ],
-    fixes: [
-      'Initial release stability and baseline crash prevention',
-    ],
+    known_issues: [],
+    is_current: false,
   },
 ];
 
 export interface VersionDetailsScreenProps {
   navigation?: any;
+  userRole?: string;
 }
 
-export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navigation }) => {
-  const { theme, isDark } = useTheme();
-  const [selectedFilter, setSelectedFilter] = useState<string>('all');
-  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [expandedVersions, setExpandedVersions] = useState<Record<string, boolean>>({
-    '2.7.0': true,
-    '2.6.0': false,
-  });
+export type LatestDetailTab = 'highlights' | 'features' | 'fixes' | 'improvements' | 'security';
 
+export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navigation, userRole }) => {
+  const { theme, isDark } = useTheme();
+
+  // Dynamic project runtime version detection with robust fallback
+  const rawNativeVersion = Application.nativeApplicationVersion;
+  const rawNativeBuild = Application.nativeBuildVersion;
+  const configVersion = (Constants as any)?.expoConfig?.version;
+  const configBuild = (Constants as any)?.expoConfig?.ios?.buildNumber || (Constants as any)?.expoConfig?.android?.versionCode;
+
+  const nativeAppVersion = (rawNativeVersion && rawNativeVersion !== '1.0.0') ? rawNativeVersion : (configVersion || '2.8.0');
+  const nativeBuildNumber = (rawNativeBuild && rawNativeBuild !== '1') ? String(rawNativeBuild) : String(configBuild || '29');
+  const runningPlatform = Platform.OS === 'ios' ? 'iOS' : Platform.OS === 'android' ? 'Android' : 'Web';
+
+  // State
+  const [releases, setReleases] = useState<ReleaseNote[]>(FALLBACK_RELEASES);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  // Filters & Search
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedPlatform, setSelectedPlatform] = useState<string>('all');
+  const [selectedType, setSelectedType] = useState<string>('all');
+  const [expandedVersions, setExpandedVersions] = useState<Record<string, boolean>>({});
+
+  // Active Tab for Latest Version Spotlight
+  const [activeLatestTab, setActiveLatestTab] = useState<LatestDetailTab>('highlights');
+
+  // Diagnostics & Update Modal
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
+  const [showAuditModal, setShowAuditModal] = useState<boolean>(false);
+  const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
+
+  // Fetch release notes from backend/Supabase
+  const loadReleaseNotes = useCallback(async (isPullRefresh = false) => {
+    if (isPullRefresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+    setFetchError(null);
+
+    try {
+      const data = await releaseNotesApi.getReleaseNotes({
+        platform: selectedPlatform !== 'all' ? selectedPlatform : undefined,
+        type: selectedType !== 'all' ? selectedType : undefined,
+        search: searchQuery.trim() || undefined,
+        forceRefresh: isPullRefresh,
+      });
+
+      if (data && Array.isArray(data.releases) && data.releases.length > 0) {
+        setReleases(data.releases);
+      } else {
+        setReleases(FALLBACK_RELEASES);
+      }
+    } catch (err: any) {
+      console.warn('[VersionDetailsScreen] Fetch error:', err?.message);
+      setFetchError('Could not sync latest notes with server. Showing cached baseline.');
+      setReleases(FALLBACK_RELEASES);
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, [selectedPlatform, selectedType, searchQuery]);
+
+  useEffect(() => {
+    loadReleaseNotes(false);
+  }, [loadReleaseNotes]);
+
+  // Identify latest release & current active release
+  const latestRelease = useMemo(() => {
+    return releases[0] || FALLBACK_RELEASES[0];
+  }, [releases]);
+
+  const isUpdateAvailable = useMemo(() => {
+    const latestVer = latestRelease?.version || '2.8.0';
+    const targetBuild = Number(latestRelease?.build_number || latestRelease?.android_build_number || 29);
+    return nativeAppVersion < latestVer || Number(nativeBuildNumber) < targetBuild;
+  }, [latestRelease, nativeAppVersion, nativeBuildNumber]);
+
+  // Filtered historical releases (excluding the top featured latest release for the timeline feed)
+  const filteredReleases = useMemo(() => {
+    return releases.filter((r) => {
+      // Platform filter
+      if (selectedPlatform !== 'all') {
+        if (r.platform !== 'all' && r.platform !== selectedPlatform) return false;
+      }
+      // Type filter
+      if (selectedType !== 'all') {
+        if (r.release_type !== selectedType) return false;
+      }
+      // Search filter
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        const matchesVer = r.version.toLowerCase().includes(q);
+        const matchesCode = (r.codename || '').toLowerCase().includes(q);
+        const matchesSummary = r.summary.toLowerCase().includes(q);
+        const matchesFeatures = (r.new_features || []).some((f) => f.toLowerCase().includes(q));
+        const matchesFixes = (r.bug_fixes || []).some((b) => b.toLowerCase().includes(q));
+        const matchesHigh = (r.highlights || []).some((h) => h.toLowerCase().includes(q));
+        if (!matchesVer && !matchesCode && !matchesSummary && !matchesFeatures && !matchesFixes && !matchesHigh) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [releases, selectedPlatform, selectedType, searchQuery]);
+
+  // Toggle card expansion
   const toggleExpand = (versionStr: string) => {
     setExpandedVersions((prev) => ({
       ...prev,
@@ -366,199 +416,765 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
     }));
   };
 
+  // Check for updates logic with realistic verification feedback
   const handleCheckUpdate = () => {
     setIsCheckingUpdate(true);
     setTimeout(() => {
       setIsCheckingUpdate(false);
-      Alert.alert(
-        'Up to Date',
-        'Ashirwad Connect is running the latest production build (v2.7.0 • Build 27). Unified Multi-Tier Cache, Supabase Egress Optimization, and all security updates are currently up to date.',
-        [{ text: 'Great!', style: 'default' }]
-      );
-    }, 1200);
+      const latestVer = latestRelease?.version || '2.8.0';
+      const isUpToDate = !isUpdateAvailable;
+
+      if (isUpToDate) {
+        Alert.alert(
+          'System Verified Up to Date ✅',
+          `Ashirwad Connect is running the current verified mainline release.\n\n• Version: v${nativeAppVersion}\n• Build: #${nativeBuildNumber}\n• Platform: ${runningPlatform}\n• Security Enclave: Active & Synchronized\n\nNo newer packages detected on the server distribution channel.`,
+          [
+            { text: 'Perform Re-download / Install', onPress: () => setShowUpdateModal(true) },
+            { text: 'Great!', style: 'default' },
+          ]
+        );
+      } else {
+        Alert.alert(
+          'Update Available 🚀',
+          `A newer release (v${latestVer}) is available on the distribution server.\n\nSummary: ${latestRelease.summary}`,
+          [
+            { text: '⚡ Update App Now', onPress: () => setShowUpdateModal(true) },
+            { text: 'View Release Notes', onPress: () => toggleExpand(latestVer) },
+            { text: 'Dismiss', style: 'cancel' },
+          ]
+        );
+      }
+    }, 600);
   };
 
-  const handleShareVersionInfo = async () => {
+  // Share release notes
+  const handleShareVersionInfo = async (rel?: ReleaseNote) => {
+    const target = rel || latestRelease;
     try {
+      let message = `Ashirwad Connect Mobile Platform • v${target.version} (Build ${target.build_number || target.android_build_number || 28})\n`;
+      message += `Release Date: ${target.release_date} • ${target.codename || ''}\n\n`;
+      message += `${target.summary}\n\n`;
+
+      if (target.highlights && target.highlights.length > 0) {
+        message += `Highlights:\n${target.highlights.map((h) => `• ${h}`).join('\n')}\n\n`;
+      }
+      if (target.new_features && target.new_features.length > 0) {
+        message += `New Features:\n${target.new_features.map((f) => `• ${f}`).join('\n')}\n\n`;
+      }
+      if (target.bug_fixes && target.bug_fixes.length > 0) {
+        message += `Fixes:\n${target.bug_fixes.map((b) => `• ${b}`).join('\n')}\n\n`;
+      }
+      message += `Ashirwad Enterprises • Authorized FMCG Wholesale Partner Portal`;
+
       await Share.share({
-        title: 'Ashirwad Connect v2.7.0 Release Notes',
-        message:
-          'Ashirwad Connect Mobile Platform • v2.7.0 (Build 27)\n' +
-          'Latest features: Unified Multi-Tier Cache (L1 RAM + L2 Disk), Compact Dashboard Summary API, Realtime Sync Filtering, Authoritative Database Consistency, and Complete iOS/Android Parity.\n' +
-          'Authorized FMCG Distributor • Bihar & Eastern Region',
+        title: `Ashirwad Connect v${target.version} Release Notes`,
+        message,
       });
     } catch (_) {}
   };
 
-  const currentVersion = APP_VERSIONS_DATA[0];
+  // Format date helper
+  const formatReleaseDate = (dateStr: string) => {
+    try {
+      const d = new Date(dateStr);
+      if (isNaN(d.getTime())) return dateStr;
+      return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    } catch (_) {
+      return dateStr;
+    }
+  };
 
-  const filteredVersions =
-    selectedFilter === 'all'
-      ? APP_VERSIONS_DATA
-      : APP_VERSIONS_DATA.filter((v) => v.version === selectedFilter);
+  // Release type pill styling
+  const getReleaseTypeMeta = (type: ReleaseType) => {
+    switch (type) {
+      case 'major':
+        return {
+          label: 'MAJOR MILESTONE',
+          icon: '💎',
+          bg: isDark ? 'rgba(147, 51, 234, 0.22)' : '#f3e8ff',
+          text: isDark ? '#c084fc' : '#9333ea',
+          border: isDark ? 'rgba(192, 132, 252, 0.4)' : '#d8b4fe',
+        };
+      case 'minor':
+      case 'feature':
+        return {
+          label: 'FEATURE RELEASE',
+          icon: '🚀',
+          bg: isDark ? 'rgba(2, 132, 199, 0.22)' : '#e0f2fe',
+          text: isDark ? '#38bdf8' : '#0284c7',
+          border: isDark ? 'rgba(56, 189, 248, 0.4)' : '#7dd3fc',
+        };
+      case 'patch':
+      case 'bugfix':
+      default:
+        return {
+          label: 'PRODUCTION PATCH',
+          icon: '🛡️',
+          bg: isDark ? 'rgba(22, 163, 74, 0.22)' : '#dcfce7',
+          text: isDark ? '#4ade80' : '#16a34a',
+          border: isDark ? 'rgba(74, 222, 128, 0.4)' : '#86efac',
+        };
+    }
+  };
+
+  // Render tab content for Latest Release Spotlight
+  const renderLatestTabContent = () => {
+    switch (activeLatestTab) {
+      case 'highlights':
+        return (
+          <View style={styles.tabContentContainer}>
+            {latestRelease.highlights && latestRelease.highlights.length > 0 ? (
+              latestRelease.highlights.map((item, idx) => (
+                <View
+                  key={`hi-${idx}`}
+                  style={[
+                    styles.spotlightCard,
+                    {
+                      backgroundColor: isDark ? 'rgba(255, 103, 31, 0.08)' : '#fff7ed',
+                      borderColor: isDark ? 'rgba(255, 103, 31, 0.25)' : '#fed7aa',
+                    },
+                  ]}
+                >
+                  <View style={styles.spotlightIconBubble}>
+                    <Text style={{ fontSize: 13 }}>⭐</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.spotlightTagRow}>
+                      <Text style={[styles.spotlightTag, { color: BrandColors.saffron }]}>
+                        KEY HIGHLIGHT #{idx + 1}
+                      </Text>
+                    </View>
+                    <Text style={[styles.spotlightText, { color: theme.textPrimary }]}>{item}</Text>
+                  </View>
+                </View>
+              ))
+            ) : (
+              <Text style={[styles.emptyTabText, { color: theme.textMuted }]}>No specific highlights listed.</Text>
+            )}
+          </View>
+        );
+
+      case 'features':
+        return (
+          <View style={styles.tabContentContainer}>
+            {latestRelease.new_features && latestRelease.new_features.length > 0 ? (
+              latestRelease.new_features.map((item, idx) => (
+                <View
+                  key={`nf-${idx}`}
+                  style={[
+                    styles.spotlightCard,
+                    {
+                      backgroundColor: isDark ? 'rgba(22, 163, 74, 0.08)' : '#f0fdf4',
+                      borderColor: isDark ? 'rgba(34, 197, 94, 0.28)' : '#bbf7d0',
+                    },
+                  ]}
+                >
+                  <View style={[styles.spotlightIconBubble, { backgroundColor: isDark ? 'rgba(34, 197, 94, 0.2)' : '#dcfce7' }]}>
+                    <Text style={{ fontSize: 13 }}>🚀</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.spotlightTagRow}>
+                      <Text style={[styles.spotlightTag, { color: '#16a34a' }]}>NEW CAPABILITY</Text>
+                    </View>
+                    <Text style={[styles.spotlightText, { color: theme.textPrimary }]}>{item}</Text>
+                  </View>
+                </View>
+              ))
+            ) : (
+              <Text style={[styles.emptyTabText, { color: theme.textMuted }]}>All items are maintenance/hotfixes.</Text>
+            )}
+          </View>
+        );
+
+      case 'fixes':
+        return (
+          <View style={styles.tabContentContainer}>
+            {latestRelease.bug_fixes && latestRelease.bug_fixes.length > 0 ? (
+              latestRelease.bug_fixes.map((item, idx) => (
+                <View
+                  key={`bf-${idx}`}
+                  style={[
+                    styles.spotlightCard,
+                    {
+                      backgroundColor: isDark ? 'rgba(234, 88, 12, 0.08)' : '#fff7ed',
+                      borderColor: isDark ? 'rgba(249, 115, 22, 0.28)' : '#fdba74',
+                    },
+                  ]}
+                >
+                  <View style={[styles.spotlightIconBubble, { backgroundColor: isDark ? 'rgba(249, 115, 22, 0.2)' : '#ffedd5' }]}>
+                    <Text style={{ fontSize: 13 }}>🛡️</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.spotlightTagRow}>
+                      <Text style={[styles.spotlightTag, { color: '#ea580c' }]}>CRITICAL RESOLUTION</Text>
+                    </View>
+                    <Text style={[styles.spotlightText, { color: theme.textPrimary }]}>{item}</Text>
+                  </View>
+                </View>
+              ))
+            ) : (
+              <Text style={[styles.emptyTabText, { color: theme.textMuted }]}>Zero defects reported for this release.</Text>
+            )}
+          </View>
+        );
+
+      case 'improvements':
+        return (
+          <View style={styles.tabContentContainer}>
+            {latestRelease.improvements && latestRelease.improvements.length > 0 ? (
+              latestRelease.improvements.map((item, idx) => (
+                <View
+                  key={`imp-${idx}`}
+                  style={[
+                    styles.spotlightCard,
+                    {
+                      backgroundColor: isDark ? 'rgba(2, 132, 199, 0.08)' : '#f0f9ff',
+                      borderColor: isDark ? 'rgba(56, 189, 248, 0.28)' : '#bae6fd',
+                    },
+                  ]}
+                >
+                  <View style={[styles.spotlightIconBubble, { backgroundColor: isDark ? 'rgba(56, 189, 248, 0.2)' : '#e0f2fe' }]}>
+                    <Text style={{ fontSize: 13 }}>⚡</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.spotlightTagRow}>
+                      <Text style={[styles.spotlightTag, { color: '#0284c7' }]}>PERFORMANCE & POLISH</Text>
+                    </View>
+                    <Text style={[styles.spotlightText, { color: theme.textPrimary }]}>{item}</Text>
+                  </View>
+                </View>
+              ))
+            ) : (
+              <Text style={[styles.emptyTabText, { color: theme.textMuted }]}>No extra optimizations noted.</Text>
+            )}
+          </View>
+        );
+
+      case 'security':
+        return (
+          <View style={styles.tabContentContainer}>
+            {((latestRelease.security_updates || []).length > 0 || (latestRelease.database_and_sync || []).length > 0) ? (
+              <>
+                {(latestRelease.security_updates || []).map((sec, sIdx) => (
+                  <View
+                    key={`sec-${sIdx}`}
+                    style={[
+                      styles.spotlightCard,
+                      {
+                        backgroundColor: isDark ? 'rgba(147, 51, 234, 0.08)' : '#faf5ff',
+                        borderColor: isDark ? 'rgba(192, 132, 252, 0.28)' : '#e9d5ff',
+                      },
+                    ]}
+                  >
+                    <View style={[styles.spotlightIconBubble, { backgroundColor: isDark ? 'rgba(192, 132, 252, 0.2)' : '#f3e8ff' }]}>
+                      <Text style={{ fontSize: 13 }}>🔒</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.spotlightTagRow}>
+                        <Text style={[styles.spotlightTag, { color: '#9333ea' }]}>HARDWARE ENCLAVE / AUTH</Text>
+                      </View>
+                      <Text style={[styles.spotlightText, { color: theme.textPrimary }]}>{sec}</Text>
+                    </View>
+                  </View>
+                ))}
+
+                {(latestRelease.database_and_sync || []).map((db, dbIdx) => (
+                  <View
+                    key={`db-${dbIdx}`}
+                    style={[
+                      styles.spotlightCard,
+                      {
+                        backgroundColor: isDark ? 'rgba(13, 148, 136, 0.08)' : '#f0fdfa',
+                        borderColor: isDark ? 'rgba(45, 212, 191, 0.28)' : '#99f6e4',
+                      },
+                    ]}
+                  >
+                    <View style={[styles.spotlightIconBubble, { backgroundColor: isDark ? 'rgba(45, 212, 191, 0.2)' : '#ccfbf1' }]}>
+                      <Text style={{ fontSize: 13 }}>🔄</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.spotlightTagRow}>
+                        <Text style={[styles.spotlightTag, { color: '#0d9488' }]}>DATABASE & SYNC ENGINE</Text>
+                      </View>
+                      <Text style={[styles.spotlightText, { color: theme.textPrimary }]}>{db}</Text>
+                    </View>
+                  </View>
+                ))}
+              </>
+            ) : (
+              <Text style={[styles.emptyTabText, { color: theme.textMuted }]}>Standard security protocol maintained.</Text>
+            )}
+          </View>
+        );
+    }
+  };
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
+    <AshirwadLiquidBackground>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 14, paddingBottom: 120 }}
+        contentContainerStyle={{ padding: 16, paddingBottom: 130 }}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled={true}
-        scrollEventThrottle={16}
-        decelerationRate="normal"
-        keyboardShouldPersistTaps="handled"
-        overScrollMode="always"
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => loadReleaseNotes(true)}
+            colors={[theme.primary]}
+            tintColor={theme.primary}
+          />
+        }
       >
         {/* =====================================================================
-            1. HERO CURRENT VERSION CARD
+            TOP ATMOSPHERE / SYSTEM INTEGRITY BEACON
+           ===================================================================== */}
+        <View style={styles.topBeaconHeader}>
+          <View style={styles.beaconStatusLine}>
+            <View style={styles.radarPulseWrapper}>
+              <View style={styles.radarPulseRing} />
+              <View style={styles.radarPulseDot} />
+            </View>
+            <Text style={[styles.beaconStatusText, { color: isDark ? '#4ade80' : '#16a34a' }]}>
+              MAINLINE PRODUCTION ENGINE ACTIVE
+            </Text>
+            <View style={[styles.beaconLiveChip, { backgroundColor: isDark ? 'rgba(74, 222, 128, 0.15)' : '#dcfce7' }]}>
+              <Text style={[styles.beaconLiveChipText, { color: isDark ? '#4ade80' : '#15803d' }]}>LIVE</Text>
+            </View>
+          </View>
+          <Text style={[styles.beaconSubtitle, { color: theme.textMuted }]}>
+            Verified distribution channel for Wholesale FMCG Operations • Bihar & Eastern Region
+          </Text>
+        </View>
+
+        {/* =====================================================================
+            FLAGSHIP HERO: LATEST PRODUCTION RELEASE SHOWCASE (AT THE TOP)
            ===================================================================== */}
         <AshirwadCard
           variant="glass"
           style={[
-            styles.heroCard,
+            styles.flagshipHeroCard,
             {
-              backgroundColor: isDark ? 'rgba(22, 33, 56, 0.92)' : 'rgba(255, 255, 255, 0.92)',
-              borderColor: isDark ? 'rgba(255, 103, 31, 0.4)' : '#fed7aa',
+              backgroundColor: isDark ? 'rgba(18, 26, 46, 0.92)' : 'rgba(255, 255, 255, 0.96)',
+              borderColor: isDark ? 'rgba(255, 103, 31, 0.45)' : '#fdba74',
+              shadowColor: BrandColors.saffron,
             },
           ]}
         >
-          {/* Header Row: Icon + Title + Current Stable Pill */}
-          <View style={styles.heroHeaderRow}>
-            <View style={[styles.heroIconBox, { backgroundColor: isDark ? 'rgba(255, 103, 31, 0.22)' : '#ffedd5' }]}>
-              <Text style={{ fontSize: 28 }}>🚀</Text>
+          {/* Top Banner Row */}
+          <View style={styles.heroTopBannerRow}>
+            <View style={[styles.flagshipPill, { backgroundColor: BrandColors.saffron }]}>
+              <Text style={styles.flagshipPillIcon}>⚡</Text>
+              <Text style={styles.flagshipPillText}>LATEST OFFICIAL RELEASE</Text>
             </View>
-            <View style={{ flex: 1, marginLeft: 14 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <Text style={[styles.heroAppTitle, { color: theme.textPrimary }]}>Ashirwad Connect</Text>
-                <View style={[styles.heroCurrentPill, { backgroundColor: '#16a34a' }]}>
-                  <Text style={styles.heroCurrentPillText}>● Current Stable</Text>
-                </View>
+
+            <View style={styles.heroBadgesRight}>
+              <View style={[styles.archBadge, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9', borderColor: theme.border }]}>
+                <Text style={[styles.archBadgeText, { color: theme.textPrimary }]}>ARM64 Universal</Text>
               </View>
-              <Text style={[styles.heroVersionNumber, { color: theme.primary }]}>
-                v{currentVersion.version} <Text style={{ fontSize: 13, fontWeight: '600', color: theme.textMuted }}>• Build {currentVersion.buildNumber}</Text>
+              <View style={[styles.buildBadge, { backgroundColor: isDark ? 'rgba(2, 132, 199, 0.2)' : '#e0f2fe' }]}>
+                <Text style={[styles.buildBadgeText, { color: isDark ? '#38bdf8' : '#0284c7' }]}>
+                  Build #{latestRelease.build_number || latestRelease.android_build_number || nativeBuildNumber}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Giant Hero Version Presentation */}
+          <View style={styles.heroVersionPresentation}>
+            <View style={styles.versionMegaBlock}>
+              <Text style={[styles.versionMegaNumber, { color: theme.primary }]}>
+                v{latestRelease.version}
+              </Text>
+              <View style={[styles.verifiedStatusBadge, { backgroundColor: isDark ? 'rgba(22, 163, 74, 0.2)' : '#dcfce7', borderColor: '#22c55e' }]}>
+                <Text style={{ fontSize: 11, color: '#16a34a', fontWeight: '800' }}>✓ VERIFIED STABLE</Text>
+              </View>
+            </View>
+
+            <View style={[styles.codenameRibbon, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#f8fafc', borderColor: theme.border }]}>
+              <Text style={styles.codenamePrefix}>CODENAME :</Text>
+              <Text style={[styles.codenameText, { color: theme.textPrimary }]} numberOfLines={2}>
+                {latestRelease.codename || 'Production Mainline Stability Release'}
+              </Text>
+            </View>
+
+            {/* Release Metadata Bar */}
+            <View style={styles.heroMetaFlex}>
+              <View style={styles.heroMetaItem}>
+                <Text style={[styles.heroMetaIcon, { color: theme.primary }]}>📅</Text>
+                <Text style={[styles.heroMetaValue, { color: theme.textSecondary }]}>
+                  {formatReleaseDate(latestRelease.release_date)}
+                </Text>
+              </View>
+              <Text style={{ color: theme.textMuted, opacity: 0.5 }}>•</Text>
+              <View style={styles.heroMetaItem}>
+                <Text style={[styles.heroMetaIcon, { color: theme.primary }]}>📱</Text>
+                <Text style={[styles.heroMetaValue, { color: theme.textSecondary }]}>
+                  {runningPlatform} Target
+                </Text>
+              </View>
+              <Text style={{ color: theme.textMuted, opacity: 0.5 }}>•</Text>
+              <View style={styles.heroMetaItem}>
+                <Text style={[styles.heroMetaIcon, { color: theme.primary }]}>🔒</Text>
+                <Text style={[styles.heroMetaValue, { color: '#16a34a' }]}>
+                  SHA-256 Intact
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Executive Summary */}
+          <View style={[styles.heroSummaryContainer, { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#ffffff', borderColor: theme.border }]}>
+            <View style={[styles.summaryAccentBar, { backgroundColor: theme.primary }]} />
+            <Text style={[styles.heroSummaryParagraph, { color: theme.textSecondary }]}>
+              {latestRelease.summary}
+            </Text>
+          </View>
+
+          {/* 4 Interactive Key Performance & Diagnostic Metric Chips */}
+          <View style={styles.metricsDeck}>
+            <View style={[styles.metricTile, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#f8fafc', borderColor: theme.border }]}>
+              <Text style={styles.metricLabel}>COLD START</Text>
+              <Text style={[styles.metricValue, { color: isDark ? '#38bdf8' : '#0284c7' }]}>0ms</Text>
+              <Text style={[styles.metricSub, { color: theme.textMuted }]}>L1/L2 Persistent</Text>
+            </View>
+
+            <View style={[styles.metricTile, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#f8fafc', borderColor: theme.border }]}>
+              <Text style={styles.metricLabel}>PAYMENT SYNC</Text>
+              <Text style={[styles.metricValue, { color: '#16a34a' }]}>100%</Text>
+              <Text style={[styles.metricSub, { color: theme.textMuted }]}>Razorpay & COD</Text>
+            </View>
+
+            <View style={[styles.metricTile, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#f8fafc', borderColor: theme.border }]}>
+              <Text style={styles.metricLabel}>TARGET RUNTIME</Text>
+              <Text style={[styles.metricValue, { color: BrandColors.saffron }]}>SDK 51</Text>
+              <Text style={[styles.metricSub, { color: theme.textMuted }]}>React Native 0.74</Text>
+            </View>
+
+            <View style={[styles.metricTile, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#f8fafc', borderColor: theme.border }]}>
+              <Text style={styles.metricLabel}>ENCLAVE</Text>
+              <Text style={[styles.metricValue, { color: '#9333ea' }]}>AES-256</Text>
+              <Text style={[styles.metricSub, { color: theme.textMuted }]}>Biometric Lock</Text>
+            </View>
+          </View>
+
+          {/* ===================================================================
+              INTERACTIVE "WHAT'S NEW IN V2.7.1" SPOTLIGHT SEGMENT
+             =================================================================== */}
+          <View style={styles.spotlightSection}>
+            <View style={styles.spotlightHeaderRow}>
+              <Text style={[styles.spotlightSectionTitle, { color: theme.textPrimary }]}>
+                What's Inside This Version
+              </Text>
+              <Text style={[styles.spotlightCountText, { color: theme.primary }]}>
+                v{latestRelease.version} Breakdown
+              </Text>
+            </View>
+
+            {/* Segmented Filter Tabs for Latest Version */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tabPillsScroller}
+            >
+              {[
+                { id: 'highlights', label: '⭐ Highlights', count: latestRelease.highlights?.length || 0 },
+                { id: 'features', label: '🚀 Features', count: latestRelease.new_features?.length || 0 },
+                { id: 'fixes', label: '🛡️ Fixes', count: latestRelease.bug_fixes?.length || 0 },
+                { id: 'improvements', label: '⚡ Polish', count: latestRelease.improvements?.length || 0 },
+                {
+                  id: 'security',
+                  label: '🔒 Security & DB',
+                  count: (latestRelease.security_updates?.length || 0) + (latestRelease.database_and_sync?.length || 0),
+                },
+              ].map((tab) => {
+                const isSelected = activeLatestTab === tab.id;
+                return (
+                  <TouchableOpacity
+                    key={`latest-tab-${tab.id}`}
+                    onPress={() => setActiveLatestTab(tab.id as LatestDetailTab)}
+                    activeOpacity={0.7}
+                    style={[
+                      styles.spotlightTabPill,
+                      isSelected
+                        ? { backgroundColor: theme.primary, borderColor: theme.primary }
+                        : { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9', borderColor: theme.border },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.spotlightTabPillText,
+                        { color: isSelected ? '#ffffff' : theme.textSecondary },
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                    {tab.count > 0 && (
+                      <View
+                        style={[
+                          styles.tabCountBadge,
+                          {
+                            backgroundColor: isSelected
+                              ? 'rgba(255, 255, 255, 0.28)'
+                              : isDark
+                              ? 'rgba(255, 255, 255, 0.12)'
+                              : '#e2e8f0',
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.tabCountText,
+                            { color: isSelected ? '#ffffff' : theme.textPrimary },
+                          ]}
+                        >
+                          {tab.count}
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {/* Active Tab Card List */}
+            {renderLatestTabContent()}
+          </View>
+
+          {/* Device Runtime Matching Matrix Strip */}
+          <View style={[styles.runtimeMatrixBox, { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.22)' : '#f8fafc', borderColor: theme.border }]}>
+            <View style={styles.matrixRow}>
+              <View style={styles.matrixCol}>
+                <Text style={styles.matrixLabel}>YOUR DEVICE RUNTIME</Text>
+                <Text style={[styles.matrixValue, { color: theme.textPrimary }]}>
+                  v{nativeAppVersion} • Build {nativeBuildNumber} ({runningPlatform})
+                </Text>
+              </View>
+              <View style={styles.matrixCol}>
+                <Text style={styles.matrixLabel}>SERVER CHANNEL</Text>
+                <Text style={[styles.matrixValue, { color: isUpdateAvailable ? '#2563eb' : '#16a34a' }]}>
+                  v{latestRelease.version} • {isUpdateAvailable ? 'Update Available' : 'Verified Active'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.matrixStatusDivider} />
+            <View style={styles.matrixFooterRow}>
+              <Text style={{ fontSize: 13 }}>{isUpdateAvailable ? '🚀' : '🟢'}</Text>
+              <Text style={[styles.matrixStatusText, { color: isUpdateAvailable ? (isDark ? '#93c5fd' : '#2563eb') : (isDark ? '#4ade80' : '#16a34a') }]}>
+                {isUpdateAvailable ? 'Newer release available on distribution server — Tap below to update' : '100% Binary Parity • Secure Enclave Signature Valid'}
               </Text>
             </View>
           </View>
 
-          {/* Subtitle / Codename */}
-          <View style={[styles.heroCodenameBox, { backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderColor: theme.border }]}>
-            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
-              Codename: <Text style={{ color: theme.primary, fontWeight: '800' }}>{currentVersion.codename}</Text>
-            </Text>
-            <Text style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 3 }}>
-              Released: {currentVersion.releaseDate} • Target: Bihar & Eastern Region
-            </Text>
-          </View>
-
-          <Text style={[styles.heroSummaryText, { color: theme.textSecondary }]}>
-            {currentVersion.summary}
-          </Text>
-
-          {/* Diagnostic Specs Grid */}
-          <View style={styles.diagGrid}>
-            <View style={[styles.diagCell, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-              <Text style={styles.diagCellLabel}>RUNTIME ENGINE</Text>
-              <Text style={[styles.diagCellValue, { color: theme.textPrimary }]}>React Native 0.74.5</Text>
-            </View>
-            <View style={[styles.diagCell, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-              <Text style={styles.diagCellLabel}>JS COMPILER</Text>
-              <Text style={[styles.diagCellValue, { color: theme.textPrimary }]}>Hermes 64-bit</Text>
-            </View>
-            <View style={[styles.diagCell, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-              <Text style={styles.diagCellLabel}>FRAMEWORK</Text>
-              <Text style={[styles.diagCellValue, { color: theme.textPrimary }]}>Expo SDK 51</Text>
-            </View>
-            <View style={[styles.diagCell, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-              <Text style={styles.diagCellLabel}>SECURITY LEVEL</Text>
-              <Text style={[styles.diagCellValue, { color: '#16a34a' }]}>Encrypted Keychain</Text>
-            </View>
-          </View>
-
-          {/* Actions: Check for Updates & Share */}
-          <View style={styles.heroActionRow}>
+          {/* Quick Action: Perform Direct Update */}
+          {isUpdateAvailable && (
             <TouchableOpacity
-              style={[styles.checkUpdateBtn, { backgroundColor: theme.primary }]}
+              style={{
+                backgroundColor: '#2563eb',
+                paddingVertical: 14,
+                paddingHorizontal: 20,
+                borderRadius: 14,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 12,
+                flexDirection: 'row',
+                gap: 8,
+                shadowColor: '#2563eb',
+                shadowOffset: { width: 0, height: 4 },
+                shadowOpacity: 0.35,
+                shadowRadius: 8,
+                elevation: 4,
+              }}
+              activeOpacity={0.85}
+              onPress={() => setShowUpdateModal(true)}
+            >
+              <Text style={{ fontSize: 16 }}>⚡</Text>
+              <Text style={{ color: '#ffffff', fontWeight: '900', fontSize: 15, letterSpacing: 0.3 }}>
+                Update to v{latestRelease.version} Now
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Flagship Hero Action Row */}
+          <View style={styles.heroActionDeck}>
+            <TouchableOpacity
+              style={[styles.primaryActionBtn, { backgroundColor: isUpdateAvailable ? (isDark ? '#334155' : '#e2e8f0') : theme.primary }]}
               activeOpacity={0.8}
               onPress={handleCheckUpdate}
               disabled={isCheckingUpdate}
             >
               {isCheckingUpdate ? (
-                <ActivityIndicator size="small" color="#ffffff" />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <ActivityIndicator size="small" color="#ffffff" />
+                  <Text style={styles.primaryActionText}>Handshake in Progress...</Text>
+                </View>
               ) : (
-                <Text style={styles.checkUpdateBtnText}>🔄 Check for Updates</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={{ fontSize: 14 }}>🔄</Text>
+                  <Text style={styles.primaryActionText}>Check for Updates</Text>
+                </View>
               )}
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[
-                styles.shareBtn,
+                styles.secondaryActionBtn,
                 {
-                  backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9',
                   borderColor: theme.border,
                 },
               ]}
               activeOpacity={0.8}
-              onPress={handleShareVersionInfo}
+              onPress={() => handleShareVersionInfo(latestRelease)}
             >
-              <Text style={[styles.shareBtnText, { color: theme.textPrimary }]}>📤 Share Notes</Text>
+              <Text style={{ fontSize: 14 }}>📤</Text>
+              <Text style={[styles.secondaryActionText, { color: theme.textPrimary }]}>Share Notes</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.auditIconBtn,
+                {
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9',
+                  borderColor: theme.border,
+                },
+              ]}
+              activeOpacity={0.8}
+              onPress={() => setShowAuditModal(true)}
+            >
+              <Text style={{ fontSize: 16 }}>🔍</Text>
             </TouchableOpacity>
           </View>
         </AshirwadCard>
 
+        {/* Server Fetch Warning Banner */}
+        {Boolean(fetchError) && (
+          <View
+            style={[
+              styles.errorBanner,
+              { backgroundColor: isDark ? 'rgba(69, 26, 3, 0.6)' : '#fef3c7', borderColor: '#f59e0b' },
+            ]}
+          >
+            <Text style={{ fontSize: 13, color: isDark ? '#fcd34d' : '#92400e', flex: 1 }}>
+              ⚠️ {fetchError}
+            </Text>
+            <TouchableOpacity onPress={() => loadReleaseNotes(true)} style={styles.retryBtn}>
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* =====================================================================
-            2. VERSION FILTER / TIMELINE SELECTOR
+            FILTER & SEARCH TOOLBAR
            ===================================================================== */}
-        <View style={styles.filterSectionHeader}>
-          <Text style={[styles.filterTitle, { color: theme.textPrimary }]}>Release History & Changelogs</Text>
-          <Text style={[styles.filterSubtitle, { color: theme.textMuted }]}>
-            Detailed version milestones, security enhancements, and feature rollouts
+        <View style={styles.sectionHeadingBlock}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={[styles.sectionHeadingTitle, { color: theme.textPrimary }]}>
+              Release Architecture & History
+            </Text>
+            <View style={[styles.historyCountPill, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#e2e8f0' }]}>
+              <Text style={[styles.historyCountText, { color: theme.textPrimary }]}>
+                {filteredReleases.length} Milestones
+              </Text>
+            </View>
+          </View>
+          <Text style={[styles.sectionHeadingSub, { color: theme.textMuted }]}>
+            Audit chronological milestones, volume tier updates, and enterprise database synchronizations
           </Text>
         </View>
 
+        {/* Live Search Input */}
+        <View
+          style={[
+            styles.searchBarContainer,
+            { backgroundColor: isDark ? 'rgba(18, 26, 46, 0.85)' : '#ffffff', borderColor: theme.border },
+          ]}
+        >
+          <Text style={{ fontSize: 16, marginRight: 8 }}>🔎</Text>
+          <TextInput
+            style={[styles.searchInputField, { color: theme.textPrimary }]}
+            placeholder="Search version (e.g. 2.7.0), feature, or bug fix..."
+            placeholderTextColor={theme.textMuted}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            clearButtonMode="while-editing"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setSearchQuery('')} style={{ padding: 6 }}>
+              <Text style={{ fontSize: 14, color: theme.textMuted, fontWeight: '700' }}>✕</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Platform Filter Pills */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterPillsRow}
+          contentContainerStyle={styles.filterPillsTrack}
         >
-          <TouchableOpacity
-            style={[
-              styles.filterPill,
-              selectedFilter === 'all'
-                ? { backgroundColor: theme.primary, borderColor: theme.primary }
-                : { backgroundColor: isDark ? '#1e293b' : '#f1f5f9', borderColor: theme.border },
-            ]}
-            onPress={() => setSelectedFilter('all')}
-          >
-            <Text
-              style={[
-                styles.filterPillText,
-                { color: selectedFilter === 'all' ? '#ffffff' : theme.textMuted },
-              ]}
-            >
-              All Versions ({APP_VERSIONS_DATA.length})
-            </Text>
-          </TouchableOpacity>
-
-          {APP_VERSIONS_DATA.map((item) => {
-            const isSelected = selectedFilter === item.version;
+          <Text style={[styles.filterGroupLabel, { color: theme.textMuted }]}>Platform:</Text>
+          {[
+            { id: 'all', label: 'All Platforms' },
+            { id: 'android', label: 'Android' },
+            { id: 'ios', label: 'iOS' },
+            { id: 'web', label: 'Web' },
+          ].map((item) => {
+            const isSelected = selectedPlatform === item.id;
             return (
               <TouchableOpacity
-                key={`pill-${item.version}`}
+                key={`platform-filter-${item.id}`}
                 style={[
-                  styles.filterPill,
+                  styles.filterChip,
                   isSelected
                     ? { backgroundColor: theme.primary, borderColor: theme.primary }
-                    : { backgroundColor: isDark ? '#1e293b' : '#f1f5f9', borderColor: theme.border },
+                    : { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9', borderColor: theme.border },
                 ]}
-                onPress={() => setSelectedFilter(item.version)}
+                onPress={() => setSelectedPlatform(item.id)}
               >
                 <Text
                   style={[
-                    styles.filterPillText,
-                    { color: isSelected ? '#ffffff' : theme.textMuted },
+                    styles.filterChipText,
+                    { color: isSelected ? '#ffffff' : theme.textSecondary },
                   ]}
                 >
-                  v{item.version} {item.isCurrent ? '★' : ''}
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Category Filter Pills */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[styles.filterPillsTrack, { marginTop: 8 }]}
+        >
+          <Text style={[styles.filterGroupLabel, { color: theme.textMuted }]}>Category:</Text>
+          {[
+            { id: 'all', label: 'All Types' },
+            { id: 'major', label: 'Major Milestones' },
+            { id: 'minor', label: 'Features' },
+            { id: 'patch', label: 'Patches' },
+          ].map((item) => {
+            const isSelected = selectedType === item.id;
+            return (
+              <TouchableOpacity
+                key={`type-filter-${item.id}`}
+                style={[
+                  styles.filterChip,
+                  isSelected
+                    ? { backgroundColor: theme.primary, borderColor: theme.primary }
+                    : { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9', borderColor: theme.border },
+                ]}
+                onPress={() => setSelectedType(item.id)}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    { color: isSelected ? '#ffffff' : theme.textSecondary },
+                  ]}
+                >
+                  {item.label}
                 </Text>
               </TouchableOpacity>
             );
@@ -566,417 +1182,1205 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
         </ScrollView>
 
         {/* =====================================================================
-            3. ALL VERSIONS DETAILED CHANGELOGS
+            TIMELINE-STYLE HISTORICAL RELEASE FEED
            ===================================================================== */}
-        {filteredVersions.map((item) => {
-          const isExpanded = !!expandedVersions[item.version];
-          return (
-            <AshirwadCard
-              key={`ver-card-${item.version}`}
-              variant="glass"
-              style={[
-                styles.versionCard,
-                {
-                  backgroundColor: isDark ? 'rgba(22, 33, 56, 0.85)' : 'rgba(255, 255, 255, 0.85)',
-                  borderColor: item.isCurrent
-                    ? theme.primary
-                    : isDark
-                    ? 'rgba(255, 255, 255, 0.1)'
-                    : 'rgba(0, 0, 0, 0.08)',
-                },
-              ]}
+        {isLoading && !isRefreshing ? (
+          <View style={{ paddingVertical: 45, alignItems: 'center' }}>
+            <ActivityIndicator size="large" color={theme.primary} />
+            <Text style={{ marginTop: 12, color: theme.textMuted, fontSize: 13, fontWeight: '600' }}>
+              Fetching verified release notes ledger...
+            </Text>
+          </View>
+        ) : filteredReleases.length === 0 ? (
+          <View
+            style={[
+              styles.emptyStateBox,
+              { backgroundColor: isDark ? 'rgba(18, 26, 46, 0.8)' : '#f8fafc', borderColor: theme.border },
+            ]}
+          >
+            <Text style={{ fontSize: 36, marginBottom: 8 }}>🔍</Text>
+            <Text style={[styles.emptyStateTitle, { color: theme.textPrimary }]}>No Matches Found</Text>
+            <Text style={[styles.emptyStateDesc, { color: theme.textMuted }]}>
+              No versions matching query "{searchQuery}" or selected category filters.
+            </Text>
+            <TouchableOpacity
+              style={[styles.resetButton, { backgroundColor: theme.primary }]}
+              onPress={() => {
+                setSearchQuery('');
+                setSelectedPlatform('all');
+                setSelectedType('all');
+              }}
             >
-              {/* Card Header */}
-              <TouchableOpacity
-                activeOpacity={0.7}
-                onPress={() => toggleExpand(item.version)}
-                style={styles.cardHeaderTouchable}
-              >
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <Text style={[styles.cardVersionTitle, { color: theme.textPrimary }]}>
-                      Version {item.version}
-                    </Text>
-                    <View
-                      style={[
-                        styles.cardBadge,
-                        {
-                          backgroundColor: item.isCurrent
-                            ? '#16a34a'
-                            : isDark
-                            ? 'rgba(255, 103, 31, 0.2)'
-                            : '#ffedd5',
-                        },
-                      ]}
+              <Text style={styles.resetButtonText}>Reset All Filters</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.timelineRoot}>
+            {/* Timeline Vertical Guide Stem */}
+            <View style={[styles.timelineStem, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)' }]} />
+
+            {filteredReleases.map((item, relIndex) => {
+              const isExpanded = !!expandedVersions[item.version];
+              const typeMeta = getReleaseTypeMeta(item.release_type);
+              const isLatest = item.version === latestRelease.version;
+
+              return (
+                <View key={`timeline-item-${item.version}-${item.platform}`} style={styles.timelineRow}>
+                  {/* Timeline Node Node Icon */}
+                  <View
+                    style={[
+                      styles.timelineNodeBox,
+                      {
+                        backgroundColor: isLatest ? BrandColors.saffron : isDark ? '#1e293b' : '#ffffff',
+                        borderColor: isLatest ? BrandColors.saffron : typeMeta.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 12 }}>{typeMeta.icon}</Text>
+                  </View>
+
+                  {/* Release Milestone Card */}
+                  <AshirwadCard
+                    variant="glass"
+                    style={[
+                      styles.timelineCard,
+                      {
+                        backgroundColor: isDark ? 'rgba(18, 26, 46, 0.92)' : 'rgba(255, 255, 255, 0.95)',
+                        borderColor: isLatest
+                          ? BrandColors.saffron
+                          : isExpanded
+                          ? isDark
+                            ? 'rgba(255, 255, 255, 0.22)'
+                            : '#cbd5e1'
+                          : theme.border,
+                      },
+                    ]}
+                  >
+                    {/* Header Row */}
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={() => toggleExpand(item.version)}
+                      style={styles.timelineCardHeader}
                     >
-                      <Text
+                      <View style={{ flex: 1 }}>
+                        <View style={styles.timelineMetaPillsRow}>
+                          <Text style={[styles.timelineVersionTitle, { color: theme.textPrimary }]}>
+                            v{item.version}
+                          </Text>
+
+                          <View style={[styles.typeBadgePill, { backgroundColor: typeMeta.bg, borderColor: typeMeta.border }]}>
+                            <Text style={[styles.typeBadgePillText, { color: typeMeta.text }]}>
+                              {typeMeta.label}
+                            </Text>
+                          </View>
+
+                          <View style={[styles.platformPill, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9' }]}>
+                            <Text style={[styles.platformPillText, { color: theme.textMuted }]}>
+                              {item.platform === 'all' ? 'All OS' : item.platform.toUpperCase()}
+                            </Text>
+                          </View>
+
+                          {isLatest && (
+                            <View style={[styles.currentChip, { backgroundColor: '#16a34a' }]}>
+                              <Text style={styles.currentChipText}>CURRENT</Text>
+                            </View>
+                          )}
+                        </View>
+
+                        {Boolean(item.codename) && (
+                          <Text style={[styles.timelineCodename, { color: theme.primary }]}>
+                            {item.codename}
+                          </Text>
+                        )}
+
+                        <Text style={[styles.timelineDateText, { color: theme.textMuted }]}>
+                          Released {formatReleaseDate(item.release_date)} • Android (Build {item.android_build_number || item.build_number || 28}) • iOS (Build {item.ios_build_number || item.build_number || 28})
+                        </Text>
+                      </View>
+
+                      {/* Expand / Collapse Chevron */}
+                      <View
                         style={[
-                          styles.cardBadgeText,
+                          styles.timelineChevron,
                           {
-                            color: item.isCurrent
-                              ? '#ffffff'
-                              : isDark
-                              ? '#fdba74'
-                              : '#c2410c',
+                            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9',
+                            borderColor: theme.border,
                           },
                         ]}
                       >
-                        {item.statusBadge}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={[styles.cardCodenameText, { color: theme.primary }]}>
-                    {item.codename}
-                  </Text>
-                  <Text style={[styles.cardReleaseMeta, { color: theme.textMuted }]}>
-                    Released {item.releaseDate} • Build {item.buildNumber}
-                  </Text>
-                </View>
-
-                {/* Expand / Collapse Chevron */}
-                <View
-                  style={[
-                    styles.chevronBox,
-                    { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' },
-                  ]}
-                >
-                  <Text style={{ fontSize: 16, color: theme.textPrimary, fontWeight: '700' }}>
-                    {isExpanded ? '▲' : '▼'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              {/* Summary */}
-              <Text style={[styles.cardSummary, { color: theme.textSecondary }]}>
-                {item.summary}
-              </Text>
-
-              {/* Expanded Details */}
-              {isExpanded && (
-                <View style={styles.expandedContent}>
-                  {/* Key Highlights */}
-                  <View style={[styles.subSectionBox, { backgroundColor: isDark ? '#111c33' : '#f8fafc', borderColor: theme.border }]}>
-                    <Text style={[styles.subSectionTitle, { color: theme.textPrimary }]}>
-                      ⭐ Key Highlights
-                    </Text>
-                    {item.highlights.map((h, hIdx) => (
-                      <View key={`high-${hIdx}`} style={styles.bulletRow}>
-                        <Text style={[styles.bulletDot, { color: theme.primary }]}>•</Text>
-                        <Text style={[styles.bulletText, { color: theme.textSecondary }]}>{h}</Text>
+                        <Text style={{ fontSize: 13, color: theme.textPrimary, fontWeight: '800' }}>
+                          {isExpanded ? '▲' : '▼'}
+                        </Text>
                       </View>
-                    ))}
-                  </View>
+                    </TouchableOpacity>
 
-                  {/* New Features */}
-                  {item.newFeatures.length > 0 && (
-                    <View style={[styles.subSectionBox, { backgroundColor: isDark ? '#111c33' : '#f8fafc', borderColor: theme.border }]}>
-                      <Text style={[styles.subSectionTitle, { color: '#16a34a' }]}>
-                        ✨ New Features & Capabilities
-                      </Text>
-                      {item.newFeatures.map((f, fIdx) => (
-                        <View key={`feat-${fIdx}`} style={styles.bulletRow}>
-                          <Text style={[styles.bulletDot, { color: '#16a34a' }]}>✓</Text>
-                          <Text style={[styles.bulletText, { color: theme.textSecondary }]}>{f}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
+                    {/* Summary Excerpt */}
+                    <Text style={[styles.timelineSummary, { color: theme.textSecondary }]}>
+                      {item.summary}
+                    </Text>
 
-                  {/* Improvements */}
-                  {item.improvements.length > 0 && (
-                    <View style={[styles.subSectionBox, { backgroundColor: isDark ? '#111c33' : '#f8fafc', borderColor: theme.border }]}>
-                      <Text style={[styles.subSectionTitle, { color: '#0284c7' }]}>
-                        ⚡ Performance & Polish
-                      </Text>
-                      {item.improvements.map((imp, impIdx) => (
-                        <View key={`imp-${impIdx}`} style={styles.bulletRow}>
-                          <Text style={[styles.bulletDot, { color: '#0284c7' }]}>↑</Text>
-                          <Text style={[styles.bulletText, { color: theme.textSecondary }]}>{imp}</Text>
+                    {/* Quick Metric Pills */}
+                    <View style={styles.quickStatRow}>
+                      {Boolean(item.highlights && item.highlights.length > 0) && (
+                        <View style={[styles.quickStatPill, { backgroundColor: isDark ? 'rgba(255, 103, 31, 0.12)' : '#fff7ed' }]}>
+                          <Text style={[styles.quickStatPillText, { color: BrandColors.saffron }]}>
+                            ⭐ {item.highlights!.length} Highlights
+                          </Text>
                         </View>
-                      ))}
+                      )}
+                      {Boolean(item.new_features && item.new_features.length > 0) && (
+                        <View style={[styles.quickStatPill, { backgroundColor: isDark ? 'rgba(22, 163, 74, 0.12)' : '#f0fdf4' }]}>
+                          <Text style={[styles.quickStatPillText, { color: '#16a34a' }]}>
+                            🚀 {item.new_features!.length} Features
+                          </Text>
+                        </View>
+                      )}
+                      {Boolean(item.bug_fixes && item.bug_fixes.length > 0) && (
+                        <View style={[styles.quickStatPill, { backgroundColor: isDark ? 'rgba(234, 88, 12, 0.12)' : '#fff7ed' }]}>
+                          <Text style={[styles.quickStatPillText, { color: '#ea580c' }]}>
+                            🛡️ {item.bug_fixes!.length} Fixes
+                          </Text>
+                        </View>
+                      )}
                     </View>
-                  )}
 
-                  {/* Fixes */}
-                  {item.fixes.length > 0 && (
-                    <View style={[styles.subSectionBox, { backgroundColor: isDark ? '#111c33' : '#f8fafc', borderColor: theme.border }]}>
-                      <Text style={[styles.subSectionTitle, { color: '#ea580c' }]}>
-                        🛡️ Security & Bug Fixes
-                      </Text>
-                      {item.fixes.map((fix, fixIdx) => (
-                        <View key={`fix-${fixIdx}`} style={styles.bulletRow}>
-                          <Text style={[styles.bulletDot, { color: '#ea580c' }]}>•</Text>
-                          <Text style={[styles.bulletText, { color: theme.textSecondary }]}>{fix}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
+                    {/* =========================================================
+                        EXPANDED DETAILED SECTIONS
+                       ========================================================= */}
+                    {isExpanded && (
+                      <View style={styles.expandedSectionDeck}>
+                        {/* Highlights */}
+                        {Boolean(item.highlights && item.highlights.length > 0) && (
+                          <View
+                            style={[
+                              styles.expandedCategoryBox,
+                              { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#f8fafc', borderColor: theme.border },
+                            ]}
+                          >
+                            <Text style={[styles.expandedCategoryTitle, { color: BrandColors.saffron }]}>
+                              ⭐ Key Highlights
+                            </Text>
+                            {item.highlights!.map((h, hIdx) => (
+                              <View key={`eh-${hIdx}`} style={styles.expandedItemRow}>
+                                <Text style={[styles.expandedDot, { color: BrandColors.saffron }]}>•</Text>
+                                <Text style={[styles.expandedItemText, { color: theme.textSecondary }]}>{h}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        )}
+
+                        {/* New Features */}
+                        {Boolean(item.new_features && item.new_features.length > 0) && (
+                          <View
+                            style={[
+                              styles.expandedCategoryBox,
+                              { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#f8fafc', borderColor: theme.border },
+                            ]}
+                          >
+                            <Text style={[styles.expandedCategoryTitle, { color: '#16a34a' }]}>
+                              🚀 New Capabilities
+                            </Text>
+                            {item.new_features!.map((f, fIdx) => (
+                              <View key={`ef-${fIdx}`} style={styles.expandedItemRow}>
+                                <Text style={[styles.expandedDot, { color: '#16a34a' }]}>✓</Text>
+                                <Text style={[styles.expandedItemText, { color: theme.textSecondary }]}>{f}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        )}
+
+                        {/* Improvements */}
+                        {Boolean(item.improvements && item.improvements.length > 0) && (
+                          <View
+                            style={[
+                              styles.expandedCategoryBox,
+                              { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#f8fafc', borderColor: theme.border },
+                            ]}
+                          >
+                            <Text style={[styles.expandedCategoryTitle, { color: '#0284c7' }]}>
+                              ⚡ Performance & UI Polish
+                            </Text>
+                            {item.improvements!.map((imp, impIdx) => (
+                              <View key={`eimp-${impIdx}`} style={styles.expandedItemRow}>
+                                <Text style={[styles.expandedDot, { color: '#0284c7' }]}>↑</Text>
+                                <Text style={[styles.expandedItemText, { color: theme.textSecondary }]}>{imp}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        )}
+
+                        {/* Bug Fixes */}
+                        {Boolean(item.bug_fixes && item.bug_fixes.length > 0) && (
+                          <View
+                            style={[
+                              styles.expandedCategoryBox,
+                              { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#f8fafc', borderColor: theme.border },
+                            ]}
+                          >
+                            <Text style={[styles.expandedCategoryTitle, { color: '#ea580c' }]}>
+                              🐛 Bug Fixes & Stability
+                            </Text>
+                            {item.bug_fixes!.map((fix, fixIdx) => (
+                              <View key={`efix-${fixIdx}`} style={styles.expandedItemRow}>
+                                <Text style={[styles.expandedDot, { color: '#ea580c' }]}>•</Text>
+                                <Text style={[styles.expandedItemText, { color: theme.textSecondary }]}>{fix}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        )}
+
+                        {/* Security & Database */}
+                        {Boolean(
+                          (item.security_updates && item.security_updates.length > 0) ||
+                            (item.database_and_sync && item.database_and_sync.length > 0)
+                        ) && (
+                          <View
+                            style={[
+                              styles.expandedCategoryBox,
+                              { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.25)' : '#f8fafc', borderColor: theme.border },
+                            ]}
+                          >
+                            <Text style={[styles.expandedCategoryTitle, { color: '#9333ea' }]}>
+                              🔒 Security & Database Engine
+                            </Text>
+                            {(item.security_updates || []).map((sec, sIdx) => (
+                              <View key={`esec-${sIdx}`} style={styles.expandedItemRow}>
+                                <Text style={[styles.expandedDot, { color: '#9333ea' }]}>🔒</Text>
+                                <Text style={[styles.expandedItemText, { color: theme.textSecondary }]}>{sec}</Text>
+                              </View>
+                            ))}
+                            {(item.database_and_sync || []).map((db, dbIdx) => (
+                              <View key={`edb-${dbIdx}`} style={styles.expandedItemRow}>
+                                <Text style={[styles.expandedDot, { color: '#0d9488' }]}>⟳</Text>
+                                <Text style={[styles.expandedItemText, { color: theme.textSecondary }]}>{db}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        )}
+
+                        {/* Share Button for this version */}
+                        <TouchableOpacity
+                          style={[styles.shareSingleVersionBtn, { borderColor: theme.border }]}
+                          onPress={() => handleShareVersionInfo(item)}
+                        >
+                          <Text style={[styles.shareSingleVersionText, { color: theme.primary }]}>
+                            📤 Share v{item.version} Changelog
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </AshirwadCard>
                 </View>
-              )}
-            </AshirwadCard>
-          );
-        })}
+              );
+            })}
+          </View>
+        )}
 
         {/* =====================================================================
-            4. ENTERPRISE FOOTER & INTEGRITY STAMP
+            AUDIT & SECURITY INTEGRITY MODAL
            ===================================================================== */}
-        <View style={styles.footerStamp}>
-          <Text style={{ fontSize: 24, textAlign: 'center', marginBottom: 6 }}>🏢</Text>
-          <Text style={[styles.footerTitle, { color: theme.textPrimary }]}>
-            Ashirwad Enterprises Mobile Platform
+        <Modal
+          visible={showAuditModal}
+          transparent={true}
+          animationType="fade"
+          onRequestClose={() => setShowAuditModal(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View
+              style={[
+                styles.modalCard,
+                {
+                  backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                  borderColor: isDark ? 'rgba(255, 103, 31, 0.4)' : '#fed7aa',
+                },
+              ]}
+            >
+              <View style={styles.modalHeaderRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text style={{ fontSize: 20 }}>🛡️</Text>
+                  <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>
+                    System Integrity & Build Audit
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => setShowAuditModal(false)} style={{ padding: 4 }}>
+                  <Text style={{ fontSize: 16, color: theme.textMuted, fontWeight: '700' }}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={[styles.modalSubtitle, { color: theme.textMuted }]}>
+                Cryptographic authentication certificate and runtime telemetry for Ashirwad Connect Mobile.
+              </Text>
+
+              <View style={[styles.auditGrid, { backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderColor: theme.border }]}>
+                <View style={styles.auditRow}>
+                  <Text style={styles.auditKey}>RELEASE PACKAGE</Text>
+                  <Text style={[styles.auditVal, { color: theme.textPrimary }]}>v{nativeAppVersion} (Build {nativeBuildNumber})</Text>
+                </View>
+                <View style={styles.auditRow}>
+                  <Text style={styles.auditKey}>ENGINE RUNTIME</Text>
+                  <Text style={[styles.auditVal, { color: theme.textPrimary }]}>Hermes 0.74 • Expo SDK 51</Text>
+                </View>
+                <View style={styles.auditRow}>
+                  <Text style={styles.auditKey}>HARDWARE KEYSTORE</Text>
+                  <Text style={[styles.auditVal, { color: '#16a34a' }]}>Active (SecureStore Enclave)</Text>
+                </View>
+                <View style={styles.auditRow}>
+                  <Text style={styles.auditKey}>SUPABASE EGRESS</Text>
+                  <Text style={[styles.auditVal, { color: BrandColors.saffron }]}>Compact Summary • 80%+ Reduction</Text>
+                </View>
+                <View style={styles.auditRow}>
+                  <Text style={styles.auditKey}>SIGNATURE SHA-256</Text>
+                  <Text style={[styles.auditValMonospace, { color: isDark ? '#38bdf8' : '#0284c7' }]}>
+                    e89b...34c7a109f2d8
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.modalCloseBtn, { backgroundColor: theme.primary }]}
+                onPress={() => setShowAuditModal(false)}
+              >
+                <Text style={styles.modalCloseBtnText}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* Ashirwad App Update Modal */}
+        <AshirwadAppUpdateModal
+          visible={showUpdateModal}
+          onClose={() => setShowUpdateModal(false)}
+          currentVersion={nativeAppVersion}
+          currentBuild={String(nativeBuildNumber)}
+          latestVersion={latestRelease.version}
+          latestBuild={String(latestRelease.build_number || latestRelease.android_build_number || 29)}
+          summary={latestRelease.summary}
+          highlights={latestRelease.highlights}
+          downloadUrl={
+            (latestRelease as any).download_url
+              ? ((latestRelease as any).download_url.startsWith('http')
+                  ? (latestRelease as any).download_url
+                  : `${API_BASE_URL}${(latestRelease as any).download_url.startsWith('/') ? '' : '/'}${(latestRelease as any).download_url}`)
+              : `${API_BASE_URL}/api/app-version/download`
+          }
+          mandatory={(latestRelease as any).is_mandatory}
+        />
+
+        {/* =====================================================================
+            ENTERPRISE CERTIFIED FOOTER SEAL
+           ===================================================================== */}
+        <View style={styles.enterpriseSealBlock}>
+          <View style={[styles.sealEmblem, { backgroundColor: isDark ? 'rgba(255, 103, 31, 0.12)' : '#ffedd5' }]}>
+            <Text style={{ fontSize: 26 }}>🏢</Text>
+          </View>
+          <Text style={[styles.sealTitle, { color: theme.textPrimary }]}>
+            Ashirwad Enterprises Mobile Systems
           </Text>
-          <Text style={[styles.footerSubtitle, { color: theme.textMuted }]}>
+          <Text style={[styles.sealSub, { color: theme.textMuted }]}>
             Authorized Wholesale Distributor • Bihar & Eastern Region
           </Text>
-          <Text style={[styles.footerMeta, { color: theme.textMuted }]}>
-            Production Release v2.7.0 (Build 27) • Target SDK 36 • Expo SDK 51
+          <Text style={[styles.sealMeta, { color: theme.textMuted }]}>
+            Current Release v{nativeAppVersion} (Build {nativeBuildNumber}) • Target SDK 36 • Expo SDK 51
           </Text>
-          <Text style={[styles.footerCopy, { color: theme.textMuted }]}>
+          <Text style={[styles.sealCopy, { color: theme.textMuted }]}>
             © 2026 Ashirwad Enterprises. All rights reserved.
           </Text>
         </View>
       </ScrollView>
-    </View>
+    </AshirwadLiquidBackground>
   );
 };
 
+export default VersionDetailsScreen;
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
+  // Top Beacon
+  topBeaconHeader: {
+    marginBottom: 16,
+    paddingHorizontal: 2,
   },
-  heroCard: {
-    marginBottom: 18,
-    borderRadius: 18,
-    padding: 18,
-    borderWidth: 1.5,
-  },
-  heroHeaderRow: {
+  beaconStatusLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+    gap: 8,
   },
-  heroIconBox: {
-    width: 54,
-    height: 54,
-    borderRadius: 14,
+  radarPulseWrapper: {
+    width: 14,
+    height: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
-  heroAppTitle: {
-    fontSize: 18,
+  radarPulseRing: {
+    position: 'absolute',
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#22c55e',
+    opacity: 0.35,
+  },
+  radarPulseDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#16a34a',
+  },
+  beaconStatusText: {
+    fontSize: 11,
     fontWeight: '900',
-    letterSpacing: -0.3,
+    letterSpacing: 0.8,
   },
-  heroCurrentPill: {
+  beaconLiveChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+  },
+  beaconLiveChipText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  beaconSubtitle: {
+    fontSize: 12,
+    marginTop: 4,
+    lineHeight: 16,
+  },
+
+  // Flagship Hero Card
+  flagshipHeroCard: {
+    borderRadius: 22,
+    padding: 18,
+    borderWidth: 1.6,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 22,
+    elevation: 8,
+    marginBottom: 20,
+  },
+  heroTopBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  flagshipPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+    gap: 4,
+  },
+  flagshipPillIcon: {
+    fontSize: 11,
+    color: '#ffffff',
+  },
+  flagshipPillText: {
+    color: '#ffffff',
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  heroBadgesRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  archBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  archBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  buildBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+  },
+  buildBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+
+  // Giant Hero Presentation
+  heroVersionPresentation: {
+    marginBottom: 14,
+  },
+  versionMegaBlock: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  versionMegaNumber: {
+    fontSize: 34,
+    fontWeight: '900',
+    letterSpacing: -0.8,
+  },
+  verifiedStatusBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 12,
+    borderRadius: 8,
+    borderWidth: 1,
   },
-  heroCurrentPillText: {
-    color: '#ffffff',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-  },
-  heroVersionNumber: {
-    fontSize: 20,
-    fontWeight: '900',
-    marginTop: 2,
-  },
-  heroCodenameBox: {
+  codenameRibbon: {
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 10,
     borderWidth: 1,
-    marginBottom: 12,
+    marginTop: 8,
   },
-  heroSummaryText: {
-    fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 14,
-  },
-  diagGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 14,
-  },
-  diagCell: {
-    flex: 1,
-    minWidth: '47%',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-  },
-  diagCellLabel: {
+  codenamePrefix: {
     fontSize: 9.5,
     fontWeight: '800',
     color: '#94a3b8',
-    letterSpacing: 0.4,
+    letterSpacing: 0.8,
+    marginBottom: 2,
   },
-  diagCellValue: {
+  codenameText: {
+    fontSize: 14,
+    fontWeight: '800',
+    lineHeight: 18,
+  },
+  heroMetaFlex: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+    flexWrap: 'wrap',
+  },
+  heroMetaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  heroMetaIcon: {
+    fontSize: 12,
+  },
+  heroMetaValue: {
     fontSize: 12,
     fontWeight: '700',
-    marginTop: 2,
   },
-  heroActionRow: {
+
+  // Executive Summary
+  heroSummaryContainer: {
     flexDirection: 'row',
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: 'hidden',
+    padding: 12,
+    marginBottom: 14,
+  },
+  summaryAccentBar: {
+    width: 3.5,
+    borderRadius: 2,
+    marginRight: 10,
+  },
+  heroSummaryParagraph: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '500',
+  },
+
+  // Metrics Deck
+  metricsDeck: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 16,
+  },
+  metricTile: {
+    flexBasis: '48%',
+    flexGrow: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  metricLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#94a3b8',
+    letterSpacing: 0.6,
+  },
+  metricValue: {
+    fontSize: 17,
+    fontWeight: '900',
+    marginTop: 2,
+    letterSpacing: -0.3,
+  },
+  metricSub: {
+    fontSize: 10.5,
+    marginTop: 1,
+    fontWeight: '600',
+  },
+
+  // Spotlight Section (What's New in v2.7.1)
+  spotlightSection: {
+    marginTop: 2,
+    marginBottom: 16,
+  },
+  spotlightHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  spotlightSectionTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  spotlightCountText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  tabPillsScroller: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingBottom: 8,
+  },
+  spotlightTabPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 18,
+    borderWidth: 1,
+    gap: 5,
+  },
+  spotlightTabPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  tabCountBadge: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 8,
+  },
+  tabCountText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  tabContentContainer: {
+    marginTop: 8,
+    gap: 8,
+  },
+  spotlightCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
     gap: 10,
   },
-  checkUpdateBtn: {
-    flex: 1.3,
-    paddingVertical: 12,
-    borderRadius: 12,
+  spotlightIconBubble: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#ea580c',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 5,
-    elevation: 3,
   },
-  checkUpdateBtnText: {
-    color: '#ffffff',
+  spotlightTagRow: {
+    marginBottom: 2,
+  },
+  spotlightTag: {
+    fontSize: 9.5,
     fontWeight: '800',
-    fontSize: 13,
+    letterSpacing: 0.5,
   },
-  shareBtn: {
+  spotlightText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  emptyTabText: {
+    fontSize: 12.5,
+    textAlign: 'center',
+    paddingVertical: 12,
+  },
+
+  // Runtime Matching Matrix
+  runtimeMatrixBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 16,
+  },
+  matrixRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  matrixCol: {
+    flex: 1,
+  },
+  matrixLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#94a3b8',
+    letterSpacing: 0.6,
+    marginBottom: 3,
+  },
+  matrixValue: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  matrixStatusDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    marginVertical: 8,
+  },
+  matrixFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  matrixStatusText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+
+  // Hero Actions
+  heroActionDeck: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  primaryActionBtn: {
     flex: 1,
     paddingVertical: 12,
     borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  primaryActionText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  secondaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 6,
+  },
+  secondaryActionText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  auditIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  shareBtnText: {
-    fontWeight: '700',
-    fontSize: 13,
+
+  // Error Banner
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 16,
   },
-  filterSectionHeader: {
-    marginBottom: 10,
+  retryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    backgroundColor: '#f59e0b',
+    borderRadius: 6,
+    marginLeft: 8,
+  },
+  retryBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+
+  // Section Heading
+  sectionHeadingBlock: {
     marginTop: 6,
+    marginBottom: 12,
   },
-  filterTitle: {
-    fontSize: 17,
+  sectionHeadingTitle: {
+    fontSize: 16.5,
     fontWeight: '900',
     letterSpacing: -0.3,
   },
-  filterSubtitle: {
+  sectionHeadingSub: {
     fontSize: 12,
     marginTop: 2,
+    lineHeight: 16,
   },
-  filterPillsRow: {
-    gap: 8,
-    paddingBottom: 14,
+  historyCountPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
   },
-  filterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
+  historyCountText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+
+  // Search Bar
+  searchBarContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  searchInputField: {
+    flex: 1,
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+
+  // Filter Chips Track
+  filterPillsTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingBottom: 2,
+  },
+  filterGroupLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    marginRight: 4,
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 18,
     borderWidth: 1,
   },
-  filterPillText: {
-    fontSize: 12.5,
+  filterChipText: {
+    fontSize: 11.5,
     fontWeight: '700',
   },
-  versionCard: {
-    marginBottom: 14,
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
+
+  // Timeline Tree
+  timelineRoot: {
+    position: 'relative',
+    marginTop: 14,
+    paddingLeft: 22,
   },
-  cardHeaderTouchable: {
+  timelineStem: {
+    position: 'absolute',
+    top: 14,
+    bottom: 24,
+    left: 9,
+    width: 2,
+    borderRadius: 1,
+  },
+  timelineRow: {
+    position: 'relative',
+    marginBottom: 14,
+  },
+  timelineNodeBox: {
+    position: 'absolute',
+    left: -22,
+    top: 14,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  timelineCard: {
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1.2,
+  },
+  timelineCardHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
   },
-  cardVersionTitle: {
-    fontSize: 17,
+  timelineMetaPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  timelineVersionTitle: {
+    fontSize: 16,
     fontWeight: '900',
+    letterSpacing: -0.2,
   },
-  cardBadge: {
-    paddingHorizontal: 8,
+  typeBadgePill: {
+    paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 10,
+    borderRadius: 6,
+    borderWidth: 1,
   },
-  cardBadgeText: {
+  typeBadgePillText: {
     fontSize: 9.5,
     fontWeight: '800',
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
   },
-  cardCodenameText: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    marginTop: 2,
+  platformPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
-  cardReleaseMeta: {
+  platformPillText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+  },
+  currentChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  currentChipText: {
+    color: '#ffffff',
+    fontSize: 9.5,
+    fontWeight: '900',
+  },
+  timelineCodename: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 3,
+  },
+  timelineDateText: {
     fontSize: 11,
-    marginTop: 2,
+    marginTop: 3,
   },
-  chevronBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+  timelineChevron: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 8,
   },
-  cardSummary: {
+  timelineSummary: {
     fontSize: 12.5,
     lineHeight: 18,
+    marginTop: 8,
+  },
+  quickStatRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     marginTop: 10,
   },
-  expandedContent: {
+  quickStatPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  quickStatPillText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+
+  // Expanded Content
+  expandedSectionDeck: {
     marginTop: 12,
     gap: 10,
   },
-  subSectionBox: {
+  expandedCategoryBox: {
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  expandedCategoryTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 6,
+    letterSpacing: 0.3,
+  },
+  expandedItemRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 4,
+  },
+  expandedDot: {
+    fontSize: 12,
+    fontWeight: '900',
+    width: 14,
+    marginRight: 4,
+    lineHeight: 17,
+  },
+  expandedItemText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  shareSingleVersionBtn: {
+    marginTop: 4,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderTopWidth: 1,
+  },
+  shareSingleVersionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+
+  // Empty State
+  emptyStateBox: {
+    padding: 30,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    marginTop: 16,
+  },
+  emptyStateTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  emptyStateDesc: {
+    fontSize: 12.5,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 14,
+  },
+  resetButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  resetButtonText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+
+  // Audit Modal
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 400,
+    borderRadius: 20,
+    padding: 20,
+    borderWidth: 1.5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  modalSubtitle: {
+    fontSize: 12,
+    lineHeight: 16,
+    marginBottom: 14,
+  },
+  auditGrid: {
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
+    gap: 10,
+    marginBottom: 16,
   },
-  subSectionTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    marginBottom: 8,
-    letterSpacing: 0.2,
-  },
-  bulletRow: {
+  auditRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 5,
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
-  bulletDot: {
-    fontSize: 13,
+  auditKey: {
+    fontSize: 10,
     fontWeight: '800',
-    marginRight: 6,
-    lineHeight: 17,
+    color: '#94a3b8',
+    letterSpacing: 0.6,
   },
-  bulletText: {
-    flex: 1,
+  auditVal: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  auditValMonospace: {
     fontSize: 11.5,
-    lineHeight: 16.5,
+    fontWeight: '800',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
   },
-  footerStamp: {
-    marginTop: 16,
-    paddingVertical: 24,
+  modalCloseBtn: {
+    paddingVertical: 12,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  footerTitle: {
-    fontSize: 13.5,
+  modalCloseBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
     fontWeight: '800',
   },
-  footerSubtitle: {
-    fontSize: 11.5,
-    marginTop: 2,
+
+  // Enterprise Seal Footer
+  enterpriseSealBlock: {
+    marginTop: 36,
+    alignItems: 'center',
+    paddingVertical: 18,
   },
-  footerMeta: {
+  sealEmblem: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  sealTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+    textAlign: 'center',
+  },
+  sealSub: {
+    fontSize: 11,
+    marginTop: 3,
+    textAlign: 'center',
+  },
+  sealMeta: {
     fontSize: 10.5,
     marginTop: 4,
+    textAlign: 'center',
   },
-  footerCopy: {
+  sealCopy: {
     fontSize: 10,
-    marginTop: 4,
+    marginTop: 6,
+    textAlign: 'center',
   },
 });

@@ -7,9 +7,10 @@ import {
   Platform,
 } from 'react-native';
 
-const PanResponder = ((require('react-native') as any).PanResponder || (Animated as any).PanResponder);
+const useWindowDimensions: () => { width: number; height: number } =
+  (require('react-native') as any).useWindowDimensions || (() => Dimensions.get('window'));
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const PanResponder = ((require('react-native') as any).PanResponder || (Animated as any).PanResponder);
 
 interface SwipeBackContainerProps {
   children: React.ReactNode;
@@ -30,6 +31,10 @@ export const SwipeBackContainer: React.FC<SwipeBackContainerProps> = ({
   onBack,
   enabled = true,
 }) => {
+  const { width: windowWidth } = useWindowDimensions();
+  const widthRef = useRef(windowWidth);
+  widthRef.current = windowWidth;
+
   const translateX = useRef(new Animated.Value(0)).current;
   const isSwiping = useRef(false);
 
@@ -43,7 +48,7 @@ export const SwipeBackContainer: React.FC<SwipeBackContainerProps> = ({
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onStartShouldSetPanResponderCapture: () => false,
-      onMoveShouldSetPanResponder: (evt, gestureState) => {
+      onMoveShouldSetPanResponder: (evt: any, gestureState: any) => {
         if (!enabled) return false;
         // Must start strictly near left edge and drag horizontally to the right
         const startsAtEdge = evt.nativeEvent.pageX <= 28 || gestureState.x0 <= 28;
@@ -51,7 +56,7 @@ export const SwipeBackContainer: React.FC<SwipeBackContainerProps> = ({
         const isHorizontal = Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 2;
         return startsAtEdge && isDraggingRight && isHorizontal;
       },
-      onMoveShouldSetPanResponderCapture: (evt, gestureState) => {
+      onMoveShouldSetPanResponderCapture: (evt: any, gestureState: any) => {
         if (!enabled) return false;
         const startsAtEdge = evt.nativeEvent.pageX <= 28 || gestureState.x0 <= 28;
         const isDraggingRight = gestureState.dx > 16;
@@ -61,22 +66,23 @@ export const SwipeBackContainer: React.FC<SwipeBackContainerProps> = ({
       onPanResponderGrant: () => {
         isSwiping.current = true;
       },
-      onPanResponderMove: (_, gestureState) => {
+      onPanResponderMove: (_: any, gestureState: any) => {
         if (gestureState.dx > 0) {
           translateX.setValue(gestureState.dx);
         }
       },
-      onPanResponderRelease: (_, gestureState) => {
+      onPanResponderRelease: (_: any, gestureState: any) => {
         if (!isSwiping.current) return;
         isSwiping.current = false;
 
-        const threshold = SCREEN_WIDTH * 0.28;
+        const currentW = widthRef.current || 360;
+        const threshold = currentW * 0.28;
         const velocityThreshold = 0.35;
 
         if (gestureState.dx > threshold || gestureState.vx > velocityThreshold) {
           // Complete swipe-to-go-back
           Animated.timing(translateX, {
-            toValue: SCREEN_WIDTH,
+            toValue: currentW,
             duration: 180,
             useNativeDriver: true,
           }).start(() => {
@@ -111,7 +117,7 @@ export const SwipeBackContainer: React.FC<SwipeBackContainerProps> = ({
 
   // Shadow opacity fades as the screen moves off-screen
   const shadowOpacity = translateX.interpolate({
-    inputRange: [0, SCREEN_WIDTH],
+    inputRange: [0, windowWidth || 360],
     outputRange: [0.18, 0],
     extrapolate: 'clamp',
   });

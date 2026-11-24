@@ -11,11 +11,12 @@ import {
   Linking,
   Alert,
   Platform,
+  TextInput,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
 import { AshirwadLiquidBackground } from '@ashirwad/ui';
-import { refundsApi } from '@ashirwad/api';
+import { refundsApi, persistentCache } from '@ashirwad/api';
 import { RefundRecord } from '@ashirwad/types';
 
 // ── Refund status visual configuration ────────────────────────────────────────
@@ -81,16 +82,6 @@ function getStatusConfig(status: string) {
   return refundStatusConfig[String(status || 'initiated').toLowerCase()] || refundStatusConfig.initiated;
 }
 
-function formatRefundDate(dateStr?: string): string {
-  if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
 function formatRefundDateTime(dateStr?: string): string {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
@@ -106,12 +97,6 @@ function formatRefundDateTime(dateStr?: string): string {
 
 function formatAmountINR(amount: number): string {
   return `₹${Number(amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-function maskPaymentId(id?: string | null): string {
-  if (!id) return '—';
-  if (id.length <= 12) return id;
-  return `${id.slice(0, 4)}...${id.slice(-6)}`;
 }
 
 // ── Skeleton Loader ───────────────────────────────────────────────────────────
@@ -163,11 +148,24 @@ export const RefundsScreen: React.FC<{ navigation?: any }> = ({ navigation }) =>
   const { user } = useAuth();
   const targetUserId = user?.id || '';
 
-  const [refunds, setRefunds] = useState<RefundRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = useMemo(() => {
+    if (!targetUserId) return null;
+    return persistentCache.getSync<RefundRecord[]>(persistentCache.getUserKey(targetUserId, 'refunds'));
+  }, [targetUserId]);
+
+  const [refunds, setRefunds] = useState<RefundRecord[]>(initialCached || []);
+  const [loading, setLoading] = useState(!initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Search by Specific ID (Case Ref, Payment ID, Refund ID) - 100% parity with Website
+  const [lookupInput, setLookupInput] = useState('');
+  const [lookupLoading, setLookupLoading] = useState(false);
+
+  // Filter Bar
+  const [statusFilter, setStatusFilter] = useState<'all' | 'initiated' | 'processed'>('all');
+  const [searchFilter, setSearchFilter] = useState('');
 
   // Skeleton animation
   const skeletonPulse = useRef(new Animated.Value(0.35)).current;
@@ -192,6 +190,29 @@ export const RefundsScreen: React.FC<{ navigation?: any }> = ({ navigation }) =>
     return { total, totalAmount, completed, pending, failed };
   }, [refunds]);
 
+  // Filtered List
+  const filteredRefunds = useMemo(() => {
+    return refunds.filter(r => {
+      if (!r) return false;
+      const status = String(r.refund_status || 'initiated').toLowerCase();
+      if (statusFilter !== 'all') {
+        if (statusFilter === 'initiated' && status !== 'initiated' && status !== 'processing') return false;
+        if (statusFilter === 'processed' && status !== 'processed') return false;
+      }
+      if (searchFilter.trim()) {
+        const q = searchFilter.toLowerCase().trim();
+        const refStr = String(r.id || '').toLowerCase();
+        const pId = String(r.razorpay_payment_id || '').toLowerCase();
+        const rId = String(r.razorpay_refund_id || '').toLowerCase();
+        const oId = String(r.razorpay_order_id || '').toLowerCase();
+        const reason = String(r.reason || '').toLowerCase();
+        const amount = String(r.amount || '');
+        return refStr.includes(q) || pId.includes(q) || rId.includes(q) || oId.includes(q) || reason.includes(q) || amount.includes(q);
+      }
+      return true;
+    });
+  }, [refunds, statusFilter, searchFilter]);
+
   const loadRefunds = useCallback(
     async (isRefresh = false) => {
       if (!targetUserId) {
@@ -200,29 +221,63 @@ export const RefundsScreen: React.FC<{ navigation?: any }> = ({ navigation }) =>
         setRefreshing(false);
         return;
       }
-      if (!isRefresh) setLoading(true);
-      else setRefreshing(true);
+      if (!isRefresh && !initialCached) setLoading(true);
+      else if (isRefresh) setRefreshing(true);
       try {
-        const data = await refundsApi.getMyRefunds(targetUserId);
+        const data = await refundsApi.getMyRefunds(targetUserId, isRefresh);
         setRefunds(data || []);
       } catch (err) {
-        console.warn('[RefundsScreen] Load error:', err);
+        console.log('[RefundsScreen] Load error:', err);
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [targetUserId]
+    [targetUserId, initialCached]
   );
 
   useEffect(() => {
     loadRefunds();
   }, [loadRefunds]);
 
+  // Lookup Specific ID (Matching Website's handleLookupSpecificId)
+  const handleLookupSpecificId = async () => {
+    const cleanId = lookupInput.trim();
+    if (!cleanId) {
+      Alert.alert('Required Field', 'Please enter a Case Reference ID (e.g. EFAF3275), Payment ID (pay_...), or Refund ID.');
+      return;
+    }
+
+    setLookupLoading(true);
+    try {
+      const specific = await refundsApi.getRefundById(cleanId);
+      if (specific) {
+        setRefunds(prev => {
+          const arr = Array.isArray(prev) ? prev : [];
+          const exists = arr.some(r => r.id === specific.id || (r.razorpay_refund_id && r.razorpay_refund_id === specific.razorpay_refund_id));
+          if (exists) {
+            return arr.map(r => r.id === specific.id ? specific : r);
+          }
+          return [specific, ...arr];
+        });
+        setExpandedId(specific.id);
+        setLookupInput('');
+        const refNo = specific.id ? `REF-${specific.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}` : 'ID';
+        Alert.alert('Found Refund Record ✓', `Retrieved refund dossier #${refNo}.`);
+      } else {
+        Alert.alert('Not Found', 'No refund record matching this reference ID, payment ID, or refund ID was found.');
+      }
+    } catch (err: any) {
+      Alert.alert('Search Error', err?.message || 'Failed to retrieve refund dossier.');
+    } finally {
+      setLookupLoading(false);
+    }
+  };
+
   const handleSync = useCallback(async (refundId: string) => {
     setSyncingId(refundId);
     try {
-      const result = await refundsApi.syncRefundStatus(refundId);
+      const result = await refundsApi.syncRefundStatus(refundId, targetUserId);
       if (result?.ok && result.refund) {
         setRefunds(prev =>
           prev.map(r =>
@@ -232,8 +287,8 @@ export const RefundsScreen: React.FC<{ navigation?: any }> = ({ navigation }) =>
           )
         );
         Alert.alert(
-          result.synced ? 'Status Updated' : 'Sync Complete',
-          result.message || 'Refund status has been checked.',
+          result.synced ? 'Status Updated ✓' : 'Sync Complete ✓',
+          result.message || 'Refund status has been checked with Razorpay.',
           [{ text: 'OK' }]
         );
       } else {
@@ -246,7 +301,7 @@ export const RefundsScreen: React.FC<{ navigation?: any }> = ({ navigation }) =>
     } finally {
       setSyncingId(null);
     }
-  }, []);
+  }, [targetUserId]);
 
   const copyToClipboard = useCallback((text: string, label: string) => {
     try {
@@ -257,268 +312,248 @@ export const RefundsScreen: React.FC<{ navigation?: any }> = ({ navigation }) =>
         (navigator as any).clipboard.writeText(text);
       }
     } catch (_) {}
-    Alert.alert('Copied', `${label} copied to clipboard.`);
+    Alert.alert('Copied ✓', `${label} copied to clipboard.`);
   }, []);
 
   // ── Refund Card Renderer ──────────────────────────────────────────────────
   const renderRefundCard = useCallback(
     ({ item: refund }: { item: RefundRecord }) => {
-      const config = getStatusConfig(refund.refund_status);
+      const status = String(refund.refund_status || 'initiated').toLowerCase();
+      const isProc = status === 'processed';
+      const isFail = status === 'failed';
+      const config = getStatusConfig(status);
       const isExpanded = expandedId === refund.id;
       const isSyncing = syncingId === refund.id;
       const refundAmount = Number(refund.refund_amount || refund.amount || 0);
-      const paymentAmount = Number(refund.payment_amount || refund.amount || 0);
-      const refNumber = refund.id
-        ? `REF-${refund.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`
+      const caseRef = refund.id
+        ? refund.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()
         : '—';
 
-      const cardBg = isDark ? 'rgba(22, 33, 56, 0.65)' : 'rgba(255, 255, 255, 0.92)';
-      const cardBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(10, 29, 83, 0.08)';
-      const dividerColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)';
+      const cardBg = isDark ? '#131b2e' : '#ffffff';
+      const cardBorder = isProc ? '#10b981' : isFail ? '#ef4444' : '#f59e0b';
       const labelColor = isDark ? '#94a3b8' : '#64748b';
       const valueColor = isDark ? '#f1f5f9' : '#0f172a';
-      const highlightColor = isDark ? '#f8fafc' : '#1e293b';
 
       return (
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={() => setExpandedId(isExpanded ? null : refund.id)}
+        <View
           style={[
             styles.cardContainer,
             {
               backgroundColor: cardBg,
               borderColor: cardBorder,
+              borderWidth: 1.8,
             },
           ]}
         >
-          {/* ── Header Row: Ref Number + Status Pill ── */}
+          {/* Header Row: Status Icon, Title, and Case Ref Badge */}
           <View style={styles.cardHeaderRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.refNumber, { color: highlightColor }]}>{refNumber}</Text>
-              <Text style={[styles.refDate, { color: labelColor }]}>
-                {formatRefundDateTime(refund.created_at)}
-              </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Text style={{ fontSize: 20 }}>{isProc ? '✅' : isFail ? '❌' : '⚠️'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[
+                    styles.cardHeaderTitle,
+                    { color: isProc ? '#059669' : isFail ? '#dc2626' : '#d97706' },
+                  ]}
+                  numberOfLines={2}
+                >
+                  {isProc
+                    ? 'Payment Reversed & Auto-Refund Processed'
+                    : isFail
+                    ? 'Refund Processing Action Required'
+                    : 'Payment Received — Order Creation Failed & Auto-Refund Initiated'}
+                </Text>
+                <Text style={[styles.cardHeaderReason, { color: isDark ? '#cbd5e1' : '#64748b' }]} numberOfLines={1}>
+                  Reason: {refund.reason === 'SERVER_EXCEPTION_DURING_ORDER' ? 'Insufficient stock available. No stock was deducted.' : (refund.reason || 'Insufficient stock available. No stock was deducted.')}
+                </Text>
+              </View>
             </View>
-            <View
-              style={[
-                styles.statusPill,
-                {
-                  backgroundColor: config.bg,
-                  borderColor: config.border,
-                },
-              ]}
+
+            {/* Case Ref Pill with Copy */}
+            <TouchableOpacity
+              style={[styles.caseRefPill, { backgroundColor: isDark ? 'rgba(59, 130, 246, 0.2)' : '#eff6ff' }]}
+              onPress={() => copyToClipboard(caseRef, 'Case Reference ID')}
+              activeOpacity={0.7}
             >
-              <View style={[styles.statusDot, { backgroundColor: config.dotColor }]} />
-              <Text style={[styles.statusPillText, { color: config.text }]}>{config.label}</Text>
-            </View>
+              <Text style={styles.caseRefText}>CASE REF: #{caseRef}</Text>
+              <Text style={{ fontSize: 11, color: '#2563eb' }}>📋</Text>
+            </TouchableOpacity>
           </View>
 
-          {/* ── Amount Row ── */}
-          <View style={[styles.amountRow, { borderBottomColor: dividerColor }]}>
-            <View style={styles.amountBlock}>
-              <Text style={[styles.amountLabel, { color: labelColor }]}>Payment Amount</Text>
-              <Text style={[styles.amountValue, { color: valueColor }]}>
-                {formatAmountINR(paymentAmount)}
+          {/* Info Text Box (Matching Website) */}
+          <View
+            style={[
+              styles.infoTextBox,
+              {
+                backgroundColor: isProc ? (isDark ? 'rgba(16, 185, 129, 0.12)' : '#ecfdf5') : isFail ? (isDark ? 'rgba(239, 68, 68, 0.12)' : '#fef2f2') : (isDark ? 'rgba(245, 158, 11, 0.12)' : '#fffbeb'),
+                borderColor: isProc ? '#a7f3d0' : isFail ? '#fecaca' : '#fde68a',
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.infoBoxText,
+                { color: isProc ? (isDark ? '#6ee7b7' : '#065f46') : isFail ? (isDark ? '#fca5a5' : '#991b1b') : (isDark ? '#fcd34d' : '#92400e') },
+              ]}
+            >
+              <Text style={{ fontWeight: '800' }}>
+                {isProc
+                  ? 'Refund confirmed and processed. '
+                  : isFail
+                  ? 'Bank settlement delayed. Priority desk notified. '
+                  : 'Your payment was successful, but the order could not be placed because the requested stock was unavailable. '}
               </Text>
-            </View>
-            <View style={styles.amountArrow}>
-              <Text style={{ fontSize: 18, color: labelColor }}>→</Text>
-            </View>
-            <View style={[styles.amountBlock, { alignItems: 'flex-end' }]}>
-              <Text style={[styles.amountLabel, { color: labelColor }]}>Refund Amount</Text>
-              <Text
-                style={[
-                  styles.amountValue,
-                  {
-                    color:
-                      refund.refund_status === 'processed'
-                        ? '#16a34a'
-                        : refund.refund_status === 'failed'
-                        ? '#dc2626'
-                        : '#f59e0b',
-                    fontWeight: '900',
-                  },
-                ]}
-              >
+              100% of your paid amount will be refunded directly to your original source account.
+            </Text>
+          </View>
+
+          {/* Exact 6 Fields Grid matching Website */}
+          <View style={[styles.sixFieldGrid, { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.6)' : '#fafafa', borderColor: isDark ? '#334155' : '#f3f4f6' }]}>
+            {/* 1. Paid & Refund Amount */}
+            <View style={styles.gridFieldItem}>
+              <Text style={styles.fieldLabel}>PAID & REFUND AMOUNT</Text>
+              <Text style={[styles.fieldValueAmount, { color: isProc ? '#16a34a' : isFail ? '#dc2626' : '#f59e0b' }]}>
                 {formatAmountINR(refundAmount)}
               </Text>
             </View>
+
+            {/* 2. Razorpay Transaction ID */}
+            <View style={styles.gridFieldItem}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.fieldLabel}>RAZORPAY TRANSACTION ID</Text>
+                {refund.razorpay_payment_id ? (
+                  <TouchableOpacity onPress={() => copyToClipboard(refund.razorpay_payment_id!, 'Transaction ID')}>
+                    <Text style={styles.copySmallText}>Copy</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <Text style={[styles.fieldValueMono, { color: '#004b93' }]} numberOfLines={1}>
+                {refund.razorpay_payment_id || '—'}
+              </Text>
+            </View>
+
+            {/* 3. Razorpay Order ID */}
+            <View style={styles.gridFieldItem}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.fieldLabel}>RAZORPAY ORDER ID</Text>
+                {refund.razorpay_order_id ? (
+                  <TouchableOpacity onPress={() => copyToClipboard(refund.razorpay_order_id!, 'Razorpay Order ID')}>
+                    <Text style={styles.copySmallText}>Copy</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <Text style={[styles.fieldValueMono, { color: '#004b93' }]} numberOfLines={1}>
+                {refund.razorpay_order_id || '—'}
+              </Text>
+            </View>
+
+            {/* 4. Razorpay Refund ID */}
+            <View style={styles.gridFieldItem}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.fieldLabel}>RAZORPAY REFUND ID</Text>
+                {refund.razorpay_refund_id ? (
+                  <TouchableOpacity onPress={() => copyToClipboard(refund.razorpay_refund_id!, 'Razorpay Refund ID')}>
+                    <Text style={styles.copySmallText}>Copy</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <Text style={[styles.fieldValueMono, { color: '#004b93' }]} numberOfLines={1}>
+                {refund.razorpay_refund_id || '—'}
+              </Text>
+            </View>
+
+            {/* 5. Refund Status */}
+            <View style={styles.gridFieldItem}>
+              <Text style={styles.fieldLabel}>REFUND STATUS</Text>
+              <View style={[styles.statusBadgeInline, { backgroundColor: config.bg, borderColor: config.border }]}>
+                <View style={[styles.statusDot, { backgroundColor: config.dotColor }]} />
+                <Text style={[styles.statusBadgeText, { color: config.text }]}>{config.label}</Text>
+              </View>
+            </View>
+
+            {/* 6. Created Timestamp */}
+            <View style={styles.gridFieldItem}>
+              <Text style={styles.fieldLabel}>CREATED TIMESTAMP</Text>
+              <Text style={[styles.fieldValueText, { color: valueColor }]}>
+                {formatRefundDateTime(refund.created_at)}
+              </Text>
+            </View>
           </View>
 
-          {/* ── Reason Summary ── */}
-          <View style={styles.reasonRow}>
-            <Text style={[styles.reasonIcon]}>
-              {config.icon}
-            </Text>
-            <Text
-              style={[styles.reasonText, { color: isDark ? '#cbd5e1' : '#475569' }]}
-              numberOfLines={isExpanded ? undefined : 2}
+          {/* 4-Stage Visual Progress Stepper (Matching Website) */}
+          <View style={styles.timelineStepperContainer}>
+            <Text style={[styles.timelineStepperTitle, { color: labelColor }]}>REVERSAL & SETTLEMENT PIPELINE</Text>
+            <View style={styles.stepperRow}>
+              {/* Step 1 */}
+              <View style={styles.stepItem}>
+                <View style={[styles.stepDot, { backgroundColor: '#10b981' }]}>
+                  <Text style={styles.stepDotIcon}>✓</Text>
+                </View>
+                <Text style={[styles.stepText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>Payment Captured</Text>
+              </View>
+
+              <View style={[styles.stepLine, { backgroundColor: '#10b981' }]} />
+
+              {/* Step 2 */}
+              <View style={styles.stepItem}>
+                <View style={[styles.stepDot, { backgroundColor: '#10b981' }]}>
+                  <Text style={styles.stepDotIcon}>✓</Text>
+                </View>
+                <Text style={[styles.stepText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>Stock Safeguard</Text>
+              </View>
+
+              <View style={[styles.stepLine, { backgroundColor: isProc ? '#10b981' : '#f59e0b' }]} />
+
+              {/* Step 3 */}
+              <View style={styles.stepItem}>
+                <View style={[styles.stepDot, { backgroundColor: isProc ? '#10b981' : '#f59e0b' }]}>
+                  <Text style={styles.stepDotIcon}>{isProc ? '✓' : '•'}</Text>
+                </View>
+                <Text style={[styles.stepText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>Gateway Refund</Text>
+              </View>
+
+              <View style={[styles.stepLine, { backgroundColor: isProc ? '#10b981' : '#cbd5e1' }]} />
+
+              {/* Step 4 */}
+              <View style={styles.stepItem}>
+                <View style={[styles.stepDot, { backgroundColor: isProc ? '#10b981' : '#94a3b8' }]}>
+                  <Text style={styles.stepDotIcon}>{isProc ? '✓' : '⏱'}</Text>
+                </View>
+                <Text style={[styles.stepText, { color: isProc ? (isDark ? '#f8fafc' : '#0f172a') : labelColor }]}>Bank Settlement</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Action Buttons: Sync with Razorpay & Helpdesk */}
+          <View style={styles.cardActionsRow}>
+            <TouchableOpacity
+              style={[
+                styles.syncGatewayBtn,
+                {
+                  backgroundColor: isDark ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff',
+                  borderColor: isDark ? 'rgba(59, 130, 246, 0.4)' : '#93c5fd',
+                },
+              ]}
+              onPress={() => handleSync(refund.id)}
+              disabled={isSyncing}
+              activeOpacity={0.7}
             >
-              {refund.failure_reason ||
-                refund.reason ||
-                'Payment was received but order could not be confirmed. Refund has been initiated.'}
-            </Text>
+              {isSyncing ? (
+                <ActivityIndicator size="small" color="#2563eb" />
+              ) : (
+                <Text style={styles.syncGatewayText}>🔄 Verify Status with Razorpay</Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.helpdeskBtn}
+              onPress={() => Linking.openURL('tel:+917004309630')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.helpdeskText}>📞 Priority Support</Text>
+            </TouchableOpacity>
           </View>
-
-          {/* ── Expected Timeline ── */}
-          {refund.refund_status !== 'processed' && refund.refund_status !== 'failed' && (
-            <View style={[styles.timelineBar, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.12)' : '#fffbeb' }]}>
-              <Text style={styles.timelineIcon}>⏱️</Text>
-              <Text style={[styles.timelineText, { color: isDark ? '#fbbf24' : '#92400e' }]}>
-                {refund.expected_timeline || 'Typically 3–5 working days'}
-              </Text>
-            </View>
-          )}
-
-          {/* ── Expanded Details ── */}
-          {isExpanded && (
-            <View style={[styles.expandedSection, { borderTopColor: dividerColor }]}>
-              {/* Transaction IDs */}
-              <Text style={[styles.sectionLabel, { color: labelColor }]}>
-                TRANSACTION DETAILS
-              </Text>
-
-              {refund.razorpay_payment_id && (
-                <TouchableOpacity
-                  style={styles.detailRow}
-                  onPress={() => copyToClipboard(refund.razorpay_payment_id!, 'Payment ID')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.detailLabel, { color: labelColor }]}>Payment ID</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Text style={[styles.detailValue, { color: valueColor }]}>
-                      {maskPaymentId(refund.razorpay_payment_id)}
-                    </Text>
-                    <Text style={{ fontSize: 10, color: labelColor }}>📋</Text>
-                  </View>
-                </TouchableOpacity>
-              )}
-
-              {refund.razorpay_order_id && (
-                <TouchableOpacity
-                  style={styles.detailRow}
-                  onPress={() => copyToClipboard(refund.razorpay_order_id!, 'Razorpay Order ID')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.detailLabel, { color: labelColor }]}>Razorpay Order</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Text style={[styles.detailValue, { color: valueColor }]}>
-                      {maskPaymentId(refund.razorpay_order_id)}
-                    </Text>
-                    <Text style={{ fontSize: 10, color: labelColor }}>📋</Text>
-                  </View>
-                </TouchableOpacity>
-              )}
-
-              {refund.razorpay_refund_id && (
-                <TouchableOpacity
-                  style={styles.detailRow}
-                  onPress={() => copyToClipboard(refund.razorpay_refund_id!, 'Refund ID')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.detailLabel, { color: labelColor }]}>Refund ID</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Text style={[styles.detailValue, { color: valueColor }]}>
-                      {maskPaymentId(refund.razorpay_refund_id)}
-                    </Text>
-                    <Text style={{ fontSize: 10, color: labelColor }}>📋</Text>
-                  </View>
-                </TouchableOpacity>
-              )}
-
-              {refund.order_number && (
-                <View style={styles.detailRow}>
-                  <Text style={[styles.detailLabel, { color: labelColor }]}>Order Ref</Text>
-                  <Text style={[styles.detailValue, { color: valueColor }]}>{refund.order_number}</Text>
-                </View>
-              )}
-
-              {refund.bank_reference_no && (
-                <View style={styles.detailRow}>
-                  <Text style={[styles.detailLabel, { color: labelColor }]}>Bank Ref</Text>
-                  <Text style={[styles.detailValue, { color: valueColor }]}>{refund.bank_reference_no}</Text>
-                </View>
-              )}
-
-              {/* Timestamps */}
-              <Text style={[styles.sectionLabel, { color: labelColor, marginTop: 12 }]}>
-                TIMELINE
-              </Text>
-
-              <View style={styles.detailRow}>
-                <Text style={[styles.detailLabel, { color: labelColor }]}>Created</Text>
-                <Text style={[styles.detailValue, { color: valueColor }]}>
-                  {formatRefundDateTime(refund.created_at)}
-                </Text>
-              </View>
-
-              {refund.updated_at && refund.updated_at !== refund.created_at && (
-                <View style={styles.detailRow}>
-                  <Text style={[styles.detailLabel, { color: labelColor }]}>Last Updated</Text>
-                  <Text style={[styles.detailValue, { color: valueColor }]}>
-                    {formatRefundDateTime(refund.updated_at)}
-                  </Text>
-                </View>
-              )}
-
-              {refund.notes ? (
-                <View style={[styles.notesBlock, { backgroundColor: isDark ? 'rgba(59, 130, 246, 0.08)' : '#f0f9ff' }]}>
-                  <Text style={[styles.notesText, { color: isDark ? '#93c5fd' : '#1e40af' }]}>
-                    ℹ️ {refund.notes}
-                  </Text>
-                </View>
-              ) : null}
-
-              {/* Sync / Contact Actions */}
-              <View style={styles.actionRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.syncBtn,
-                    {
-                      backgroundColor: isDark ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff',
-                      borderColor: isDark ? 'rgba(59, 130, 246, 0.3)' : '#93c5fd',
-                      opacity: isSyncing ? 0.6 : 1,
-                    },
-                  ]}
-                  onPress={() => handleSync(refund.id)}
-                  disabled={isSyncing}
-                  activeOpacity={0.7}
-                >
-                  {isSyncing ? (
-                    <ActivityIndicator size="small" color="#3b82f6" />
-                  ) : (
-                    <Text style={[styles.syncBtnText, { color: isDark ? '#93c5fd' : '#2563eb' }]}>
-                      🔄 Refresh Status
-                    </Text>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.contactBtn,
-                    {
-                      backgroundColor: isDark ? 'rgba(255, 103, 31, 0.15)' : '#fff7ed',
-                      borderColor: isDark ? 'rgba(255, 103, 31, 0.3)' : '#fdba74',
-                    },
-                  ]}
-                  onPress={() => Linking.openURL('tel:+917004309630')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.contactBtnText, { color: isDark ? '#fdba74' : '#c2410c' }]}>
-                    📞 Support
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-
-          {/* ── Expand Indicator ── */}
-          <View style={styles.expandIndicator}>
-            <Text style={{ fontSize: 10, color: labelColor }}>
-              {isExpanded ? '▲ Tap to collapse' : '▼ Tap for details'}
-            </Text>
-          </View>
-        </TouchableOpacity>
+        </View>
       );
     },
     [isDark, expandedId, syncingId, handleSync, copyToClipboard]
@@ -531,95 +566,186 @@ export const RefundsScreen: React.FC<{ navigation?: any }> = ({ navigation }) =>
         style={[
           styles.emptyCard,
           {
-            backgroundColor: isDark ? 'rgba(30, 41, 59, 0.7)' : '#ffffff',
-            borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(10, 29, 83, 0.08)',
+            backgroundColor: isDark ? '#131b2e' : '#ffffff',
+            borderColor: isDark ? '#334155' : '#cbd5e1',
           },
         ]}
       >
-        <Text style={{ fontSize: 56, marginBottom: 16 }}>💸</Text>
+        <Text style={{ fontSize: 44, marginBottom: 12 }}>💳</Text>
         <Text style={[styles.emptyTitle, { color: isDark ? '#f8fafc' : BrandColors.navy }]}>
-          No Refunds
+          No Refunds Found
         </Text>
         <Text style={[styles.emptySubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-          You have no refund records. All your payments have been successfully processed.
+          {searchFilter
+            ? `No records match your filter "${searchFilter}".`
+            : 'You have no recorded auto-refunds. If you completed a payment whose stock was unavailable, paste your Case Ref or Payment ID in the box above to track it immediately.'}
         </Text>
-        <TouchableOpacity
-          style={[styles.emptyBtn, { backgroundColor: BrandColors.saffron }]}
-          onPress={() => navigation?.navigate?.('Products') || navigation?.goBack?.()}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.emptyBtnText}>Browse Catalog</Text>
-        </TouchableOpacity>
       </View>
     </View>
   );
 
-  // ── Stats Summary Header ──────────────────────────────────────────────────
+  // ── Top Header Section (Matching Website exactly) ──────────────────────────
   const renderHeader = () => {
-    if (refunds.length === 0) return null;
-
-    const statCardBg = isDark ? 'rgba(22, 33, 56, 0.55)' : 'rgba(255, 255, 255, 0.85)';
-    const statBorder = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(10, 29, 83, 0.06)';
+    const statCardBg = isDark ? '#131b2e' : '#ffffff';
+    const statBorder = isDark ? '#26334d' : '#ecddc4';
     const statLabelColor = isDark ? '#94a3b8' : '#64748b';
 
     return (
       <View style={styles.summarySection}>
-        {/* Title Banner */}
-        <View style={[styles.pageBanner, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.1)' : '#fffbeb' }]}>
-          <Text style={styles.pageBannerIcon}>🛡️</Text>
+        {/* Top Navigation Row */}
+        <View style={styles.topNavRow}>
+          {navigation?.goBack ? (
+            <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} activeOpacity={0.7}>
+              <Text style={{ fontSize: 18, color: isDark ? '#ffffff' : '#0f172a' }}>←</Text>
+            </TouchableOpacity>
+          ) : null}
           <View style={{ flex: 1 }}>
-            <Text style={[styles.pageBannerTitle, { color: isDark ? '#fbbf24' : '#92400e' }]}>
-              Payment Protection Active
-            </Text>
-            <Text style={[styles.pageBannerSubtitle, { color: isDark ? '#d4a053' : '#b45309' }]}>
-              All failed transactions are automatically refunded to your source account.
-            </Text>
-          </View>
-        </View>
-
-        {/* Stats Grid */}
-        <View style={styles.statsGrid}>
-          <View style={[styles.statCard, { backgroundColor: statCardBg, borderColor: statBorder }]}>
-            <Text style={[styles.statValue, { color: isDark ? '#f8fafc' : BrandColors.navy }]}>
-              {stats.total}
-            </Text>
-            <Text style={[styles.statLabel, { color: statLabelColor }]}>Total Refunds</Text>
-          </View>
-
-          <View style={[styles.statCard, { backgroundColor: statCardBg, borderColor: statBorder }]}>
-            <Text style={[styles.statValue, { color: '#f59e0b' }]}>
-              {formatAmountINR(stats.totalAmount)}
-            </Text>
-            <Text style={[styles.statLabel, { color: statLabelColor }]}>Total Value</Text>
-          </View>
-        </View>
-
-        <View style={styles.statsGrid}>
-          <View style={[styles.statCard, { backgroundColor: statCardBg, borderColor: statBorder }]}>
-            <Text style={[styles.statValue, { color: '#22c55e' }]}>{stats.completed}</Text>
-            <Text style={[styles.statLabel, { color: statLabelColor }]}>Completed</Text>
-          </View>
-
-          <View style={[styles.statCard, { backgroundColor: statCardBg, borderColor: statBorder }]}>
-            <Text style={[styles.statValue, { color: '#f59e0b' }]}>{stats.pending}</Text>
-            <Text style={[styles.statLabel, { color: statLabelColor }]}>Pending</Text>
-          </View>
-
-          {stats.failed > 0 && (
-            <View style={[styles.statCard, { backgroundColor: statCardBg, borderColor: statBorder }]}>
-              <Text style={[styles.statValue, { color: '#ef4444' }]}>{stats.failed}</Text>
-              <Text style={[styles.statLabel, { color: statLabelColor }]}>Failed</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={[styles.screenMainTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                Refund Status & Tracking
+              </Text>
+              <View style={styles.officialPillMini}>
+                <Text style={styles.officialPillMiniText}>AUTOMATED REVERSALS</Text>
+              </View>
             </View>
-          )}
+            <Text style={[styles.screenSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+              Track full refund reversals triggered when payment was confirmed but stock or order verification safeguards were applied.
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.refreshRoundBtn}
+            onPress={() => loadRefunds(true)}
+            disabled={refreshing}
+            activeOpacity={0.7}
+          >
+            {refreshing ? (
+              <ActivityIndicator size="small" color="#b45309" />
+            ) : (
+              <Text style={styles.refreshRoundText}>🔄 Refresh</Text>
+            )}
+          </TouchableOpacity>
         </View>
 
-        {/* Section Header */}
+        {/* 1. KPI Summary Cards (Matching Website) */}
+        <View style={styles.kpiRow}>
+          {/* Card 1: Total Logged */}
+          <View style={[styles.kpiCard, { backgroundColor: statCardBg, borderColor: statBorder }]}>
+            <Text style={[styles.kpiLabel, { color: statLabelColor }]}>TOTAL REFUNDS LOGGED</Text>
+            <Text style={[styles.kpiValue, { color: isDark ? '#f8fafc' : '#0f172a' }]}>{stats.total}</Text>
+            <Text style={[styles.kpiSub, { color: '#004b93' }]}>{formatAmountINR(stats.totalAmount)}</Text>
+          </View>
+
+          {/* Card 2: In Progress */}
+          <View style={[styles.kpiCard, { backgroundColor: statCardBg, borderColor: '#f59e0b', borderWidth: 1.5 }]}>
+            <Text style={[styles.kpiLabel, { color: '#b45309' }]}>INITIATED / IN PROGRESS</Text>
+            <Text style={[styles.kpiValue, { color: '#b45309' }]}>{stats.pending}</Text>
+            <Text style={[styles.kpiSub, { color: '#d97706' }]}>Standard TAT: 3–5 days</Text>
+          </View>
+
+          {/* Card 3: Processed */}
+          <View style={[styles.kpiCard, { backgroundColor: statCardBg, borderColor: statBorder }]}>
+            <Text style={[styles.kpiLabel, { color: '#166534' }]}>PROCESSED & SETTLED</Text>
+            <Text style={[styles.kpiValue, { color: '#166534' }]}>{stats.completed}</Text>
+            <Text style={[styles.kpiSub, { color: '#15803d' }]}>Credited to source account</Text>
+          </View>
+        </View>
+
+        {/* 2. Direct Search / Track ID Box (Matching Website) */}
+        <View style={[styles.lookupCard, { backgroundColor: statCardBg, borderColor: statBorder }]}>
+          <Text style={[styles.lookupHeaderTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+            🔍 Instant Refund Dossier Tracker
+          </Text>
+          <View style={styles.lookupInputRow}>
+            <TextInput
+              value={lookupInput}
+              onChangeText={setLookupInput}
+              placeholder="Track Case Ref (e.g. EFAF3275), Payment ID (pay_...), or Refund ID..."
+              placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+              style={[
+                styles.lookupTextInput,
+                {
+                  backgroundColor: isDark ? '#0f172a' : '#f8fafc',
+                  borderColor: isDark ? '#334155' : '#cbd5e1',
+                  color: isDark ? '#ffffff' : '#0f172a',
+                },
+              ]}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              onSubmitEditing={handleLookupSpecificId}
+            />
+            <TouchableOpacity
+              style={styles.lookupSubmitBtn}
+              onPress={handleLookupSpecificId}
+              disabled={lookupLoading}
+              activeOpacity={0.7}
+            >
+              {lookupLoading ? (
+                <ActivityIndicator size="small" color="#ffffff" />
+              ) : (
+                <Text style={styles.lookupSubmitBtnText}>Track ID</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {/* 3. Filter Pills & Live Query Search */}
+          <View style={styles.filterRow}>
+            <TextInput
+              value={searchFilter}
+              onChangeText={setSearchFilter}
+              placeholder="Filter loaded list..."
+              placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+              style={[
+                styles.filterSearchInput,
+                {
+                  backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                  borderColor: isDark ? '#334155' : '#e2e8f0',
+                  color: isDark ? '#ffffff' : '#0f172a',
+                },
+              ]}
+            />
+
+            <View style={styles.statusPillsScroller}>
+              {[
+                { id: 'all', label: `All (${refunds.length})` },
+                { id: 'initiated', label: `Initiated (${stats.pending})` },
+                { id: 'processed', label: `Processed (${stats.completed})` },
+              ].map(tab => {
+                const isActive = statusFilter === tab.id;
+                return (
+                  <TouchableOpacity
+                    key={tab.id}
+                    onPress={() => setStatusFilter(tab.id as any)}
+                    style={[
+                      styles.filterTabPill,
+                      {
+                        backgroundColor: isActive ? '#004b93' : isDark ? '#1e293b' : '#f1f5f9',
+                      },
+                    ]}
+                    activeOpacity={0.7}
+                  >
+                    <Text
+                      style={[
+                        styles.filterTabPillText,
+                        { color: isActive ? '#ffffff' : isDark ? '#94a3b8' : '#475569' },
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+
+        {/* Section Header Count */}
         <View style={styles.sectionHeaderRow}>
           <Text style={[styles.sectionHeaderText, { color: isDark ? '#94a3b8' : '#475569' }]}>
-            REFUND RECORDS
+            REFUND DOSSIERS
           </Text>
           <Text style={[styles.sectionHeaderCount, { color: isDark ? '#64748b' : '#94a3b8' }]}>
-            {refunds.length} {refunds.length === 1 ? 'record' : 'records'}
+            {filteredRefunds.length} {filteredRefunds.length === 1 ? 'record' : 'records'}
           </Text>
         </View>
       </View>
@@ -638,14 +764,13 @@ export const RefundsScreen: React.FC<{ navigation?: any }> = ({ navigation }) =>
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           />
-        ) : refunds.length === 0 ? (
-          renderEmptyState()
         ) : (
           <FlatList
-            data={refunds}
+            data={filteredRefunds}
             keyExtractor={(item) => item.id || item.razorpay_payment_id || String(Math.random())}
             renderItem={renderRefundCard}
             ListHeaderComponent={renderHeader}
+            ListEmptyComponent={renderEmptyState}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
             initialNumToRender={8}
@@ -679,240 +804,366 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   listContent: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingBottom: 120,
     paddingTop: 8,
   },
 
   // Summary Section
   summarySection: {
-    marginBottom: 6,
+    marginBottom: 10,
   },
-  pageBanner: {
+  topNavRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 14,
     marginBottom: 12,
+    paddingHorizontal: 2,
   },
-  pageBannerIcon: {
-    fontSize: 24,
-  },
-  pageBannerTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: -0.2,
-  },
-  pageBannerSubtitle: {
-    fontSize: 11,
-    fontWeight: '500',
-    marginTop: 2,
-    lineHeight: 15,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
-  },
-  statCard: {
-    flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    borderWidth: 1,
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.7)',
+    marginTop: 2,
   },
-  statValue: {
-    fontSize: 16,
+  screenMainTitle: {
+    fontSize: 18,
     fontWeight: '900',
     letterSpacing: -0.3,
   },
-  statLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase' as any,
-    letterSpacing: 0.5,
+  screenSubtitle: {
+    fontSize: 11.5,
     marginTop: 3,
+    lineHeight: 16,
   },
+  officialPillMini: {
+    backgroundColor: '#dbeafe',
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 4,
+  },
+  officialPillMiniText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#1d4ed8',
+    letterSpacing: 0.3,
+  },
+  refreshRoundBtn: {
+    backgroundColor: '#fffbeb',
+    borderWidth: 1.5,
+    borderColor: '#f59e0b',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  refreshRoundText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#b45309',
+  },
+
+  // KPI Grid
+  kpiRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  kpiCard: {
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  kpiLabel: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+    marginBottom: 4,
+  },
+  kpiValue: {
+    fontSize: 18,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  kpiSub: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+
+  // Direct Lookup Search Card
+  lookupCard: {
+    padding: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    marginBottom: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  lookupHeaderTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 10,
+  },
+  lookupInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  lookupTextInput: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    fontSize: 12,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
+  lookupSubmitBtn: {
+    backgroundColor: '#004b93',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lookupSubmitBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(0, 0, 0, 0.06)',
+    flexWrap: 'wrap',
+  },
+  filterSearchInput: {
+    flex: 1,
+    minWidth: 140,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    fontSize: 11.5,
+  },
+  statusPillsScroller: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  filterTabPill: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+  },
+  filterTabPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 4,
-    paddingTop: 10,
+    paddingTop: 4,
     paddingBottom: 6,
   },
   sectionHeaderText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 0.8,
-    textTransform: 'uppercase' as any,
   },
   sectionHeaderCount: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '600',
   },
 
   // Card
   cardContainer: {
     borderRadius: 18,
-    borderWidth: 1,
     padding: 16,
-    marginBottom: 10,
+    marginBottom: 12,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
     elevation: 3,
   },
   cardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 12,
+    gap: 8,
+    marginBottom: 10,
   },
-  refNumber: {
+  cardHeaderTitle: {
     fontSize: 14,
-    fontWeight: '900',
-    letterSpacing: -0.3,
+    fontWeight: '800',
+    lineHeight: 18,
   },
-  refDate: {
+  cardHeaderReason: {
     fontSize: 11,
-    fontWeight: '500',
     marginTop: 2,
+    lineHeight: 15,
   },
-  statusPill: {
+  caseRefPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 20,
-    borderWidth: 1,
+    paddingHorizontal: 8,
+    borderRadius: 6,
   },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  statusPillText: {
+  caseRefText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 10.5,
     fontWeight: '800',
-    letterSpacing: 0.2,
+    color: '#1d4ed8',
   },
 
-  // Amount
-  amountRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingBottom: 12,
-    marginBottom: 10,
-    borderBottomWidth: 1,
+  // Info Text Box
+  infoTextBox: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
   },
-  amountBlock: {
-    flex: 1,
-  },
-  amountArrow: {
-    paddingHorizontal: 10,
-  },
-  amountLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase' as any,
-    letterSpacing: 0.4,
-    marginBottom: 3,
-  },
-  amountValue: {
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-
-  // Reason
-  reasonRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    marginBottom: 8,
-  },
-  reasonIcon: {
-    fontSize: 14,
-    marginTop: 1,
-  },
-  reasonText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '500',
-    lineHeight: 17,
-  },
-
-  // Timeline Bar
-  timelineBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    marginBottom: 4,
-  },
-  timelineIcon: {
-    fontSize: 12,
-  },
-  timelineText: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: -0.1,
-  },
-
-  // Expanded
-  expandedSection: {
-    borderTopWidth: 1,
-    marginTop: 10,
-    paddingTop: 12,
-  },
-  sectionLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase' as any,
-    marginBottom: 8,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 5,
-  },
-  detailLabel: {
+  infoBoxText: {
     fontSize: 11.5,
-    fontWeight: '600',
-  },
-  detailValue: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'] as any,
-  },
-  notesBlock: {
-    padding: 10,
-    borderRadius: 10,
-    marginTop: 10,
-  },
-  notesText: {
-    fontSize: 11,
-    fontWeight: '500',
     lineHeight: 16,
   },
 
-  // Actions
-  actionRow: {
+  // 6 Fields Grid
+  sixFieldGrid: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 12,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 10,
+  },
+  gridFieldItem: {
+    width: '50%',
+    paddingRight: 6,
+  },
+  fieldLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#6b7280',
+    letterSpacing: 0.4,
+    marginBottom: 2,
+  },
+  fieldValueAmount: {
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  fieldValueMono: {
+    fontSize: 11,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontWeight: '700',
+  },
+  fieldValueText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  copySmallText: {
+    fontSize: 9.5,
+    color: '#004b93',
+    fontWeight: '700',
+  },
+  statusBadgeInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignSelf: 'flex-start',
+    marginTop: 2,
+  },
+  statusDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  statusBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+
+  // Timeline Stepper
+  timelineStepperContainer: {
+    marginBottom: 12,
+    paddingTop: 4,
+  },
+  timelineStepperTitle: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    marginBottom: 8,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  stepItem: {
+    alignItems: 'center',
+    width: 60,
+  },
+  stepDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 3,
+  },
+  stepDotIcon: {
+    fontSize: 9,
+    color: '#ffffff',
+    fontWeight: '900',
+  },
+  stepText: {
+    fontSize: 8,
+    fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 10,
+  },
+  stepLine: {
+    flex: 1,
+    height: 2,
+    marginHorizontal: 2,
+    marginBottom: 12,
+  },
+
+  // Actions Row
+  cardActionsRow: {
     flexDirection: 'row',
     gap: 8,
-    marginTop: 14,
   },
-  syncBtn: {
+  syncGatewayBtn: {
     flex: 1,
     paddingVertical: 10,
     borderRadius: 12,
@@ -920,72 +1171,50 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  syncBtnText: {
-    fontSize: 12,
+  syncGatewayText: {
+    fontSize: 11.5,
     fontWeight: '700',
+    color: '#2563eb',
   },
-  contactBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 12,
+  helpdeskBtn: {
+    backgroundColor: '#fff7ed',
     borderWidth: 1,
+    borderColor: '#fdba74',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  contactBtnText: {
-    fontSize: 12,
+  helpdeskText: {
+    fontSize: 11.5,
     fontWeight: '700',
+    color: '#c2410c',
   },
 
-  // Expand Indicator
-  expandIndicator: {
-    alignItems: 'center',
-    paddingTop: 6,
-  },
-
-  // Empty
+  // Empty State
   emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+    justifyContent: 'center',
+    paddingVertical: 40,
+    paddingHorizontal: 20,
   },
   emptyCard: {
     width: '100%',
-    maxWidth: 340,
-    padding: 32,
-    borderRadius: 22,
+    padding: 28,
+    borderRadius: 20,
     borderWidth: 1,
+    borderStyle: 'dashed',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    elevation: 6,
   },
   emptyTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    textAlign: 'center',
-    marginBottom: 8,
+    fontSize: 16,
+    fontWeight: '900',
+    marginBottom: 6,
   },
   emptySubtitle: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 12,
     textAlign: 'center',
-    lineHeight: 19,
-    marginBottom: 20,
-  },
-  emptyBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 28,
-    borderRadius: 12,
-  },
-  emptyBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
+    lineHeight: 18,
   },
 });
-
-export default RefundsScreen;

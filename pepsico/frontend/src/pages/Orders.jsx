@@ -7,7 +7,7 @@ import { useMediaQuery } from '../lib/useMediaQuery'
 import { parsePremiumStatus, fetchUserPremiumStatus } from '../lib/premiumUtils'
 
 const rawApiBase = (import.meta.env.VITE_API_BASE || '').trim()
-const API_BASE = rawApiBase ? rawApiBase.replace(/\/$/, '') : 'http://localhost:5001'
+const API_BASE = rawApiBase ? rawApiBase.replace(/\/$/, '') : (import.meta.env.PROD ? '' : 'http://localhost:5001')
 
 const currencyFormatter = new Intl.NumberFormat('en-IN', {
   style: 'currency',

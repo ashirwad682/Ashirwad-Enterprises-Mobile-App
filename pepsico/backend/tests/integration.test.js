@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import http from 'http'
 import supertest from 'supertest'
 
 process.env.NODE_ENV = 'test'
@@ -33,15 +34,20 @@ await jest.unstable_mockModule('../lib/emailer.js', () => {
   const sendDeliveryResetPasswordEmail = jest.fn(async (to, resetLink) => true)
   const sendPartnerUpdateEmail = jest.fn(async (to, context) => true)
   const sendProductLaunchNotificationEmail = jest.fn(async (to, userName, product) => true)
-  const sendWalletTopupEmail = jest.fn(async () => true)
-  const sendPaymentRefundEmail = jest.fn(async () => true)
-  const sendOrderCancellationEmail = jest.fn(async () => true)
-  const sendAccountDeactivationEmail = jest.fn(async () => true)
-  const sendSecondaryEmailLinkedEmail = jest.fn(async () => true)
-  const sendSecondaryEmailApprovalRequestEmail = jest.fn(async () => true)
+  const sendWalletTopupEmail = jest.fn(async (to, data) => true)
+  const sendPaymentRefundEmail = jest.fn(async (to, data) => true)
+  const sendOrderCancellationEmail = jest.fn(async (to, context) => true)
+  const sendAccountDeactivationEmail = jest.fn(async (to, context) => true)
+  const sendSecondaryEmailLinkedEmail = jest.fn(async (to, context) => true)
+  const sendSecondaryEmailApprovalRequestEmail = jest.fn(async (to, context) => true)
+  const sendAdminIssueReportEmail = jest.fn(async (data) => true)
+  const sendUserIssueConfirmationEmail = jest.fn(async (data) => true)
+  const sendUserIssueStatusUpdateEmail = jest.fn(async (data) => true)
+  const sendAdmin2FaOtpEmail = jest.fn(async (to, otp, meta) => true)
+  const sendManager2FaOtpEmail = jest.fn(async (to, otp, meta) => true)
   const resolveUserDeliveryEmails = jest.fn(async (to) => [to])
+  const getEmailBrandingContext = jest.fn(async (extra = {}) => extra)
   const normalizeDisplayIp = jest.fn((ip) => ip || '127.0.0.1')
-  const getEmailBrandingContext = jest.fn(async (ctx) => ({ ...ctx }))
   const ensureTransporter = jest.fn(() => mockTransporter)
   const isMailerConfigured = () => true
   return {
@@ -62,9 +68,14 @@ await jest.unstable_mockModule('../lib/emailer.js', () => {
     sendAccountDeactivationEmail,
     sendSecondaryEmailLinkedEmail,
     sendSecondaryEmailApprovalRequestEmail,
+    sendAdminIssueReportEmail,
+    sendUserIssueConfirmationEmail,
+    sendUserIssueStatusUpdateEmail,
+    sendAdmin2FaOtpEmail,
+    sendManager2FaOtpEmail,
     resolveUserDeliveryEmails,
-    normalizeDisplayIp,
     getEmailBrandingContext,
+    normalizeDisplayIp,
     ensureTransporter,
     isMailerConfigured
   }
@@ -147,22 +158,6 @@ await jest.unstable_mockModule('@supabase/supabase-js', () => {
         },
         neq(column, value) {
           rows = rows.filter((row) => String(row?.[column]) !== String(value))
-          return query
-        },
-        ilike(column, pattern) {
-          const cleanPattern = String(pattern).replace(/%/g, '').toLowerCase()
-          rows = rows.filter((row) => String(row?.[column] || '').toLowerCase().includes(cleanPattern))
-          return query
-        },
-        or() {
-          return query
-        },
-        is(column, value) {
-          rows = rows.filter((row) => (value === null ? row?.[column] == null : row?.[column] === value))
-          return query
-        },
-        limit(count) {
-          rows = rows.slice(0, count)
           return query
         },
         in(column, values) {
@@ -302,8 +297,93 @@ await jest.unstable_mockModule('@supabase/supabase-js', () => {
   }
 })
 
+function createInMemoryRequest(app) {
+  const execute = (method, url, headers = {}, body = null) => {
+    return new Promise((resolve) => {
+      const parsedUrl = new URL(url, 'http://localhost');
+      const req = new http.IncomingMessage(null);
+      Object.setPrototypeOf(req, app.request);
+
+      req.method = method.toUpperCase();
+      req.url = parsedUrl.pathname + parsedUrl.search;
+      req.originalUrl = url;
+      req.headers = {
+        host: 'localhost:5001',
+        'content-type': 'application/json',
+        ...headers
+      };
+
+      if (body !== null) {
+        req.body = body;
+        req.push(typeof body === 'string' ? body : JSON.stringify(body));
+      }
+      req.push(null);
+
+      const res = new http.ServerResponse(req);
+      Object.setPrototypeOf(res, app.response);
+
+      let respBody = '';
+      res.write = function (c) {
+        if (c) respBody += c.toString();
+        return true;
+      };
+      res.end = function (c) {
+        if (c) respBody += c.toString();
+        let parsed = respBody;
+        try {
+          parsed = JSON.parse(respBody);
+        } catch (_) {}
+        resolve({
+          status: res.statusCode || 200,
+          statusCode: res.statusCode || 200,
+          headers: res.getHeaders?.() || {},
+          text: respBody,
+          body: parsed
+        });
+      };
+
+      app(req, res);
+    });
+  };
+
+  const createMethod = (method) => (url) => {
+    const headers = {};
+    let body = null;
+    let finalUrl = url;
+    const reqObj = {
+      set(k, v) {
+        headers[k.toLowerCase()] = v;
+        return reqObj;
+      },
+      query(params) {
+        if (params && typeof params === 'object') {
+          const qs = new URLSearchParams(params).toString();
+          finalUrl = finalUrl.includes('?') ? `${finalUrl}&${qs}` : `${finalUrl}?${qs}`;
+        }
+        return reqObj;
+      },
+      send(data) {
+        body = data;
+        return reqObj;
+      },
+      then(onFulfilled, onRejected) {
+        return execute(method, finalUrl, headers, body).then(onFulfilled, onRejected);
+      }
+    };
+    return reqObj;
+  };
+
+  return {
+    get: createMethod('GET'),
+    post: createMethod('POST'),
+    patch: createMethod('PATCH'),
+    put: createMethod('PUT'),
+    delete: createMethod('DELETE')
+  };
+}
+
 const { default: app } = await import('../server.js')
-const request = supertest(app)
+const request = createInMemoryRequest(app)
 
 afterEach(() => {
   jest.clearAllMocks()

@@ -1586,9 +1586,12 @@ export const CheckoutScreen: React.FC<{
           }
         }
 
-        // Create Razorpay order on backend for rest amount
-        const config = await paymentsApi.getPaymentConfig();
-        const order = await paymentsApi.createRazorpayOrder(amountToChargeOnline);
+        // Create Razorpay order on backend in parallel with config
+        setValidationStatusText('Connecting to secured Razorpay gateway...');
+        const [config, order] = await Promise.all([
+          paymentsApi.getPaymentConfig(),
+          paymentsApi.createRazorpayOrder(amountToChargeOnline),
+        ]);
 
         if (!order?.id) {
           // Release lock if order creation failed
@@ -1644,8 +1647,12 @@ export const CheckoutScreen: React.FC<{
           await paymentsApi.releaseStockLock(activeLockId);
           setActiveLockId(null);
         }
-        Alert.alert('Payment Initiation Failed', err?.message || 'Could not initiate Razorpay payment.');
+        Alert.alert(
+          'Payment Initiation Failed',
+          err?.message || 'Could not initiate Razorpay payment. Please check your internet connection and try again.'
+        );
       } finally {
+        setShowVehicleLoader(false);
         setPaymentProcessing(false);
       }
     };
@@ -2198,9 +2205,9 @@ export const CheckoutScreen: React.FC<{
           gst_amount: gstAmount,
           shipping_fee: shippingFee,
           shipping_method: shippingMethod,
-          payment_method: isWalletOnly ? 'wallet' : (isOnline ? 'prepaid' : 'cod'),
+          payment_method: (isOnline || isWalletOnly) ? 'prepaid' : 'COD',
           payment_status: (isWalletOnly || (isOnline && paymentInfo)) ? 'paid' : 'pending',
-          payment_info: paymentInfo || undefined,
+          payment_info: paymentInfo || (isWalletOnly ? { provider: 'wallet', method: 'wallet', status: 'paid' } : undefined),
           coupon_code: couponDiscount > 0 ? coupon : undefined,
           offer_id: adminOfferSavings > 0 ? (effectiveAdminOffer?.id || null) : null,
           ...(walletDeduction > 0 && {
@@ -2311,7 +2318,7 @@ export const CheckoutScreen: React.FC<{
     );
 
     return (
-      <View style={[styles.screenWrapper, { backgroundColor: isDark ? '#0f172a' : '#f8fafc' }]}>
+      <View style={[styles.screenWrapper, { backgroundColor: 'transparent' }]}>
         {/* ─── Universal Brand Global Header ─── */}
         <AshirwadGlobalHeader
           onBack={() => navigation.goBack()}

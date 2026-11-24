@@ -3,15 +3,18 @@ import { useLocation } from 'react-router-dom'
 import { motion } from 'framer-motion'
 
 const glows = [
-  { id: 1, color: 'var(--brand-saffron)', top: '-18%', left: '-12%', size: 420, duration: 16 },
+  { id: 1, color: 'var(--brand-saffron)', top: '15%', left: '-10%', size: 360, duration: 16 },
   { id: 2, color: 'var(--brand-green)', top: '65%', left: '-8%', size: 360, duration: 18 },
-  { id: 3, color: 'var(--brand-amber)', top: '30%', left: '65%', size: 380, duration: 22 },
+  { id: 3, color: 'var(--brand-amber)', top: '35%', left: '65%', size: 360, duration: 22 },
   { id: 4, color: 'var(--brand-navy)', top: '80%', left: '58%', size: 440, duration: 26 }
 ]
 
 export default function PatrioticGlow() {
   const { pathname } = useLocation()
-  const hideGlow = pathname === '/login'
+  const hideGlow = pathname === '/'
+    || pathname === '/about'
+    || pathname === '/contact'
+    || pathname === '/login'
     || pathname === '/register'
     || pathname === '/reset-password'
     || pathname === '/delivery-login'
@@ -33,6 +36,9 @@ export default function PatrioticGlow() {
     || pathname.startsWith('/manager-dashboard')
     || pathname.startsWith('/warehouse-dashboard')
     || pathname.startsWith('/delivery-dashboard')
+    || pathname.startsWith('/support')
+    || pathname.startsWith('/verify')
+    || pathname === '/ai-information'
 
   if (hideGlow) return null
 

@@ -1,6 +1,20 @@
 {
   "d75742a9-ab01-434f-ae7e-ed664f39966d": [
     {
+      "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+      "session_id": "sess_e5f0dabfd4c04ddd",
+      "login_at": "2026-11-11T17:42:42.076Z",
+      "device_name": "Mac device",
+      "device_model": "Unavailable",
+      "device_icon": "💻",
+      "browser": "Google Chrome",
+      "operating_system": "macOS",
+      "ip_address": "127.0.0.1",
+      "is_local": false,
+      "location_label": "Phagwara, Punjab, India",
+      "status": "Successful"
+    },
+    {
       "id": "log_1787762164444_d3c4ce80",
       "session_id": "sess_7fd42feb348e49f1",
       "login_at": "2026-08-26T16:36:04.442Z",
@@ -12,7 +26,10 @@
       "ip_address": "152.59.118.142",
       "is_local": false,
       "location_label": "Phagwara, Punjab, India",
-      "status": "Successful"
+      "status": "Logged out",
+      "logout_at": "2026-11-11T17:42:42.076Z",
+      "logout_reason": "Logged out due to new login",
+      "logout_location": "Phagwara, Punjab, India"
     },
     {
       "id": "log_1787761911255_66cab9f1",
@@ -26,7 +43,10 @@
       "ip_address": "127.0.0.1",
       "is_local": true,
       "location_label": "Phagwara, Punjab, India",
-      "status": "Successful"
+      "status": "Logged out",
+      "logout_at": "2026-11-11T17:42:42.076Z",
+      "logout_reason": "Logged out due to new login",
+      "logout_location": "Phagwara, Punjab, India"
     },
     {
       "id": "log_1787761428675_4d7700c9",
@@ -45,6 +65,89 @@
       "logout_location": "Phagwāra, Punjab, India",
       "logout_ip": "127.0.0.1",
       "logout_reason": "Signed out by user"
+    }
+  ],
+  "u_test_1794418133585": [
+    {
+      "user_id": "u_test_1794418133585",
+      "session_id": "sess_device2_1794418133585",
+      "login_at": "2026-11-11T17:28:53.630Z",
+      "device_name": "Computer",
+      "device_model": "Unavailable",
+      "device_icon": "💻",
+      "browser": "Web Browser",
+      "operating_system": "Unknown OS",
+      "ip_address": "127.0.0.1",
+      "is_local": false,
+      "location_label": "Delhi, India",
+      "status": "Successful"
+    },
+    {
+      "user_id": "u_test_1794418133585",
+      "session_id": "sess_device1_1794418133585",
+      "login_at": "2026-11-11T17:28:53.617Z",
+      "device_name": "Computer",
+      "device_model": "Unavailable",
+      "device_icon": "💻",
+      "browser": "Web Browser",
+      "operating_system": "Unknown OS",
+      "ip_address": "127.0.0.1",
+      "is_local": false,
+      "location_label": "Phagwara, Punjab",
+      "status": "Logged out",
+      "logout_at": "2026-11-11T17:28:53.630Z",
+      "logout_reason": "Logged out due to new login",
+      "logout_location": "Delhi, India"
+    }
+  ],
+  "dev-user-001": [
+    {
+      "user_id": "dev-user-001",
+      "session_id": "sess_09f1d04dbb584c51",
+      "login_at": "2026-11-21T15:39:47.117Z",
+      "device_name": "Mac device",
+      "device_model": "Unavailable",
+      "device_icon": "💻",
+      "browser": "Google Chrome",
+      "operating_system": "macOS",
+      "ip_address": "127.0.0.1",
+      "is_local": true,
+      "location_label": "Phagwara, Punjab, India",
+      "status": "Successful"
+    },
+    {
+      "user_id": "dev-user-001",
+      "session_id": "sess_9e8d4e85702b4fdb",
+      "login_at": "2026-11-21T15:34:58.025Z",
+      "device_name": "Mac device",
+      "device_model": "Unavailable",
+      "device_icon": "💻",
+      "browser": "Google Chrome",
+      "operating_system": "macOS",
+      "ip_address": "127.0.0.1",
+      "is_local": true,
+      "location_label": "Phagwara, Punjab, India",
+      "status": "Logged out",
+      "logout_at": "2026-11-21T15:39:47.117Z",
+      "logout_reason": "Logged out due to new login",
+      "logout_location": "Phagwara, Punjab, India"
+    },
+    {
+      "user_id": "dev-user-001",
+      "session_id": "sess_ac36525b2ecb4bcb",
+      "login_at": "2026-11-15T10:01:52.712Z",
+      "device_name": "Mac device",
+      "device_model": "Unavailable",
+      "device_icon": "💻",
+      "browser": "Google Chrome",
+      "operating_system": "macOS",
+      "ip_address": "127.0.0.1",
+      "is_local": true,
+      "location_label": "Phagwara, Punjab, India",
+      "status": "Logged out",
+      "logout_at": "2026-11-21T15:34:58.025Z",
+      "logout_reason": "Logged out due to new login",
+      "logout_location": "Phagwara, Punjab, India"
     }
   ]
 }

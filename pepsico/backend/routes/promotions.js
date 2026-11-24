@@ -245,12 +245,14 @@ router.get('/', async (req, res) => {
 
     if (client) {
       try {
-        const { data, error } = await client
+        const queryPromise = client
           .from('promotional_templates')
           .select('*')
           .order('updated_at', { ascending: false });
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('DB Timeout')), 1500));
+        const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
 
-        if (!error && Array.isArray(data)) {
+        if (!error && Array.isArray(data) && data.length > 0) {
           templates = data;
         }
       } catch (_) {}
@@ -373,7 +375,7 @@ Critical requirements:
 3. Completely self-contained CSS with responsive flexbox/grid.
 4. Output STRICT JSON ONLY.`;
 
-      const candidateModels = ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-3.5-flash-lite'];
+      const candidateModels = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash-8b'];
       for (const model of candidateModels) {
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`;
@@ -452,6 +454,14 @@ Critical requirements:
         secondaryColor = '#f97316';
         bgGradient = 'linear-gradient(135deg, #0b071a 0%, #291206 50%, #120320 100%)';
         cardBorder = 'rgba(251, 191, 36, 0.35)';
+      } else if (lower.includes('chhath') || lower.includes('puja') || lower.includes('surya') || lower.includes('arghya')) {
+        theme = 'chhath';
+        themeTitle = 'Chhath Puja Maha Utsav Bulk Bonanza ☀️';
+        themeBadge = '☀️ Pavittra Chhath Puja Wholesale Festive Corridor • Bihar';
+        primaryColor = '#f97316';
+        secondaryColor = '#eab308';
+        bgGradient = 'linear-gradient(135deg, #180800 0%, #3e1602 50%, #140401 100%)';
+        cardBorder = 'rgba(249, 115, 22, 0.45)';
       } else if (lower.includes('holi') || lower.includes('color') || lower.includes('colour')) {
         theme = 'holi';
         themeTitle = 'Holi Color Blast Wholesale Carnival 🎨';
@@ -1229,16 +1239,19 @@ router.post('/', async (req, res) => {
       parent_template_id: null
     };
 
-    const client = getDbClient();
-    if (client) {
-      try {
-        await client.from('promotional_templates').insert([newTemplate]);
-      } catch (_) {}
-    }
-
+    // Write locally first for zero-latency instant response
     const local = readLocalTemplates();
     local.unshift(newTemplate);
     writeLocalTemplates(local);
+
+    const client = getDbClient();
+    if (client) {
+      try {
+        const insertPromise = client.from('promotional_templates').insert([newTemplate]);
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('DB Timeout')), 1500));
+        await Promise.race([insertPromise, timeoutPromise]);
+      } catch (_) {}
+    }
 
     await recordAuditLog(id, 'CREATED', { template_name: newTemplate.template_name, slug });
 
@@ -1312,14 +1325,16 @@ router.put('/:id', async (req, res) => {
         updated_at: new Date().toISOString()
       };
 
-      if (client) {
-        try {
-          await client.from('promotional_templates').insert([draftRecord]);
-        } catch (_) {}
-      }
-
       templates.unshift(draftRecord);
       writeLocalTemplates(templates);
+
+      if (client) {
+        try {
+          const insertPromise = client.from('promotional_templates').insert([draftRecord]);
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('DB Timeout')), 1500));
+          await Promise.race([insertPromise, timeoutPromise]);
+        } catch (_) {}
+      }
 
       await recordAuditLog(newId, 'CREATED_VERSION', {
         version: newVersionNum,
@@ -1349,18 +1364,20 @@ router.put('/:id', async (req, res) => {
       updated_at: new Date().toISOString()
     };
 
-    if (client) {
-      try {
-        await client.from('promotional_templates').update(updated).eq('id', id);
-      } catch (_) {}
-    }
-
     if (existingIndex !== -1) {
       templates[existingIndex] = updated;
     } else {
       templates.push(updated);
     }
     writeLocalTemplates(templates);
+
+    if (client) {
+      try {
+        const updatePromise = client.from('promotional_templates').update(updated).eq('id', id);
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('DB Timeout')), 1500));
+        await Promise.race([updatePromise, timeoutPromise]);
+      } catch (_) {}
+    }
 
     await recordAuditLog(id, 'UPDATED', { template_name: updated.template_name });
 
@@ -1418,16 +1435,18 @@ router.post('/:id/publish', async (req, res) => {
       updated_at: publishedAt
     };
 
-    if (client) {
-      try {
-        await client.from('promotional_templates').update(publishedRecord).eq('id', id);
-      } catch (_) {}
-    }
-
     const idx = templates.findIndex(t => t.id === id);
     if (idx !== -1) templates[idx] = publishedRecord;
     else templates.unshift(publishedRecord);
     writeLocalTemplates(templates);
+
+    if (client) {
+      try {
+        const updatePromise = client.from('promotional_templates').update(publishedRecord).eq('id', id);
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('DB Timeout')), 1500));
+        await Promise.race([updatePromise, timeoutPromise]);
+      } catch (_) {}
+    }
 
     await recordAuditLog(id, 'PUBLISHED', {
       template_name: publishedRecord.template_name,

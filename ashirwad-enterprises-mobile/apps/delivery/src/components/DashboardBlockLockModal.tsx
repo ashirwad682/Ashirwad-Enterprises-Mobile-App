@@ -37,8 +37,6 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
   const [unlocking, setUnlocking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [demoKeyGenerated, setDemoKeyGenerated] = useState<string | null>(null);
-  const [generatingDemoKey, setGeneratingDemoKey] = useState(false);
 
   if (!isBlocked) return null;
 
@@ -109,25 +107,6 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
       setError(err?.message || 'Failed to verify access key');
     } finally {
       setUnlocking(false);
-    }
-  };
-
-  // Helper to quickly generate a valid key for testing/admin demo
-  const handleQuickDemoKey = async () => {
-    try {
-      setGeneratingDemoKey(true);
-      setError(null);
-      const res = await deliveryApi.generateAccessKey(partnerId, 24);
-      if (res.success && res.accessKey) {
-        setAccessKey(res.accessKey);
-        setDemoKeyGenerated(res.accessKey);
-      } else {
-        setError(res.error || 'Failed to generate demo key');
-      }
-    } catch (err: any) {
-      setError(err?.message || 'Key generation error');
-    } finally {
-      setGeneratingDemoKey(false);
     }
   };
 
@@ -244,24 +223,6 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
                 </Text>
               </View>
             </View>
-
-            {/* Demo / Admin Quick Key Helper */}
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={handleQuickDemoKey}
-              disabled={generatingDemoKey}
-              style={styles.demoKeyBtn}
-            >
-              {generatingDemoKey ? (
-                <ActivityIndicator size="small" color="#64748B" />
-              ) : (
-                <Text style={styles.demoKeyBtnText}>
-                  {demoKeyGenerated
-                    ? `🔑 Key Generated: ${demoKeyGenerated} (Click to regenerate)`
-                    : '🔑 Request / Generate New Access Key'}
-                </Text>
-              )}
-            </TouchableOpacity>
 
             {/* Lost Key Support Text */}
             <Text style={styles.supportText}>
@@ -507,23 +468,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#B45309',
     lineHeight: 16,
-  },
-  demoKeyBtn: {
-    marginTop: 14,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderStyle: 'dashed',
-    alignItems: 'center',
-    width: '100%',
-  },
-  demoKeyBtnText: {
-    fontSize: 11,
-    color: '#475569',
-    fontWeight: '700',
   },
   supportText: {
     fontSize: 11,

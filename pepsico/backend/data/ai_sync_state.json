@@ -1,0 +1,80 @@
+{
+  "lastSyncedAt": "2026-11-12T18:56:15.893Z",
+  "status": "synced",
+  "version": "1.0.0",
+  "discoveryFiles": {
+    "llmsTxt": {
+      "generated": true,
+      "sizeBytes": 6173,
+      "lastUpdated": "2026-11-12T18:56:15.893Z"
+    },
+    "llmsFullTxt": {
+      "generated": true,
+      "sizeBytes": 22914,
+      "lastUpdated": "2026-11-12T18:56:15.893Z"
+    },
+    "robotsTxt": {
+      "generated": true,
+      "sizeBytes": 1177,
+      "lastUpdated": "2026-11-12T18:56:15.893Z"
+    },
+    "sitemapXml": {
+      "generated": true,
+      "sizeBytes": 2044,
+      "lastUpdated": "2026-11-12T18:56:15.893Z"
+    }
+  },
+  "stats": {
+    "totalEntries": 13,
+    "publishedEntries": 13,
+    "apiRequestsCount": 0,
+    "mcpRequestsCount": 0
+  },
+  "logs": [
+    {
+      "timestamp": "2026-11-12T18:56:15.893Z",
+      "event": "ENTRY_DELETED",
+      "message": "Deleted entry: \"Test Grounding Rule Verification\""
+    },
+    {
+      "timestamp": "2026-11-12T18:56:15.893Z",
+      "event": "MANUAL_SYNC",
+      "message": "Successfully synchronized AI Knowledge Hub (13 published entries, 6173 bytes llms.txt)."
+    },
+    {
+      "timestamp": "2026-11-12T18:56:15.890Z",
+      "event": "PUBLISH_TOGGLED",
+      "message": "Unpublished entry: \"Test Grounding Rule Verification\""
+    },
+    {
+      "timestamp": "2026-11-12T18:56:15.890Z",
+      "event": "MANUAL_SYNC",
+      "message": "Successfully synchronized AI Knowledge Hub (13 published entries, 6173 bytes llms.txt)."
+    },
+    {
+      "timestamp": "2026-11-12T18:56:15.887Z",
+      "event": "ENTRY_CREATED",
+      "message": "Added new entry: \"Test Grounding Rule Verification\""
+    },
+    {
+      "timestamp": "2026-11-12T18:56:15.887Z",
+      "event": "MANUAL_SYNC",
+      "message": "Successfully synchronized AI Knowledge Hub (13 published entries, 6173 bytes llms.txt)."
+    },
+    {
+      "timestamp": "2026-11-12T18:56:15.787Z",
+      "event": "MANUAL_SYNC",
+      "message": "Successfully synchronized AI Knowledge Hub (13 published entries, 6173 bytes llms.txt)."
+    },
+    {
+      "timestamp": "2026-11-12T18:46:55.034Z",
+      "event": "MANUAL_SYNC",
+      "message": "Successfully synchronized AI Knowledge Hub (13 published entries, 6173 bytes llms.txt)."
+    },
+    {
+      "timestamp": "2026-11-12T18:46:55.025Z",
+      "event": "INITIAL_SEED",
+      "message": "AI Knowledge Hub initialized with verified Ashirwad Enterprises business data."
+    }
+  ]
+}

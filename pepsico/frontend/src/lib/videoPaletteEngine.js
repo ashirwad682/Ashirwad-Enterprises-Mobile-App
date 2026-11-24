@@ -79,14 +79,14 @@ export function applyPaletteToDOM(palette, persist = true) {
 
   // Gradients
   root.style.setProperty('--brand-gradient', `linear-gradient(135deg, ${saffronRgb} 0%, ${greenRgb} 100%)`);
-  root.style.setProperty('--brand-gradient-soft', `linear-gradient(180deg, ${toRgba(palette.saffron, 0.12)} 0%, ${toRgba(palette.green, 0.16)} 100%)`);
+  root.style.setProperty('--brand-gradient-soft', 'linear-gradient(180deg, #ffffff 0%, rgba(248, 250, 252, 0.95) 100%)');
   root.style.setProperty('--gradient-secondary', `linear-gradient(135deg, ${toRgba(palette.saffron, 0.18)} 0%, ${toRgba(palette.white || BASELINE_PALETTE.white, 0.3)} 45%, ${toRgba(palette.green, 0.18)} 100%)`);
   root.style.setProperty('--gradient-accent', `linear-gradient(135deg, ${toRgba(palette.green, 0.2)} 0%, ${toRgba(palette.navy, 0.2)} 100%)`);
   root.style.setProperty('--brand-glow', toRgba(palette.saffron, 0.2));
 
   // Tints & surfaces
-  const pageTint = mixColors(palette.white || BASELINE_PALETTE.white, palette.green, 0.12);
-  const cardTint = mixColors(palette.white || BASELINE_PALETTE.white, palette.saffron, 0.06);
+  const pageTint = { r: 248, g: 250, b: 252 };
+  const cardTint = { r: 255, g: 255, b: 255 };
   const textPrimary = mixColors(palette.navy, palette.white || BASELINE_PALETTE.white, 0.12);
   const textSecondary = mixColors(palette.navy, palette.white || BASELINE_PALETTE.white, 0.28);
   const textMuted = mixColors(palette.navy, palette.white || BASELINE_PALETTE.white, 0.4);

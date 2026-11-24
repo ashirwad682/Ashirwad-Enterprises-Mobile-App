@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { motion, AnimatePresence } from 'framer-motion'
-import BrandVideoLogo from '../components/BrandVideoLogo'
+import DynamicGlassBackground, { SplitDateTimeBar, BrandLogoBadge } from '../components/DynamicGlassBackground'
 import { termsTranslations } from '../lib/termsTranslations'
 import { privacyTranslations } from '../lib/privacyTranslations'
 import { useBranding } from '../context/BrandingContext'
 
-const rawApiBase = import.meta.env.VITE_API_BASE || 'http://localhost:5001';
+const rawApiBase = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5001');
 const API_BASE = rawApiBase.replace(/\/$/, ''); // Remove trailing slash if present
 
 export default function Register() {
@@ -62,25 +63,49 @@ export default function Register() {
   }
 
   const handleAcceptModal = (type) => {
+    const nextTerms = type === 'terms' ? true : hasReadTerms
+    const nextPrivacy = type === 'privacy' ? true : hasReadPrivacy
     if (type === 'terms') setHasReadTerms(true)
     if (type === 'privacy') setHasReadPrivacy(true)
     setActiveModal(null)
+
+    // Auto-tick agreement when both policies are accepted
+    if (nextTerms && nextPrivacy) {
+      setAgreedToTerms(true)
+      setShowPolicyReminder(false)
+      setError(null)
+    }
   }
+
+  const handleCloseModal = () => {
+    // Strictly close the modal WITHOUT marking as read
+    // The policy is ONLY marked as read when the user explicitly clicks the "Accept" button!
+    setActiveModal(null)
+  }
+
+  // Auto-sync agreement checkbox once both policies are accepted
+  useEffect(() => {
+    if (hasReadTerms && hasReadPrivacy) {
+      setAgreedToTerms(true)
+      setShowPolicyReminder(false)
+    } else {
+      setAgreedToTerms(false)
+    }
+  }, [hasReadTerms, hasReadPrivacy])
 
   async function sendOTP(e) {
     e.preventDefault();
     setError(null);
     setShowPolicyReminder(false);
 
-    // Validate that both policies have been opened and agreement is checked
     if (!hasReadTerms || !hasReadPrivacy) {
-      setError('You must open and review both the Terms & Conditions and Privacy Policy before creating your account.');
+      setError('Please open and accept both the Terms & Conditions and Privacy Policy before creating your account.');
       setShowPolicyReminder(true);
       return;
     }
 
     if (!agreedToTerms) {
-      setError('Please check the agreement box to accept the Terms & Conditions and Privacy Policy.');
+      setError('Please accept both policies to verify compliance.');
       return;
     }
 
@@ -255,32 +280,7 @@ export default function Register() {
   // Success screen
   if (step === 'success') {
     return (
-      <div style={{
-        minHeight: '100vh',
-        width: '100%',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '24px 16px 36px',
-        background: 'radial-gradient(ellipse at 50% 15%, #ffffff 0%, #fdfbf7 45%, #f6f0e4 100%)',
-        position: 'relative',
-        overflow: 'hidden',
-        boxSizing: 'border-box'
-      }}>
-        <div style={{
-          position: 'absolute',
-          top: '12%',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          width: 480,
-          height: 380,
-          background: 'radial-gradient(circle, rgba(235, 172, 90, 0.16) 0%, rgba(245, 235, 215, 0.08) 50%, transparent 70%)',
-          borderRadius: '50%',
-          filter: 'blur(50px)',
-          pointerEvents: 'none',
-          zIndex: 0
-        }} />
-
+      <DynamicGlassBackground>
         <motion.div
           initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
@@ -288,13 +288,13 @@ export default function Register() {
           style={{ width: '100%', maxWidth: 440, position: 'relative', zIndex: 1 }}
         >
           <div style={{
-            background: 'rgba(255, 255, 255, 0.84)',
-            backdropFilter: 'blur(16px) saturate(180%)',
-            WebkitBackdropFilter: 'blur(16px) saturate(180%)',
-            borderRadius: 24,
-            border: '1.5px solid rgba(220, 192, 140, 0.45)',
-            boxShadow: '0 20px 48px rgba(160, 120, 50, 0.08), 0 4px 16px rgba(0, 0, 0, 0.03), inset 0 1px 1px rgba(255, 255, 255, 0.95)',
-            padding: '32px 28px 26px',
+            background: 'rgba(255, 255, 255, 0.14)',
+            backdropFilter: 'blur(32px) saturate(190%)',
+            WebkitBackdropFilter: 'blur(32px) saturate(190%)',
+            borderRadius: 28,
+            border: '1.5px solid rgba(255, 255, 255, 0.42)',
+            boxShadow: '0 30px 80px rgba(0, 0, 0, 0.4), inset 0 1px 1.5px rgba(255, 255, 255, 0.7)',
+            padding: '36px 30px 30px',
             textAlign: 'center',
             boxSizing: 'border-box'
           }}>
@@ -303,17 +303,17 @@ export default function Register() {
               animate={{ scale: 1 }}
               transition={{ type: 'spring', stiffness: 180, damping: 14, delay: 0.1 }}
               style={{
-                width: 64,
-                height: 64,
+                width: 68,
+                height: 68,
                 borderRadius: '50%',
                 background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                 color: '#fff',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: 32,
-                boxShadow: '0 8px 24px rgba(16, 185, 129, 0.3)',
-                marginBottom: 16
+                fontSize: 34,
+                boxShadow: '0 8px 24px rgba(16, 185, 129, 0.4), inset 0 1px 1px rgba(255, 255, 255, 0.5)',
+                marginBottom: 18
               }}
             >
               ✓
@@ -321,33 +321,35 @@ export default function Register() {
 
             <h2 style={{
               margin: '0 0 8px 0',
-              color: '#0f172a',
-              fontSize: 20,
-              fontWeight: 800
+              color: '#ffffff',
+              fontSize: 22,
+              fontWeight: 800,
+              textShadow: '0 2px 10px rgba(0, 0, 0, 0.35)'
             }}>
               Email Verified Successfully!
             </h2>
             <p style={{
-              color: '#64748b',
+              color: 'rgba(255, 255, 255, 0.85)',
               margin: '0 0 20px 0',
-              fontSize: 13,
+              fontSize: 13.5,
               lineHeight: 1.6
             }}>
               Your account has been created. Admin approval is required before commercial ordering is activated.
             </p>
 
             <div style={{
-              background: 'rgba(245, 158, 11, 0.08)',
-              border: '1px solid rgba(245, 158, 11, 0.3)',
-              padding: '12px 14px',
-              borderRadius: 12,
-              marginBottom: 16,
+              background: 'rgba(245, 158, 11, 0.16)',
+              border: '1.5px solid rgba(245, 158, 11, 0.45)',
+              backdropFilter: 'blur(10px)',
+              padding: '14px 16px',
+              borderRadius: 16,
+              marginBottom: 20,
               textAlign: 'left'
             }}>
-              <p style={{ margin: '0 0 4px 0', color: '#92400e', fontSize: 12.5, fontWeight: 700 }}>
+              <p style={{ margin: '0 0 4px 0', color: '#fef3c7', fontSize: 13, fontWeight: 700 }}>
                 📋 Next Step Required
               </p>
-              <p style={{ color: '#b45309', fontSize: 12, margin: 0, lineHeight: 1.5 }}>
+              <p style={{ color: '#fde68a', fontSize: 12, margin: 0, lineHeight: 1.5 }}>
                 Admin will verify your account before you can place orders (usually 24-48 hours).
               </p>
             </div>
@@ -357,106 +359,83 @@ export default function Register() {
               style={{
                 display: 'block',
                 width: '100%',
-                padding: '12px 16px',
-                borderRadius: 10,
-                background: 'linear-gradient(135deg, #e28c38 0%, #c86d1f 100%)',
+                padding: '13px 18px',
+                borderRadius: 14,
+                background: 'linear-gradient(135deg, rgba(125, 185, 220, 0.92) 0%, rgba(45, 110, 160, 0.96) 100%)',
                 color: '#ffffff',
-                fontSize: 14.5,
-                fontWeight: 600,
+                fontSize: 15,
+                fontWeight: 700,
                 textDecoration: 'none',
-                boxShadow: '0 6px 18px rgba(200, 109, 31, 0.28)',
-                boxSizing: 'border-box',
-                marginTop: 8
+                border: '1px solid rgba(255, 255, 255, 0.45)',
+                boxShadow: '0 10px 28px rgba(15, 60, 100, 0.38), inset 0 1px 1px rgba(255, 255, 255, 0.6)',
+                boxSizing: 'border-box'
               }}
             >
               Proceed to Sign In &rarr;
             </Link>
           </div>
         </motion.div>
-      </div>
+      </DynamicGlassBackground>
     )
   }
 
   // OTP verification screen
   if (step === 'otp') {
     return (
-      <div style={{
-        minHeight: '100vh',
-        width: '100%',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '24px 16px 36px',
-        background: 'radial-gradient(ellipse at 50% 15%, #ffffff 0%, #fdfbf7 45%, #f6f0e4 100%)',
-        position: 'relative',
-        overflow: 'hidden',
-        boxSizing: 'border-box'
-      }}>
-        <div style={{
-          position: 'absolute',
-          top: '12%',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          width: 480,
-          height: 380,
-          background: 'radial-gradient(circle, rgba(235, 172, 90, 0.16) 0%, rgba(245, 235, 215, 0.08) 50%, transparent 70%)',
-          borderRadius: '50%',
-          filter: 'blur(50px)',
-          pointerEvents: 'none',
-          zIndex: 0
-        }} />
-
+      <DynamicGlassBackground>
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, ease: 'easeOut' }}
-          style={{ width: '100%', maxWidth: 420, position: 'relative', zIndex: 1 }}
+          style={{ width: '100%', maxWidth: 430, position: 'relative', zIndex: 1 }}
         >
           <div style={{
-            background: 'rgba(255, 255, 255, 0.82)',
-            backdropFilter: 'blur(16px) saturate(180%)',
-            WebkitBackdropFilter: 'blur(16px) saturate(180%)',
-            borderRadius: 24,
-            border: '1.5px solid rgba(220, 192, 140, 0.45)',
-            boxShadow: '0 20px 48px rgba(160, 120, 50, 0.08), 0 4px 16px rgba(0, 0, 0, 0.03), inset 0 1px 1px rgba(255, 255, 255, 0.95)',
-            padding: '28px 28px 24px',
+            background: 'rgba(255, 255, 255, 0.04)',
+            backdropFilter: 'blur(7px)',
+            WebkitBackdropFilter: 'blur(7px)',
+            borderRadius: 28,
+            border: '1.5px solid rgba(255, 255, 255, 0.32)',
+            boxShadow: '0 25px 60px rgba(0, 0, 0, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.5)',
+            padding: '32px 28px 26px',
             boxSizing: 'border-box'
           }}>
-            <div style={{ textAlign: 'center', marginBottom: 20 }}>
-              <div style={{ fontSize: 40, marginBottom: 8 }}>📬</div>
+            <div style={{ textAlign: 'center', marginBottom: 22 }}>
+              <div style={{ fontSize: 44, marginBottom: 8, filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.3))' }}>📬</div>
               <h2 style={{
                 margin: '0 0 6px 0',
-                color: '#0f172a',
-                fontSize: 19,
-                fontWeight: 800
+                color: '#ffffff',
+                fontSize: 22,
+                fontWeight: 800,
+                textShadow: '0 2px 10px rgba(0, 0, 0, 0.35)'
               }}>
                 Verify Your Email
               </h2>
               <p style={{
-                color: '#64748b',
+                color: 'rgba(255, 255, 255, 0.85)',
                 margin: 0,
-                fontSize: 12.5,
+                fontSize: 13,
                 lineHeight: 1.6
               }}>
                 We've sent a 6-digit verification code to<br />
-                <strong style={{ color: '#0f172a' }}>{email}</strong>
+                <strong style={{ color: '#ffffff' }}>{email}</strong>
               </p>
             </div>
 
-            <form onSubmit={verifyOTPAndComplete} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <form onSubmit={verifyOTPAndComplete} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div>
                 <label style={{
                   display: 'block',
                   fontSize: 12.5,
                   fontWeight: 600,
-                  color: '#334155',
-                  marginBottom: 6,
+                  color: 'rgba(255, 255, 255, 0.9)',
+                  marginBottom: 8,
                   textAlign: 'center'
                 }}>
                   Enter Verification Code
                 </label>
                 <input
                   type="text"
+                  className="glass-auth-input"
                   placeholder="••••••"
                   value={otp}
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -465,27 +444,28 @@ export default function Register() {
                   style={{
                     width: '100%',
                     boxSizing: 'border-box',
-                    fontSize: 26,
-                    letterSpacing: '8px',
+                    fontSize: 28,
+                    letterSpacing: '10px',
                     textAlign: 'center',
                     fontWeight: 700,
-                    padding: '10px 12px',
-                    border: '1px solid rgba(203, 213, 225, 0.85)',
-                    borderRadius: 10,
-                    backgroundColor: 'rgba(255, 255, 255, 0.85)',
-                    color: '#0f172a',
+                    padding: '12px 14px',
+                    border: '1.2px solid rgba(255, 255, 255, 0.35)',
+                    borderRadius: 14,
+                    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                    color: '#ffffff',
                     outline: 'none',
+                    boxShadow: '0 4px 14px rgba(0, 0, 0, 0.15)',
                     transition: 'all 0.2s ease'
                   }}
                   onFocus={(e) => {
-                    e.target.style.borderColor = '#d97706';
-                    e.target.style.backgroundColor = '#ffffff';
-                    e.target.style.boxShadow = '0 0 0 3px rgba(217, 119, 6, 0.12)';
+                    e.target.style.borderColor = 'rgba(255, 255, 255, 0.85)';
+                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.25)';
+                    e.target.style.boxShadow = '0 0 0 3px rgba(56, 189, 248, 0.25)';
                   }}
                   onBlur={(e) => {
-                    e.target.style.borderColor = 'rgba(203, 213, 225, 0.85)';
-                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.85)';
-                    e.target.style.boxShadow = 'none';
+                    e.target.style.borderColor = 'rgba(255, 255, 255, 0.42)';
+                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.15)';
+                    e.target.style.boxShadow = '0 4px 14px rgba(0, 0, 0, 0.15)';
                   }}
                   required
                 />
@@ -500,26 +480,50 @@ export default function Register() {
               <motion.button
                 type="submit"
                 disabled={loading || otp.length !== 6}
-                whileTap={{ scale: 0.985 }}
+                className={otp.length === 6 ? 'brand-animated-btn' : ''}
+                whileHover={(!loading && otp.length === 6) ? { scale: 1.025 } : {}}
+                whileTap={(!loading && otp.length === 6) ? { scale: 0.975 } : {}}
                 style={{
                   width: '100%',
-                  padding: '11px 16px',
-                  borderRadius: 10,
-                  background: otp.length !== 6 ? '#cbd5e1' : 'linear-gradient(135deg, #e28c38 0%, #c86d1f 100%)',
+                  padding: '13px 18px',
+                  borderRadius: 14,
+                  background: otp.length !== 6 ? 'rgba(255, 255, 255, 0.12)' : undefined,
                   color: '#ffffff',
-                  fontSize: 14,
-                  fontWeight: 600,
-                  border: 'none',
+                  fontSize: 15,
+                  fontWeight: 700,
+                  border: otp.length === 6 ? undefined : '1px solid rgba(255, 255, 255, 0.25)',
                   cursor: (loading || otp.length !== 6) ? 'not-allowed' : 'pointer',
-                  boxShadow: otp.length !== 6 ? 'none' : '0 6px 18px rgba(200, 109, 31, 0.28)',
-                  transition: 'all 0.2s ease'
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'all 0.25s ease'
                 }}
               >
-                {loading ? 'Verifying...' : 'Verify Code & Complete'}
+                <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  {loading ? (
+                    <>
+                      <span style={{
+                        display: 'inline-block',
+                        width: 16,
+                        height: 16,
+                        border: '2px solid rgba(255, 255, 255, 0.35)',
+                        borderTopColor: '#ffffff',
+                        borderRadius: '50%',
+                        animation: 'spin 0.8s linear infinite'
+                      }} />
+                      <span>Verifying...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Verify Code & Complete</span>
+                      <span style={{ fontSize: 15 }}>➔</span>
+                    </>
+                  )}
+                </span>
               </motion.button>
             </form>
 
-            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid rgba(226, 232, 240, 0.8)', textAlign: 'center' }}>
+            <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid rgba(255, 255, 255, 0.2)', textAlign: 'center' }}>
               <button
                 type="button"
                 onClick={resendOTP}
@@ -527,23 +531,24 @@ export default function Register() {
                 style={{
                   background: 'none',
                   border: 'none',
-                  color: resendCountdown > 0 ? '#94a3b8' : '#2563eb',
+                  color: resendCountdown > 0 ? 'rgba(255, 255, 255, 0.55)' : '#ffffff',
                   cursor: resendCountdown > 0 ? 'not-allowed' : 'pointer',
-                  fontSize: 12.5,
+                  fontSize: 13,
                   fontWeight: 600,
+                  textDecoration: resendCountdown > 0 ? 'none' : 'underline',
                   padding: 0
                 }}
               >
                 {resendLoading ? 'Sending...' : resendCountdown > 0 ? `Resend code in ${resendCountdown}s` : 'Resend Verification Code'}
               </button>
-              <div style={{ marginTop: 8 }}>
+              <div style={{ marginTop: 10 }}>
                 <button
                   type="button"
                   onClick={() => { setStep('form'); setOtp(''); setError(null); setResendCountdown(0); }}
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: '#64748b',
+                    color: 'rgba(255, 255, 255, 0.8)',
                     cursor: 'pointer',
                     fontSize: 12,
                     textDecoration: 'underline',
@@ -556,105 +561,61 @@ export default function Register() {
             </div>
           </div>
         </motion.div>
-      </div>
+      </DynamicGlassBackground>
     )
   }
 
   // Registration form screen
   return (
-    <div style={{
-      minHeight: '100vh',
-      width: '100%',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: '24px 16px 36px',
-      background: 'radial-gradient(ellipse at 50% 15%, #ffffff 0%, #fdfbf7 45%, #f6f0e4 100%)',
-      position: 'relative',
-      overflow: 'hidden',
-      boxSizing: 'border-box'
-    }}>
-      {/* Subtle Ambient Background Glow Orbs */}
-      <div style={{
-        position: 'absolute',
-        top: '12%',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        width: 480,
-        height: 380,
-        background: 'radial-gradient(circle, rgba(235, 172, 90, 0.16) 0%, rgba(245, 235, 215, 0.08) 50%, transparent 70%)',
-        borderRadius: '50%',
-        filter: 'blur(50px)',
-        pointerEvents: 'none',
-        zIndex: 0
-      }} />
-      <div style={{
-        position: 'absolute',
-        bottom: '10%',
-        right: '25%',
-        width: 320,
-        height: 280,
-        background: 'radial-gradient(circle, rgba(10, 29, 83, 0.04) 0%, transparent 70%)',
-        borderRadius: '50%',
-        filter: 'blur(40px)',
-        pointerEvents: 'none',
-        zIndex: 0
-      }} />
-
+    <DynamicGlassBackground>
       <motion.div
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: 'easeOut' }}
-        style={{ width: '100%', maxWidth: 420, position: 'relative', zIndex: 1 }}
+        style={{ width: '100%', maxWidth: 430, position: 'relative', zIndex: 1 }}
       >
         <div style={{
-          background: 'rgba(255, 255, 255, 0.82)',
-          backdropFilter: 'blur(16px) saturate(180%)',
-          WebkitBackdropFilter: 'blur(16px) saturate(180%)',
-          borderRadius: 24,
-          border: '1.5px solid rgba(220, 192, 140, 0.45)',
-          boxShadow: '0 20px 48px rgba(160, 120, 50, 0.08), 0 4px 16px rgba(0, 0, 0, 0.03), inset 0 1px 1px rgba(255, 255, 255, 0.95)',
-          padding: '28px 28px 24px',
+          background: 'rgba(255, 255, 255, 0.04)',
+          backdropFilter: 'blur(7px)',
+          WebkitBackdropFilter: 'blur(7px)',
+          borderRadius: 28,
+          border: '1.5px solid rgba(255, 255, 255, 0.32)',
+          boxShadow: '0 25px 60px rgba(0, 0, 0, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.5)',
+          padding: 'clamp(20px, 5vw, 26px) clamp(16px, 4vw, 26px)',
           boxSizing: 'border-box'
         }}>
-          {/* Header & Brand Logo */}
-          <div style={{ textAlign: 'center', marginBottom: 20 }}>
+          {/* Unified Live Date - Brand Logo - Live Time Header */}
+          <SplitDateTimeBar />
+
+          {/* Brand Title & Headings */}
+          <div style={{ textAlign: 'center', marginBottom: 18 }}>
             <Link to="/" style={{ textDecoration: 'none', display: 'inline-block' }}>
-              <BrandVideoLogo
-                width={76}
-                height={48}
-                style={{
-                  margin: '0 auto 10px',
-                  borderRadius: 13,
-                  boxShadow: '0 6px 18px rgba(10,29,83,0.14)',
-                  border: '1.5px solid rgba(220, 192, 140, 0.5)'
-                }}
-              />
               <h2 style={{
                 margin: 0,
-                color: '#a0712a',
-                fontSize: 18.5,
+                color: '#d49b38',
+                fontSize: 19,
                 fontWeight: 800,
                 letterSpacing: '0.05em',
                 textTransform: 'uppercase',
-                fontFamily: "'Inter', sans-serif"
+                fontFamily: "'Inter', sans-serif",
+                textShadow: '0 1px 3px rgba(0, 0, 0, 0.35)'
               }}>
                 Ashirwad Enterprises
               </h2>
             </Link>
 
             <div style={{
-              width: 32,
+              width: 36,
               height: 2,
               background: 'linear-gradient(90deg, transparent, #d6b880, transparent)',
-              margin: '6px auto 7px',
+              margin: '7px auto 8px',
               borderRadius: 2
             }} />
 
             <p style={{
-              color: '#4b5563',
+              color: 'rgba(255, 255, 255, 0.82)',
               margin: '0 0 3px 0',
-              fontSize: 10,
+              fontSize: 10.5,
               fontWeight: 700,
               letterSpacing: '0.14em',
               textTransform: 'uppercase'
@@ -662,9 +623,9 @@ export default function Register() {
               {authorizedTitle}
             </p>
             <p style={{
-              color: '#64748b',
+              color: 'rgba(255, 255, 255, 0.92)',
               margin: 0,
-              fontSize: 12.5,
+              fontSize: 13,
               fontWeight: 500
             }}>
               Create your account
@@ -673,24 +634,24 @@ export default function Register() {
 
           {/* Registration Rules & Verification Notice */}
           <div style={{
-            background: 'rgba(245, 158, 11, 0.07)',
-            border: '1px solid rgba(245, 158, 11, 0.28)',
-            borderRadius: 12,
-            padding: '12px 14px',
-            marginBottom: 16,
+            background: 'rgba(245, 158, 11, 0.08)',
+            border: '1px solid rgba(245, 158, 11, 0.25)',
+            borderRadius: 14,
+            padding: '10px 13px',
+            marginBottom: 14,
             textAlign: 'left'
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
               <span style={{ fontSize: 13 }}>📋</span>
-              <span style={{ color: '#92400e', fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              <span style={{ color: '#fef3c7', fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 Registration Guidelines & Rules
               </span>
             </div>
             <ul style={{
               margin: 0,
               paddingLeft: 18,
-              color: '#b45309',
-              fontSize: 11.5,
+              color: 'rgba(255, 255, 255, 0.88)',
+              fontSize: 11,
               lineHeight: 1.5,
               fontWeight: 500
             }}>
@@ -703,165 +664,180 @@ export default function Register() {
           {/* Registration Form */}
           <form onSubmit={sendOTP} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
             <div>
-              <label style={{
-                display: 'block',
-                fontSize: 12.5,
-                fontWeight: 600,
-                color: '#334155',
-                marginBottom: 5,
-                letterSpacing: '0.01em'
-              }}>
-                Full Name / Business Owner
-              </label>
-              <input
-                type="text"
-                placeholder="Enter full name"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                required
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  padding: '10px 13px',
-                  border: '1px solid rgba(203, 213, 225, 0.8)',
-                  borderRadius: 10,
-                  fontSize: 13.5,
-                  color: '#0f172a',
-                  backgroundColor: 'rgba(255, 255, 255, 0.75)',
-                  backdropFilter: 'blur(8px)',
-                  outline: 'none',
-                  transition: 'all 0.2s ease'
-                }}
-                onFocus={(e) => {
-                  e.target.style.borderColor = '#d97706';
-                  e.target.style.backgroundColor = '#ffffff';
-                  e.target.style.boxShadow = '0 0 0 3px rgba(217, 119, 6, 0.12)';
-                }}
-                onBlur={(e) => {
-                  e.target.style.borderColor = 'rgba(203, 213, 225, 0.8)';
-                  e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.75)';
-                  e.target.style.boxShadow = 'none';
-                }}
-              />
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="text"
+                  className="glass-auth-input"
+                  placeholder="User Name / Full Name"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '12px 42px 12px 16px',
+                    border: '1.2px solid rgba(255, 255, 255, 0.35)',
+                    borderRadius: 14,
+                    fontSize: 16,
+                    color: '#ffffff',
+                    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                    outline: 'none',
+                    transition: 'border-color 0.2s ease, background-color 0.2s ease'
+                  }}
+                  onFocus={(e) => {
+                    e.target.style.borderColor = 'rgba(255, 255, 255, 0.85)';
+                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.09)';
+                    e.target.style.boxShadow = '0 0 0 3px rgba(56, 189, 248, 0.25)';
+                  }}
+                  onBlur={(e) => {
+                    e.target.style.borderColor = 'rgba(255, 255, 255, 0.35)';
+                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.04)';
+                    e.target.style.boxShadow = 'none';
+                  }}
+                />
+                <span style={{
+                  position: 'absolute',
+                  right: 14,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'rgba(255, 255, 255, 0.8)',
+                  pointerEvents: 'none',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                </span>
+              </div>
             </div>
 
             <div>
-              <label style={{
-                display: 'block',
-                fontSize: 12.5,
-                fontWeight: 600,
-                color: '#334155',
-                marginBottom: 5,
-                letterSpacing: '0.01em'
-              }}>
-                Email Address
-              </label>
-              <input
-                type="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  padding: '10px 13px',
-                  border: '1px solid rgba(203, 213, 225, 0.8)',
-                  borderRadius: 10,
-                  fontSize: 13.5,
-                  color: '#0f172a',
-                  backgroundColor: 'rgba(255, 255, 255, 0.75)',
-                  backdropFilter: 'blur(8px)',
-                  outline: 'none',
-                  transition: 'all 0.2s ease'
-                }}
-                onFocus={(e) => {
-                  e.target.style.borderColor = '#d97706';
-                  e.target.style.backgroundColor = '#ffffff';
-                  e.target.style.boxShadow = '0 0 0 3px rgba(217, 119, 6, 0.12)';
-                }}
-                onBlur={(e) => {
-                  e.target.style.borderColor = 'rgba(203, 213, 225, 0.8)';
-                  e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.75)';
-                  e.target.style.boxShadow = 'none';
-                }}
-              />
-              <span style={{ fontSize: 11, color: '#64748b', marginTop: 4, display: 'block' }}>
-                ✓ OTP verification code will be dispatched from <strong>Ashirwad Enterprises</strong>
-              </span>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="email"
+                  className="glass-auth-input"
+                  placeholder="Email Address"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '12px 42px 12px 16px',
+                    border: '1.2px solid rgba(255, 255, 255, 0.35)',
+                    borderRadius: 14,
+                    fontSize: 16,
+                    color: '#ffffff',
+                    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                    outline: 'none',
+                    transition: 'border-color 0.2s ease, background-color 0.2s ease'
+                  }}
+                  onFocus={(e) => {
+                    e.target.style.borderColor = 'rgba(255, 255, 255, 0.85)';
+                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.09)';
+                    e.target.style.boxShadow = '0 0 0 3px rgba(56, 189, 248, 0.25)';
+                  }}
+                  onBlur={(e) => {
+                    e.target.style.borderColor = 'rgba(255, 255, 255, 0.35)';
+                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.04)';
+                    e.target.style.boxShadow = 'none';
+                  }}
+                />
+                <span style={{
+                  position: 'absolute',
+                  right: 14,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'rgba(255, 255, 255, 0.8)',
+                  pointerEvents: 'none',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                    <polyline points="22,6 12,13 2,6" />
+                  </svg>
+                </span>
+              </div>
             </div>
 
             <div>
-              <label style={{
-                display: 'block',
-                fontSize: 12.5,
-                fontWeight: 600,
-                color: '#334155',
-                marginBottom: 5,
-                letterSpacing: '0.01em'
-              }}>
-                Password
-              </label>
-              <input
-                type="password"
-                placeholder="Create a password (min. 6 characters)"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                minLength={6}
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  padding: '10px 13px',
-                  border: '1px solid rgba(203, 213, 225, 0.8)',
-                  borderRadius: 10,
-                  fontSize: 13.5,
-                  color: '#0f172a',
-                  backgroundColor: 'rgba(255, 255, 255, 0.75)',
-                  backdropFilter: 'blur(8px)',
-                  outline: 'none',
-                  transition: 'all 0.2s ease'
-                }}
-                onFocus={(e) => {
-                  e.target.style.borderColor = '#d97706';
-                  e.target.style.backgroundColor = '#ffffff';
-                  e.target.style.boxShadow = '0 0 0 3px rgba(217, 119, 6, 0.12)';
-                }}
-                onBlur={(e) => {
-                  e.target.style.borderColor = 'rgba(203, 213, 225, 0.8)';
-                  e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.75)';
-                  e.target.style.boxShadow = 'none';
-                }}
-              />
-              <span style={{ fontSize: 11, color: '#64748b', marginTop: 4, display: 'block' }}>
-                🔒 Minimum 6 characters required for commercial account security
-              </span>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="password"
+                  className="glass-auth-input"
+                  placeholder="Password (min. 6 characters)"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  minLength={6}
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '12px 42px 12px 16px',
+                    border: '1.2px solid rgba(255, 255, 255, 0.35)',
+                    borderRadius: 14,
+                    fontSize: 16,
+                    color: '#ffffff',
+                    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                    outline: 'none',
+                    transition: 'border-color 0.2s ease, background-color 0.2s ease'
+                  }}
+                  onFocus={(e) => {
+                    e.target.style.borderColor = 'rgba(255, 255, 255, 0.85)';
+                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.09)';
+                    e.target.style.boxShadow = '0 0 0 3px rgba(56, 189, 248, 0.25)';
+                  }}
+                  onBlur={(e) => {
+                    e.target.style.borderColor = 'rgba(255, 255, 255, 0.35)';
+                    e.target.style.backgroundColor = 'rgba(255, 255, 255, 0.04)';
+                    e.target.style.boxShadow = 'none';
+                  }}
+                />
+                <span style={{
+                  position: 'absolute',
+                  right: 14,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'rgba(255, 255, 255, 0.65)',
+                  pointerEvents: 'none',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                  </svg>
+                </span>
+              </div>
             </div>
 
             {/* Mandatory Policy Verification & Agreement Card */}
             <div style={{
-              marginTop: 14,
+              marginTop: 4,
               padding: '12px 14px',
-              borderRadius: 12,
+              borderRadius: 14,
               background: (hasReadTerms && hasReadPrivacy)
-                ? 'rgba(240, 253, 244, 0.85)'
-                : 'rgba(248, 250, 252, 0.85)',
+                ? 'rgba(16, 185, 129, 0.12)'
+                : 'rgba(255, 255, 255, 0.04)',
               border: (hasReadTerms && hasReadPrivacy)
-                ? '1.5px solid rgba(187, 247, 208, 0.95)'
-                : '1.5px solid rgba(226, 232, 240, 0.95)',
+                ? '1.2px solid rgba(52, 211, 153, 0.45)'
+                : '1.2px solid rgba(255, 255, 255, 0.22)',
               transition: 'all 0.3s ease'
             }}>
               <div style={{
                 fontSize: 11.5,
                 fontWeight: 700,
-                color: (hasReadTerms && hasReadPrivacy) ? '#166534' : '#475569',
+                color: (hasReadTerms && hasReadPrivacy) ? '#86efac' : 'rgba(255, 255, 255, 0.85)',
                 marginBottom: 8,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between'
               }}>
                 <span>📋 Mandatory Compliance Review:</span>
-                <span style={{ fontSize: 10.5, fontWeight: 800, color: (hasReadTerms && hasReadPrivacy) ? '#16a34a' : '#ea580c' }}>
+                <span style={{ fontSize: 10.5, fontWeight: 800, color: (hasReadTerms && hasReadPrivacy) ? '#86efac' : '#fed7aa' }}>
                   {(hasReadTerms && hasReadPrivacy) ? '✅ Ready to Accept' : '⚠️ Step 1 of 2'}
                 </span>
               </div>
@@ -881,10 +857,10 @@ export default function Register() {
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 5,
-                    border: hasReadTerms ? '1px solid #86efac' : '1px solid #cbd5e1',
-                    background: hasReadTerms ? '#ecfdf5' : '#ffffff',
-                    color: hasReadTerms ? '#15803d' : '#2563eb',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                    border: hasReadTerms ? '1px solid rgba(52, 211, 153, 0.5)' : '1px solid rgba(255, 255, 255, 0.25)',
+                    background: hasReadTerms ? 'rgba(16, 185, 129, 0.20)' : 'rgba(255, 255, 255, 0.06)',
+                    color: '#ffffff',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
                     transition: 'all 0.2s ease'
                   }}
                 >
@@ -904,10 +880,10 @@ export default function Register() {
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 5,
-                    border: hasReadPrivacy ? '1px solid #86efac' : '1px solid #cbd5e1',
-                    background: hasReadPrivacy ? '#ecfdf5' : '#ffffff',
-                    color: hasReadPrivacy ? '#15803d' : '#2563eb',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                    border: hasReadPrivacy ? '1px solid rgba(52, 211, 153, 0.5)' : '1px solid rgba(255, 255, 255, 0.25)',
+                    background: hasReadPrivacy ? 'rgba(16, 185, 129, 0.20)' : 'rgba(255, 255, 255, 0.06)',
+                    color: '#ffffff',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
                     transition: 'all 0.2s ease'
                   }}
                 >
@@ -915,36 +891,54 @@ export default function Register() {
                 </button>
               </div>
 
-              {/* Checkbox Section */}
-              <label style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 8,
-                cursor: (hasReadTerms && hasReadPrivacy) ? 'pointer' : 'not-allowed',
-                opacity: (hasReadTerms && hasReadPrivacy) ? 1 : 0.65,
-                userSelect: 'none'
-              }}>
+              {/* Checkbox Section (Auto-ticked upon reading & accepting both policies) */}
+              <label
+                onClick={(e) => {
+                  if (!hasReadTerms || !hasReadPrivacy) {
+                    e.preventDefault()
+                    setShowPolicyReminder(true)
+                    setError('Please open and accept both Terms & Conditions and Privacy Policy above. This box will auto-tick once both are accepted.')
+                  }
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  cursor: (!hasReadTerms || !hasReadPrivacy) ? 'not-allowed' : 'default',
+                  userSelect: 'none'
+                }}
+              >
                 <input
                   type="checkbox"
-                  checked={agreedToTerms}
+                  checked={hasReadTerms && hasReadPrivacy}
                   disabled={!hasReadTerms || !hasReadPrivacy}
-                  onChange={(e) => setAgreedToTerms(e.target.checked)}
+                  readOnly
                   style={{
                     marginTop: 2,
-                    cursor: (hasReadTerms && hasReadPrivacy) ? 'pointer' : 'not-allowed',
-                    accentColor: '#c86d1f',
-                    width: 15,
-                    height: 15
+                    cursor: (!hasReadTerms || !hasReadPrivacy) ? 'not-allowed' : 'default',
+                    accentColor: '#10b981',
+                    width: 17,
+                    height: 17,
+                    opacity: (!hasReadTerms || !hasReadPrivacy) ? 0.45 : 1
                   }}
                 />
-                <span style={{ fontSize: 11.5, color: '#334155', lineHeight: 1.45 }}>
+                <span style={{
+                  fontSize: 11.5,
+                  color: (hasReadTerms && hasReadPrivacy) ? '#ffffff' : 'rgba(255, 255, 255, 0.75)',
+                  lineHeight: 1.45,
+                  fontWeight: 500
+                }}>
                   I confirm that I have read, understood, and agree to the <strong>Terms & Conditions</strong> and <strong>Privacy Policy</strong>.
                 </span>
               </label>
 
-              {(!hasReadTerms || !hasReadPrivacy) && (
-                <div style={{ fontSize: 10.5, color: '#b45309', marginTop: 6, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span>ℹ️</span> Please open and review both links above to unlock the checkbox.
+              {(!hasReadTerms || !hasReadPrivacy) ? (
+                <div style={{ fontSize: 10.5, color: '#fef08a', marginTop: 6, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <span>🔒</span> Please open and accept both policies above to auto-tick this agreement box.
+                </div>
+              ) : (
+                <div style={{ fontSize: 10.5, color: '#86efac', marginTop: 6, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <span>✅</span> Both policies accepted & verified. Ready to register!
                 </div>
               )}
             </div>
@@ -957,62 +951,75 @@ export default function Register() {
 
             <motion.button
               type="submit"
-              disabled={loading || !agreedToTerms || !hasReadTerms || !hasReadPrivacy}
-              whileTap={{ scale: (!loading && agreedToTerms && hasReadTerms && hasReadPrivacy) ? 0.985 : 1 }}
+              disabled={loading || !agreedToTerms}
+              className={agreedToTerms ? 'brand-animated-btn' : ''}
+              whileHover={(!loading && agreedToTerms) ? { scale: 1.025 } : {}}
+              whileTap={(!loading && agreedToTerms) ? { scale: 0.975 } : {}}
               style={{
                 width: '100%',
-                padding: '11px 16px',
-                borderRadius: 10,
-                background: (agreedToTerms && hasReadTerms && hasReadPrivacy)
-                  ? 'linear-gradient(135deg, #e28c38 0%, #c86d1f 100%)'
-                  : 'linear-gradient(135deg, #94a3b8 0%, #64748b 100%)',
+                padding: '13px 18px',
+                borderRadius: 14,
+                background: agreedToTerms
+                  ? undefined
+                  : 'rgba(255, 255, 255, 0.12)',
                 color: '#ffffff',
-                fontSize: 14,
-                fontWeight: 600,
+                fontSize: 15,
+                fontWeight: 700,
                 letterSpacing: '0.02em',
-                border: 'none',
-                cursor: (loading || !agreedToTerms || !hasReadTerms || !hasReadPrivacy) ? 'not-allowed' : 'pointer',
-                marginTop: 14,
-                boxShadow: (agreedToTerms && hasReadTerms && hasReadPrivacy)
-                  ? '0 6px 18px rgba(200, 109, 31, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.25)'
-                  : 'none',
-                opacity: (agreedToTerms && hasReadTerms && hasReadPrivacy) ? 1 : 0.8,
-                transition: 'all 0.2s ease'
-              }}
-              onMouseEnter={(e) => {
-                if (!loading && agreedToTerms && hasReadTerms && hasReadPrivacy) {
-                  e.target.style.background = 'linear-gradient(135deg, #d37e2a 0%, #b85e13 100%)';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!loading && agreedToTerms && hasReadTerms && hasReadPrivacy) {
-                  e.target.style.background = 'linear-gradient(135deg, #e28c38 0%, #c86d1f 100%)';
-                }
+                border: agreedToTerms ? undefined : '1px solid rgba(255, 255, 255, 0.25)',
+                cursor: (loading || !agreedToTerms) ? 'not-allowed' : 'pointer',
+                marginTop: 4,
+                opacity: agreedToTerms ? 1 : 0.6,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.25s ease'
               }}
             >
-              {loading ? 'Creating account...' : 'Create Account & Send Code'}
+              <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {loading ? (
+                  <>
+                    <span style={{
+                      display: 'inline-block',
+                      width: 16,
+                      height: 16,
+                      border: '2px solid rgba(255, 255, 255, 0.35)',
+                      borderTopColor: '#ffffff',
+                      borderRadius: '50%',
+                      animation: 'spin 0.8s linear infinite'
+                    }} />
+                    <span>Creating account...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Create Account & Send Code</span>
+                    <span style={{ fontSize: 15 }}>➔</span>
+                  </>
+                )}
+              </span>
             </motion.button>
           </form>
 
           {/* Sign In Link */}
-          <div style={{ marginTop: 14, textAlign: 'center', fontSize: 12.5, color: '#64748b' }}>
+          <div style={{ marginTop: 16, textAlign: 'center', fontSize: 13, color: 'rgba(255, 255, 255, 0.85)' }}>
             Already have an account?{' '}
-            <Link to="/login" style={{ color: '#2563eb', fontWeight: 600, textDecoration: 'none' }}>
+            <Link to="/login" style={{ color: '#ffffff', fontWeight: 700, textDecoration: 'underline' }}>
               Sign in here
             </Link>
           </div>
 
           {/* Trust and Compliance Badges */}
           <div style={{
-            marginTop: 18,
-            padding: '10px 12px',
-            background: 'rgba(240, 253, 244, 0.75)',
-            border: '1px solid rgba(187, 247, 208, 0.9)',
-            borderRadius: 10,
-            fontSize: 11.5,
-            color: '#166534',
+            marginTop: 14,
+            padding: '9px 12px',
+            background: 'rgba(255, 255, 255, 0.10)',
+            border: '1px solid rgba(255, 255, 255, 0.22)',
+            borderRadius: 12,
+            fontSize: 11,
+            color: 'rgba(255, 255, 255, 0.85)',
             textAlign: 'center',
-            fontWeight: 600
+            fontWeight: 600,
+            backdropFilter: 'blur(8px)'
           }}>
             🔒 256-Bit SSL Secured | ✅ Official {distributorTitle} Channel | ⏱️ Instant OTP
           </div>
@@ -1024,28 +1031,38 @@ export default function Register() {
         {activeModal && (
           <PolicyModal
             type={activeModal}
-            onClose={() => setActiveModal(null)}
+            isAccepted={activeModal === 'terms' ? hasReadTerms : hasReadPrivacy}
+            authorizedTitle={authorizedTitle}
+            onClose={handleCloseModal}
             onAccept={() => handleAcceptModal(activeModal)}
           />
         )}
       </AnimatePresence>
-    </div>
+    </DynamicGlassBackground>
   )
 }
 
-function PolicyModal({ type, onClose, onAccept }) {
+function PolicyModal({ type, isAccepted = false, onClose, onAccept, authorizedTitle: propAuthorizedTitle }) {
+  const branding = useBranding?.() || {}
+  const authorizedTitle = propAuthorizedTitle || branding.authorizedTitle || 'Authorized Distributor'
   const isTerms = type === 'terms'
   const [modalLang, setModalLang] = useState('en')
   const [modalSearch, setModalSearch] = useState('')
 
+  // Scroll & Read-to-End Tracking (Preserved 100% logic)
+  const bodyRef = useRef(null)
+  const bottomSentinelRef = useRef(null)
+  const [hasReachedBottom, setHasReachedBottom] = useState(isAccepted || false)
+  const [scrollProgress, setScrollProgress] = useState(isAccepted ? 100 : 0)
+
   const translations = isTerms ? termsTranslations : privacyTranslations
-  const t = translations[modalLang] || translations['en']
-  const fallback = translations['en']
-  const sectionKeys = Object.keys(t.sections || fallback.sections)
+  const t = translations?.[modalLang] || translations?.['en'] || {}
+  const fallback = translations?.['en'] || {}
+  const sectionKeys = Object.keys(t.sections || fallback.sections || {})
 
   const filteredKeys = sectionKeys.filter(key => {
     if (!modalSearch.trim()) return true
-    const sec = t.sections[key] || fallback.sections[key]
+    const sec = t.sections?.[key] || fallback.sections?.[key]
     if (!sec) return false
     const q = modalSearch.toLowerCase()
     return (
@@ -1057,7 +1074,42 @@ function PolicyModal({ type, onClose, onAccept }) {
     )
   })
 
-  return (
+  // IntersectionObserver on bottom sentinel to unlock Accept button
+  useEffect(() => {
+    if (hasReachedBottom) return
+    const el = bottomSentinelRef.current
+    if (!el) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setHasReachedBottom(true)
+          setScrollProgress(100)
+        }
+      },
+      { root: bodyRef.current, threshold: 0.1 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [filteredKeys, hasReachedBottom])
+
+  // Scroll handler on body container
+  const handleBodyScroll = (e) => {
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
+    if (scrollHeight <= clientHeight) {
+      setHasReachedBottom(true)
+      setScrollProgress(100)
+      return
+    }
+    const currentProgress = Math.min(100, Math.max(0, Math.round((scrollTop / (scrollHeight - clientHeight)) * 100)))
+    setScrollProgress(currentProgress)
+    if (scrollTop + clientHeight >= scrollHeight - 35) {
+      setHasReachedBottom(true)
+    }
+  }
+
+  if (typeof document === 'undefined') return null
+
+  return createPortal(
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -1066,110 +1118,157 @@ function PolicyModal({ type, onClose, onAccept }) {
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 10000,
-        background: 'rgba(11, 21, 40, 0.72)',
-        backdropFilter: 'blur(10px)',
+        zIndex: 999999,
+        background: 'radial-gradient(ellipse at 50% 25%, rgba(255, 103, 31, 0.10) 0%, rgba(15, 23, 42, 0.45) 60%, rgba(8, 14, 26, 0.75) 100%)',
+        backdropFilter: 'blur(26px) saturate(190%)',
+        WebkitBackdropFilter: 'blur(26px) saturate(190%)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '16px'
+        padding: 'clamp(8px, 2.5vw, 24px)',
+        boxSizing: 'border-box'
       }}
     >
       <motion.div
         initial={{ scale: 0.94, opacity: 0, y: 20 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
         exit={{ scale: 0.94, opacity: 0, y: 20 }}
-        transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+        transition={{ type: 'spring', damping: 28, stiffness: 350 }}
         onClick={(e) => e.stopPropagation()}
         style={{
-          maxWidth: 820,
+          maxWidth: 880,
           width: '100%',
-          maxHeight: '88vh',
-          background: '#ffffff',
-          borderRadius: 22,
-          border: '1px solid rgba(220, 192, 140, 0.3)',
-          boxShadow: '0 30px 80px -15px rgba(11, 21, 40, 0.45)',
+          height: 'min(92vh, 880px)',
+          maxHeight: '94dvh',
+          background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.16) 100%)',
+          backdropFilter: 'blur(45px) saturate(220%)',
+          WebkitBackdropFilter: 'blur(45px) saturate(220%)',
+          borderRadius: 'clamp(20px, 3.5vw, 28px)',
+          border: '1.5px solid rgba(255, 255, 255, 0.45)',
+          boxShadow: '0 30px 80px rgba(0, 0, 0, 0.38), 0 0 40px rgba(255, 103, 31, 0.12), inset 0 2px 2px rgba(255, 255, 255, 0.85), inset 0 -2px 2px rgba(0, 0, 0, 0.15)',
           display: 'flex',
           flexDirection: 'column',
-          overflow: 'hidden'
+          overflow: 'hidden',
+          color: '#ffffff',
+          position: 'relative',
+          boxSizing: 'border-box'
         }}
       >
-        {/* Crisp Light Executive Corporate Header */}
+        {/* Simple & Clean Frosted Header */}
         <div style={{
-          padding: '20px 24px',
-          background: 'linear-gradient(135deg, #ffffff 0%, #f8fafc 100%)',
-          color: '#0f172a',
-          borderTop: '3.5px solid #d97706',
-          borderBottom: '1px solid #e2e8f0',
-          position: 'relative'
+          padding: 'clamp(14px, 2.5vw, 18px) clamp(16px, 3vw, 24px)',
+          background: 'rgba(255, 255, 255, 0.12)',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.25)',
+          backdropFilter: 'blur(25px)',
+          WebkitBackdropFilter: 'blur(25px)',
+          flexShrink: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12
         }}>
-          {/* Top Bar inside Header */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <div style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '3px 10px',
-              borderRadius: 999,
-              background: '#fffbeb',
-              border: '1px solid #fde68a',
-              color: '#b45309',
-              fontSize: 11,
-              fontWeight: 700,
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase'
-            }}>
-              {isTerms ? '📜 Official Commercial Operations Framework' : '🔒 Enterprise Data Protection & Security Framework'}
+          {/* Header Row 1: Icon + Title & Badges on Left | Language Selector & Close on Right */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{
+                width: 38,
+                height: 38,
+                borderRadius: 12,
+                background: 'linear-gradient(135deg, rgba(255, 103, 31, 0.8) 0%, rgba(245, 158, 11, 0.8) 100%)',
+                boxShadow: '0 4px 14px rgba(255, 103, 31, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.6)',
+                border: '1px solid rgba(255, 255, 255, 0.4)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 18,
+                flexShrink: 0
+              }}>
+                {isTerms ? '📜' : '🔒'}
+              </div>
+              <div>
+                <h2 style={{
+                  margin: 0,
+                  fontSize: 'clamp(17px, 3.2vw, 21px)',
+                  fontWeight: 800,
+                  color: '#ffffff',
+                  letterSpacing: '-0.01em',
+                  textShadow: '0 2px 8px rgba(0, 0, 0, 0.35)',
+                  lineHeight: 1.2
+                }}>
+                  {t.heroTitle || (isTerms ? 'Terms & Conditions' : 'Privacy & Data Protection')}
+                </h2>
+                <div style={{
+                  fontSize: 'clamp(10.5px, 2vw, 11.5px)',
+                  color: 'rgba(255, 255, 255, 0.85)',
+                  fontWeight: 500,
+                  marginTop: 2
+                }}>
+                  {isTerms ? `${authorizedTitle} Commercial Agreement` : 'DPDP Act & Statutory Protection'} • Bihar, India
+                </div>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {/* Language Selector & Close Icon */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <select
                 value={modalLang}
                 onChange={(e) => setModalLang(e.target.value)}
+                aria-label="Select policy language"
                 style={{
-                  background: '#ffffff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: 8,
-                  color: '#334155',
-                  padding: '5px 10px',
+                  background: 'rgba(255, 255, 255, 0.16)',
+                  border: '1px solid rgba(255, 255, 255, 0.40)',
+                  borderRadius: 12,
+                  color: '#ffffff',
+                  padding: '7px 12px',
                   fontSize: 12,
                   fontWeight: 600,
                   outline: 'none',
                   cursor: 'pointer',
-                  boxShadow: '0 1px 2px rgba(0,0,0,0.04)'
+                  backdropFilter: 'blur(12px)',
+                  WebkitBackdropFilter: 'blur(12px)',
+                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)'
                 }}
               >
-                <option value="en">🇬🇧 English (EN)</option>
-                <option value="hi">🇮🇳 हिंदी (Hindi)</option>
-                <option value="bho">🇮🇳 भोजपुरी (Bhojpuri)</option>
-                <option value="mai">🇮🇳 मैथिली (Maithili)</option>
-                <option value="mag">🇮🇳 मगही (Magahi)</option>
+                <option value="en" style={{ background: '#0f172a', color: '#ffffff' }}>🇬🇧 English</option>
+                <option value="hi" style={{ background: '#0f172a', color: '#ffffff' }}>🇮🇳 हिंदी</option>
+                <option value="bho" style={{ background: '#0f172a', color: '#ffffff' }}>🇮🇳 भोजपुरी</option>
+                <option value="mai" style={{ background: '#0f172a', color: '#ffffff' }}>🇮🇳 मैथिली</option>
+                <option value="mag" style={{ background: '#0f172a', color: '#ffffff' }}>🇮🇳 मगही</option>
               </select>
 
               <button
                 type="button"
                 onClick={onClose}
+                aria-label="Close policy"
                 style={{
-                  background: '#f1f5f9',
-                  border: '1px solid #e2e8f0',
+                  background: 'rgba(255, 255, 255, 0.16)',
+                  border: '1px solid rgba(255, 255, 255, 0.40)',
                   borderRadius: '50%',
-                  width: 30,
-                  height: 30,
-                  color: '#475569',
-                  fontSize: 13,
+                  width: 34,
+                  height: 34,
+                  color: '#ffffff',
+                  fontSize: 14,
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  transition: 'all 0.2s ease'
+                  transition: 'all 0.2s ease',
+                  backdropFilter: 'blur(10px)',
+                  WebkitBackdropFilter: 'blur(10px)',
+                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)'
                 }}
                 onMouseEnter={(e) => {
-                  e.target.style.background = '#e2e8f0'
-                  e.target.style.color = '#0f172a'
+                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.30)'
+                  e.currentTarget.style.transform = 'scale(1.05)'
                 }}
                 onMouseLeave={(e) => {
-                  e.target.style.background = '#f1f5f9'
-                  e.target.style.color = '#475569'
+                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.16)'
+                  e.currentTarget.style.transform = 'scale(1)'
                 }}
               >
                 ✕
@@ -1177,98 +1276,110 @@ function PolicyModal({ type, onClose, onAccept }) {
             </div>
           </div>
 
-          <h2 style={{
-            margin: '0 0 6px',
-            fontSize: 22,
-            fontWeight: 900,
-            color: '#0f172a',
-            letterSpacing: '-0.02em'
-          }}>
-            {t.heroTitle || (isTerms ? 'Terms & Conditions' : 'Privacy Policy')}
-          </h2>
-
-          <p style={{
-            margin: '0 0 12px',
-            fontSize: 13,
-            color: '#475569',
-            lineHeight: 1.5,
-            fontWeight: 400
-          }}>
-            {t.heroSub}
-          </p>
-
+          {/* Header Row 2: Search Input & Clean Progress Capsule */}
           <div style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 12,
-            flexWrap: 'wrap',
-            fontSize: 11.5,
-            color: '#64748b'
+            justifyContent: 'space-between',
+            gap: 10
           }}>
-            <span>{t.lastUpdated || 'Last Updated: August 20, 2026'}</span>
-            <span>•</span>
-            <span style={{ color: '#d97706', fontWeight: 600 }}>
-              {isTerms ? `${authorizedTitle} Agreement` : 'DPDP Act & GST Compliant'}
-            </span>
-            <span>•</span>
-            <span style={{ color: '#2563eb', fontWeight: 600 }}>Jurisdiction: Bihar, India</span>
+            <div style={{ position: 'relative', flex: 1 }}>
+              <input
+                type="text"
+                placeholder={isTerms ? 'Search clauses, COD, pricing...' : 'Search privacy, route telemetry, OTPs...'}
+                value={modalSearch}
+                onChange={(e) => setModalSearch(e.target.value)}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '8px 12px 8px 34px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(255, 255, 255, 0.35)',
+                  background: 'rgba(255, 255, 255, 0.12)',
+                  color: '#ffffff',
+                  fontSize: 'clamp(12px, 2.2vw, 13px)',
+                  outline: 'none',
+                  backdropFilter: 'blur(12px)',
+                  WebkitBackdropFilter: 'blur(12px)',
+                  transition: 'all 0.2s ease'
+                }}
+                onFocus={(e) => {
+                  e.currentTarget.style.borderColor = 'rgba(255, 103, 31, 0.8)'
+                  e.currentTarget.style.boxShadow = '0 0 0 3px rgba(255, 103, 31, 0.25)'
+                }}
+                onBlur={(e) => {
+                  e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.35)'
+                  e.currentTarget.style.boxShadow = 'none'
+                }}
+              />
+              <span style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', fontSize: 13, color: 'rgba(255, 255, 255, 0.7)' }}>
+                🔍
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <span style={{
+                fontSize: 'clamp(10.5px, 2vw, 11.5px)',
+                color: '#ffffff',
+                fontWeight: 700,
+                padding: '4px 10px',
+                borderRadius: 10,
+                background: 'rgba(255, 255, 255, 0.14)',
+                border: '1px solid rgba(255, 255, 255, 0.30)'
+              }}>
+                {filteredKeys.length} Chapters
+              </span>
+
+              <span style={{
+                fontSize: 'clamp(10.5px, 2vw, 11.5px)',
+                fontWeight: 700,
+                color: hasReachedBottom ? '#86efac' : '#fed7aa',
+                padding: '4px 10px',
+                borderRadius: 10,
+                background: hasReachedBottom ? 'rgba(16, 185, 129, 0.25)' : 'rgba(255, 103, 31, 0.20)',
+                border: hasReachedBottom ? '1px solid rgba(52, 211, 153, 0.50)' : '1px solid rgba(255, 103, 31, 0.40)'
+              }}>
+                {hasReachedBottom ? '✅ 100% Read' : `${scrollProgress}% Read`}
+              </span>
+            </div>
+          </div>
+
+          {/* Integrated Thin Liquid Progress Bar */}
+          <div style={{
+            height: 3,
+            width: '100%',
+            background: 'rgba(255, 255, 255, 0.14)',
+            borderRadius: 99,
+            overflow: 'hidden'
+          }}>
+            <div style={{
+              height: '100%',
+              width: `${scrollProgress}%`,
+              background: 'linear-gradient(90deg, #ff671f 0%, #f59e0b 50%, #10b981 100%)',
+              transition: 'width 0.15s ease',
+              boxShadow: '0 0 10px rgba(245, 158, 11, 0.6)'
+            }} />
           </div>
         </div>
 
-        {/* Search Bar Sub-Header */}
-        <div style={{
-          padding: '10px 24px',
-          background: '#f8fafc',
-          borderBottom: '1px solid #e2e8f0',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12
-        }}>
-          <div style={{ position: 'relative', flex: 1 }}>
-            <input
-              type="text"
-              placeholder={isTerms ? 'Search legal clauses, COD rules, slab pricing...' : 'Search privacy clauses, telemetry, OTP data...'}
-              value={modalSearch}
-              onChange={(e) => setModalSearch(e.target.value)}
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                padding: '7px 12px 7px 32px',
-                borderRadius: 8,
-                border: '1px solid #cbd5e1',
-                background: '#ffffff',
-                color: '#0f172a',
-                fontSize: 12,
-                outline: 'none',
-                boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.02)'
-              }}
-              onFocus={(e) => e.target.style.borderColor = '#d97706'}
-              onBlur={(e) => e.target.style.borderColor = '#cbd5e1'}
-            />
-            <span style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 12, color: '#94a3b8' }}>
-              🔍
-            </span>
-          </div>
-
-          <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, flexShrink: 0 }}>
-            {filteredKeys.length} Chapters
-          </span>
-        </div>
-
-        {/* Modal Scrollable Body */}
-        <div style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: '22px 24px',
-          fontSize: 13.5,
-          color: '#334155',
-          lineHeight: 1.7,
-          background: '#f8fafc'
-        }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {/* Pure Liquid Glass Scrollable Content Body */}
+        <div
+          ref={bodyRef}
+          onScroll={handleBodyScroll}
+          className="pure-glass-policy-body"
+          style={{
+            flex: 1,
+            overflowY: 'auto',
+            padding: 'clamp(14px, 2.5vw, 22px) clamp(16px, 3vw, 24px)',
+            fontSize: 'clamp(12.5px, 2vw, 13.5px)',
+            color: '#ffffff',
+            lineHeight: 1.65,
+            WebkitOverflowScrolling: 'touch'
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {filteredKeys.map((key, i) => {
-              const sec = t.sections[key] || fallback.sections[key]
+              const sec = t.sections?.[key] || fallback.sections?.[key]
               if (!sec) return null
               const chapterNum = String(i + 1).padStart(2, '0')
 
@@ -1276,97 +1387,116 @@ function PolicyModal({ type, onClose, onAccept }) {
                 <div
                   key={key}
                   style={{
-                    padding: '20px 22px',
-                    borderRadius: 14,
-                    background: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    boxShadow: '0 2px 8px rgba(15, 23, 42, 0.03)'
+                    padding: 'clamp(14px, 2.5vw, 18px)',
+                    borderRadius: 16,
+                    background: 'rgba(255, 255, 255, 0.12)',
+                    backdropFilter: 'blur(20px)',
+                    WebkitBackdropFilter: 'blur(20px)',
+                    border: '1px solid rgba(255, 255, 255, 0.32)',
+                    boxShadow: '0 8px 28px rgba(0, 0, 0, 0.12), inset 0 1px 1.5px rgba(255, 255, 255, 0.55)',
+                    transition: 'all 0.2s ease'
                   }}
                 >
                   {/* Chapter Header */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
                     <span style={{
                       width: 28,
                       height: 28,
                       borderRadius: 8,
-                      background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
-                      color: '#fde68a',
-                      fontSize: 11,
+                      background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                      color: '#ffffff',
+                      fontSize: 11.5,
                       fontWeight: 800,
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      fontFamily: 'monospace'
+                      fontFamily: 'monospace',
+                      boxShadow: '0 2px 8px rgba(245, 158, 11, 0.35)',
+                      flexShrink: 0
                     }}>
                       {chapterNum}
                     </span>
                     <h3 style={{
-                      fontSize: 15.5,
+                      fontSize: 'clamp(14.5px, 2.6vw, 16px)',
                       fontWeight: 800,
-                      color: '#0f172a',
+                      color: '#ffffff',
                       margin: 0,
-                      letterSpacing: '-0.01em'
+                      letterSpacing: '-0.01em',
+                      wordBreak: 'break-word',
+                      textShadow: '0 1px 4px rgba(0, 0, 0, 0.25)'
                     }}>
-                      {sec.title.replace(/^\d+\.\s*/, '')}
+                      {sec.title?.replace(/^\d+\.\s*/, '')}
                     </h3>
                   </div>
 
                   {/* Main Clause Text */}
-                  <p style={{ margin: '0 0 10px', fontSize: 13, color: '#334155', lineHeight: 1.65, whiteSpace: 'pre-line' }}>
+                  <p style={{
+                    margin: '0 0 10px',
+                    fontSize: 'clamp(12px, 2.1vw, 13px)',
+                    color: 'rgba(255, 255, 255, 0.95)',
+                    lineHeight: 1.65,
+                    whiteSpace: 'pre-line',
+                    wordBreak: 'break-word'
+                  }}>
                     {sec.content}
                   </p>
 
-                  {/* Red Callout Warning (e.g. COD Blacklist) */}
+                  {/* Callout Warning */}
                   {sec.warning && (
                     <div style={{
-                      margin: '12px 0',
-                      padding: '12px 14px',
-                      borderRadius: 10,
-                      background: '#fef2f2',
-                      border: '1.5px solid #fca5a5',
-                      color: '#991b1b',
+                      margin: '10px 0',
+                      padding: '10px 14px',
+                      borderRadius: 12,
+                      background: 'rgba(239, 68, 68, 0.20)',
+                      border: '1px solid rgba(248, 113, 113, 0.50)',
+                      color: '#fee2e2',
                       fontSize: 12,
                       fontWeight: 600,
-                      lineHeight: 1.5
+                      lineHeight: 1.5,
+                      backdropFilter: 'blur(10px)',
+                      WebkitBackdropFilter: 'blur(10px)',
+                      wordBreak: 'break-word'
                     }}>
                       ⚠️ {sec.warning}
                     </div>
                   )}
 
-                  {/* 4-Stage Pipeline Display if present */}
+                  {/* Stages */}
                   {sec.stages && (
                     <div style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
                       gap: 8,
-                      margin: '12px 0'
+                      margin: '10px 0'
                     }}>
                       {sec.stages.map((stg, idx) => (
                         <div key={idx} style={{
                           padding: '10px 12px',
-                          borderRadius: 8,
-                          background: '#f8fafc',
-                          border: '1px solid #e2e8f0',
+                          borderRadius: 12,
+                          background: 'rgba(255, 255, 255, 0.10)',
+                          border: '1px solid rgba(255, 255, 255, 0.25)',
                           fontSize: 11.5
                         }}>
-                          <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: 2 }}>{stg.name}</div>
-                          <div style={{ color: '#64748b', fontSize: 11 }}>{stg.desc}</div>
+                          <div style={{ fontWeight: 800, color: '#fef08a', marginBottom: 2 }}>{stg.name}</div>
+                          <div style={{ color: 'rgba(255, 255, 255, 0.85)', fontSize: 11 }}>{stg.desc}</div>
                         </div>
                       ))}
                     </div>
                   )}
 
-                  {/* Equation Block if present */}
+                  {/* Equation Block */}
                   {sec.equation && (
                     <div style={{
                       margin: '10px 0',
                       padding: '10px 14px',
-                      borderRadius: 8,
-                      background: '#0f172a',
+                      borderRadius: 10,
+                      background: 'rgba(15, 23, 42, 0.60)',
+                      border: '1px solid rgba(56, 189, 248, 0.45)',
                       color: '#86efac',
                       fontFamily: 'monospace',
-                      fontSize: 12,
-                      fontWeight: 700
+                      fontSize: 'clamp(11px, 2.2vw, 12px)',
+                      fontWeight: 700,
+                      overflowX: 'auto'
                     }}>
                       {sec.equation}
                     </div>
@@ -1374,28 +1504,28 @@ function PolicyModal({ type, onClose, onAccept }) {
 
                   {/* Sub Clauses */}
                   {sec.sub1 && (
-                    <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, background: '#f8fafc', borderLeft: '3px solid #d97706' }}>
-                      <strong style={{ fontSize: 12.5, color: '#0f172a', display: 'block', marginBottom: 2 }}>{sec.sub1}</strong>
-                      <span style={{ fontSize: 12, color: '#475569', lineHeight: 1.55 }}>{sec.text1}</span>
+                    <div style={{ marginTop: 10, padding: '9px 13px', borderRadius: 10, background: 'rgba(255, 255, 255, 0.08)', borderLeft: '3px solid #f59e0b' }}>
+                      <strong style={{ fontSize: 12.5, color: '#fef08a', display: 'block', marginBottom: 2 }}>{sec.sub1}</strong>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.90)', lineHeight: 1.55 }}>{sec.text1}</span>
                     </div>
                   )}
 
                   {sec.sub2 && (
-                    <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, background: '#f8fafc', borderLeft: '3px solid #d97706' }}>
-                      <strong style={{ fontSize: 12.5, color: '#0f172a', display: 'block', marginBottom: 2 }}>{sec.sub2}</strong>
-                      <span style={{ fontSize: 12, color: '#475569', lineHeight: 1.55 }}>{sec.text2}</span>
+                    <div style={{ marginTop: 8, padding: '9px 13px', borderRadius: 10, background: 'rgba(255, 255, 255, 0.08)', borderLeft: '3px solid #f59e0b' }}>
+                      <strong style={{ fontSize: 12.5, color: '#fef08a', display: 'block', marginBottom: 2 }}>{sec.sub2}</strong>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.90)', lineHeight: 1.55 }}>{sec.text2}</span>
                     </div>
                   )}
 
                   {sec.sub3 && (
-                    <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, background: '#f8fafc', borderLeft: '3px solid #d97706' }}>
-                      <strong style={{ fontSize: 12.5, color: '#0f172a', display: 'block', marginBottom: 2 }}>{sec.sub3}</strong>
-                      <span style={{ fontSize: 12, color: '#475569', lineHeight: 1.55 }}>{sec.text3}</span>
+                    <div style={{ marginTop: 8, padding: '9px 13px', borderRadius: 10, background: 'rgba(255, 255, 255, 0.08)', borderLeft: '3px solid #f59e0b' }}>
+                      <strong style={{ fontSize: 12.5, color: '#fef08a', display: 'block', marginBottom: 2 }}>{sec.sub3}</strong>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.90)', lineHeight: 1.55 }}>{sec.text3}</span>
                     </div>
                   )}
 
                   {sec.points && (
-                    <ul style={{ margin: '10px 0 0 16px', padding: 0, fontSize: 12, color: '#475569', lineHeight: 1.6 }}>
+                    <ul style={{ margin: '10px 0 0 16px', padding: 0, fontSize: 12, color: 'rgba(255, 255, 255, 0.90)', lineHeight: 1.6 }}>
                       {sec.points.map((pt, idx) => (
                         <li key={idx} style={{ marginBottom: 4 }}>{pt}</li>
                       ))}
@@ -1405,97 +1535,196 @@ function PolicyModal({ type, onClose, onAccept }) {
               )
             })}
 
-            {/* Review Acceptance Action at the VERY END of the last section */}
-            <div style={{
-              marginTop: 10,
-              padding: '20px 24px',
-              borderRadius: 14,
-              background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
-              border: '1.5px solid #fde68a',
-              textAlign: 'center',
-              boxShadow: '0 2px 10px rgba(0, 0, 0, 0.03)'
-            }}>
+            {/* End of Document Radiant Liquid Glass Card */}
+            <div
+              ref={bottomSentinelRef}
+              style={{
+                marginTop: 14,
+                padding: 'clamp(20px, 3.5vw, 26px)',
+                borderRadius: 20,
+                background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.25) 0%, rgba(16, 185, 129, 0.25) 100%)',
+                border: '1.5px solid rgba(255, 255, 255, 0.55)',
+                textAlign: 'center',
+                boxShadow: '0 12px 36px rgba(0, 0, 0, 0.20), inset 0 1.5px 2px rgba(255, 255, 255, 0.70)',
+                backdropFilter: 'blur(25px)',
+                WebkitBackdropFilter: 'blur(25px)'
+              }}
+            >
               <div style={{
-                fontSize: 13.5,
+                fontSize: 'clamp(14px, 2.8vw, 16px)',
                 fontWeight: 800,
-                color: '#92400e',
-                marginBottom: 6
+                color: '#ffffff',
+                marginBottom: 6,
+                textShadow: '0 2px 6px rgba(0, 0, 0, 0.3)'
               }}>
-                🏁 End of {isTerms ? 'Terms & Conditions' : 'Privacy Policy'}
+                🏁 End of {isTerms ? 'Terms & Conditions' : 'Privacy & Data Protection'}
               </div>
               <p style={{
-                fontSize: 12.5,
-                color: '#b45309',
+                fontSize: 'clamp(12px, 2.2vw, 13px)',
+                color: 'rgba(255, 255, 255, 0.95)',
                 maxWidth: 580,
                 margin: '0 auto 16px',
                 lineHeight: 1.55
               }}>
-                By clicking the button below, you confirm that you have scrolled through all chapters, read, and understood this official {isTerms ? 'Commercial B2B Agreement' : 'Data Protection Policy'}.
+                You have reached the end of all official chapters. Click the button below to confirm that you have read, understood, and accept this {isTerms ? 'Commercial B2B Agreement' : 'Data Protection Policy'}.
               </p>
 
               <button
                 type="button"
                 onClick={onAccept}
+                className="brand-animated-btn"
                 style={{
                   width: '100%',
-                  maxWidth: 480,
-                  padding: '12px 24px',
-                  borderRadius: 10,
-                  border: 'none',
-                  background: 'linear-gradient(135deg, #e28c38 0%, #c86d1f 100%)',
-                  color: '#ffffff',
-                  fontSize: 13.5,
-                  fontWeight: 700,
+                  maxWidth: 460,
+                  padding: '13px 24px',
+                  borderRadius: 12,
+                  fontSize: 'clamp(13px, 2.5vw, 14.5px)',
+                  fontWeight: 800,
                   letterSpacing: '0.02em',
                   cursor: 'pointer',
-                  boxShadow: '0 4px 16px rgba(200, 109, 31, 0.3)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  minHeight: 46,
+                  boxShadow: '0 6px 20px rgba(255, 103, 31, 0.45)',
+                  border: '1px solid rgba(255, 255, 255, 0.50)',
                   transition: 'all 0.2s ease'
                 }}
-                onMouseEnter={(e) => {
-                  e.target.style.transform = 'translateY(-1.5px)'
-                }}
-                onMouseLeave={(e) => {
-                  e.target.style.transform = 'translateY(0)'
-                }}
               >
-                ✅ I Have Read & Reviewed All Sections
+                ✅ Accept & Mark as Read
               </button>
             </div>
           </div>
         </div>
 
-        {/* Modal Bottom Bar */}
+        {/* Minimalist Liquid Frosted Footer (NO Jump to End button) */}
         <div style={{
-          padding: '12px 24px',
-          background: '#ffffff',
-          borderTop: '1px solid #e2e8f0',
+          padding: 'clamp(10px, 2vw, 14px) clamp(16px, 3vw, 24px)',
+          background: 'rgba(255, 255, 255, 0.15)',
+          borderTop: '1px solid rgba(255, 255, 255, 0.35)',
+          backdropFilter: 'blur(35px) saturate(210%)',
+          WebkitBackdropFilter: 'blur(35px) saturate(210%)',
+          boxShadow: '0 -8px 30px rgba(0, 0, 0, 0.12), inset 0 1px 1px rgba(255, 255, 255, 0.60)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 12
+          gap: 12,
+          flexWrap: 'wrap',
+          flexShrink: 0
         }}>
-          <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 500 }}>
-            📜 Scroll to the bottom of the document to complete review
-          </span>
+          {/* Left status */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {!hasReachedBottom ? (
+              <span style={{ fontSize: 'clamp(11.5px, 2vw, 12.5px)', color: 'rgba(255, 255, 255, 0.95)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span>📜</span> Scroll to bottom to unlock Accept ({scrollProgress}%)
+              </span>
+            ) : (
+              <span style={{ fontSize: 'clamp(11.5px, 2.2vw, 12.5px)', color: '#86efac', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 5 }}>
+                <span>✅</span> Document Fully Reviewed & Ready to Accept
+              </span>
+            )}
+          </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 8,
-              border: '1px solid #cbd5e1',
-              background: '#ffffff',
-              color: '#475569',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            Close
-          </button>
+          {/* Right Action Buttons */}
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginLeft: 'auto' }}>
+            <AnimatePresence>
+              {hasReachedBottom ? (
+                <motion.button
+                  key="accept-btn"
+                  initial={{ opacity: 0, scale: 0.90, y: 6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.90, y: 6 }}
+                  transition={{ type: 'spring', damping: 25, stiffness: 350 }}
+                  type="button"
+                  onClick={onAccept}
+                  className="brand-animated-btn"
+                  style={{
+                    padding: '8px 20px',
+                    borderRadius: 12,
+                    fontSize: 'clamp(12px, 2.2vw, 13px)',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    boxShadow: '0 4px 16px rgba(255, 103, 31, 0.40)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    minHeight: 38,
+                    border: '1px solid rgba(255, 255, 255, 0.50)'
+                  }}
+                >
+                  ✓ Accept & Mark as Read
+                </motion.button>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: 12,
+                    border: '1px dashed rgba(255, 255, 255, 0.35)',
+                    background: 'rgba(255, 255, 255, 0.08)',
+                    color: 'rgba(255, 255, 255, 0.65)',
+                    fontSize: 'clamp(11.5px, 2.1vw, 12px)',
+                    fontWeight: 600,
+                    cursor: 'not-allowed',
+                    minHeight: 38
+                  }}
+                  title="Please scroll through all chapters to the end to accept"
+                >
+                  ⏳ Scroll to End to Accept
+                </button>
+              )}
+            </AnimatePresence>
+
+            <button
+              type="button"
+              onClick={onClose}
+              style={{
+                padding: '8px 16px',
+                borderRadius: 12,
+                border: '1px solid rgba(255, 255, 255, 0.40)',
+                background: 'rgba(255, 255, 255, 0.16)',
+                color: '#ffffff',
+                fontSize: 'clamp(12px, 2.2vw, 12.5px)',
+                fontWeight: 600,
+                cursor: 'pointer',
+                backdropFilter: 'blur(10px)',
+                WebkitBackdropFilter: 'blur(10px)',
+                minHeight: 38,
+                transition: 'all 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.26)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.16)'
+              }}
+            >
+              Close
+            </button>
+          </div>
         </div>
+
+        {/* Scoped Liquid Frosted Scrollbar Style */}
+        <style>{`
+          .pure-glass-policy-body::-webkit-scrollbar {
+            width: 7px;
+          }
+          .pure-glass-policy-body::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.05);
+          }
+          .pure-glass-policy-body::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.35);
+            border-radius: 99px;
+            backdrop-filter: blur(10px);
+          }
+          .pure-glass-policy-body::-webkit-scrollbar-thumb:hover {
+            background: rgba(255, 103, 31, 0.65);
+          }
+        `}</style>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body
   )
 }

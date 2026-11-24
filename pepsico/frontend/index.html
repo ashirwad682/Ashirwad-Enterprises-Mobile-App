@@ -6,18 +6,116 @@
     <meta name="theme-color" content="#0a1d53" />
     <meta name="description" content="Ashirwad Enterprises — Authorized PepsiCo Distributor. Order, track, and manage your PepsiCo product deliveries online." />
     <meta name="robots" content="index, follow" />
+    <meta name="google-site-verification" content="google2cd3051360d04909" />
 
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Ashirwad Enterprises" />
     <meta property="og:description" content="Authorized PepsiCo distributor — fast delivery, easy ordering, real-time tracking." />
-    <meta property="og:image" content="/ashirwad_logo.png" />
+    <meta property="og:image" content="/image.webp" />
 
     <title>Ashirwad Enterprises</title>
 
+    <!-- High-Priority Preload for LCP Hero Video Poster -->
+    <link rel="preload" as="image" href="/images/video_logo_poster.jpg" type="image/jpeg" fetchpriority="high" />
+
+    <!-- AI Discoverability & LLM Integration (llms.txt & Agentic ARD standard) -->
+    <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM Knowledge Overview" />
+    <link rel="ard" type="application/json" href="/ai-catalog.json" title="Agentic Resource Catalog" />
+    <link rel="ai-catalog" type="application/json" href="/ai-catalog.json" title="AI Resource Catalog" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" title="Sitemap" />
+    <link rel="canonical" href="https://ashirwadenterprises.com" />
+
+    <!-- Schema.org JSON-LD Structured Data for Universal AI Understanding -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://ashirwadenterprises.com/#organization",
+            "name": "Ashirwad Enterprises Central Distribution Pvt. Ltd.",
+            "alternateName": ["Ashirwad Enterprises", "Ashirwad Beverages & FMCG Distributor"],
+            "url": "https://ashirwadenterprises.com",
+            "logo": "https://ashirwadenterprises.com/ashirwad_logo.png",
+            "description": "Leading authorized central FMCG and beverage wholesale distributor in Bihar, India, supplying retail merchants with PepsiCo beverages, chips, snacks, and juices.",
+            "telephone": "+91-9431024300",
+            "email": "ashirwadenterprisesbihar@gmail.com",
+            "address": {
+              "@type": "PostalAddress",
+              "streetAddress": "Patna Central Distribution Hub, Anisabad Bypass Road",
+              "addressLocality": "Patna",
+              "addressRegion": "Bihar",
+              "postalCode": "800002",
+              "addressCountry": "IN"
+            },
+            "contactPoint": [
+              {
+                "@type": "ContactPoint",
+                "telephone": "+91-9431024300",
+                "contactType": "customer service",
+                "areaServed": "IN",
+                "availableLanguage": ["Hindi", "English"]
+              }
+            ]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://ashirwadenterprises.com/#website",
+            "url": "https://ashirwadenterprises.com",
+            "name": "Ashirwad Enterprises Wholesale Portal",
+            "publisher": { "@id": "https://ashirwadenterprises.com/#organization" },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://ashirwadenterprises.com/dashboard/products?search={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "WholesaleStore",
+            "@id": "https://ashirwadenterprises.com/#store",
+            "name": "Ashirwad Enterprises Central FMCG Depot",
+            "parentOrganization": { "@id": "https://ashirwadenterprises.com/#organization" },
+            "image": "https://ashirwadenterprises.com/ashirwad_logo.png",
+            "telephone": "+91-9431024300",
+            "priceRange": "₹₹",
+            "currenciesAccepted": "INR",
+            "paymentAccepted": "Cash, Credit Card, UPI, NetBanking, Wholesale Wallet",
+            "address": {
+              "@type": "PostalAddress",
+              "streetAddress": "Patna Central Distribution Hub, Anisabad Bypass Road",
+              "addressLocality": "Patna",
+              "addressRegion": "Bihar",
+              "postalCode": "800002",
+              "addressCountry": "IN"
+            },
+            "geo": {
+              "@type": "GeoCoordinates",
+              "latitude": 25.5865,
+              "longitude": 85.0934
+            },
+            "openingHoursSpecification": [
+              {
+                "@type": "OpeningHoursSpecification",
+                "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+                "opens": "08:00",
+                "closes": "20:00"
+              }
+            ],
+            "areaServed": {
+              "@type": "AdministrativeArea",
+              "name": "Bihar, India"
+            }
+          }
+        ]
+      }
+    </script>
+
     <!-- Favicon -->
-    <link rel="icon" type="image/png" href="/ashirwad_logo.png" />
-    <link rel="apple-touch-icon" href="/ashirwad_logo.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 
     <!-- DNS prefetch for external services -->
     <link rel="dns-prefetch" href="https://fonts.googleapis.com" />

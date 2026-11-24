@@ -406,11 +406,11 @@ export const DeliveryTasksScreen: React.FC<{
     return `${remainingTime.hours}h ${remainingTime.minutes}m`;
   }, [remainingTime.hours, remainingTime.minutes]);
 
-  const loadData = async () => {
+  const loadData = async (forceRefresh = false) => {
     try {
       const [orderList, statsData] = await Promise.all([
-        deliveryApi.getAssignedOrders(partnerId).catch(() => []),
-        deliveryApi.getStats(partnerId).catch(() => ({})),
+        deliveryApi.getAssignedOrders(partnerId, forceRefresh).catch(() => []),
+        deliveryApi.getStats(partnerId, forceRefresh).catch(() => ({})),
       ]);
       setOrders(orderList);
       setStats(statsData);
@@ -423,8 +423,8 @@ export const DeliveryTasksScreen: React.FC<{
   };
 
   useEffect(() => {
-    loadData();
-    const interval = setInterval(loadData, 12000);
+    loadData(false);
+    const interval = setInterval(() => loadData(true), 25000);
     return () => clearInterval(interval);
   }, [partnerId]);
 
@@ -1228,7 +1228,7 @@ export const DeliveryTasksScreen: React.FC<{
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true);
-                loadData();
+                loadData(true);
               }}
               colors={[FESTIVAL_COLORS.saffron]}
             />

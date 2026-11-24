@@ -28,11 +28,11 @@ export const WarehouseOrdersScreen: React.FC<{
 
   const warehouseId = user?.id || 'wh_central_01';
 
-  const loadData = async () => {
+  const loadData = async (forceRefresh = false) => {
     try {
       const [orderList, statsData] = await Promise.all([
-        warehouseApi.getAssignedOrders(warehouseId).catch(() => []),
-        warehouseApi.getStats(warehouseId).catch(() => ({})),
+        warehouseApi.getAssignedOrders(warehouseId, forceRefresh).catch(() => []),
+        warehouseApi.getStats(warehouseId, forceRefresh).catch(() => ({})),
       ]);
       setOrders(orderList);
       setStats(statsData);
@@ -43,7 +43,7 @@ export const WarehouseOrdersScreen: React.FC<{
   };
 
   useEffect(() => {
-    loadData();
+    loadData(false);
   }, [warehouseId]);
 
   const pendingPackOrders = orders.filter((o) => o.delivery_status !== 'packed' && o.delivery_status !== 'delivered');
@@ -162,7 +162,7 @@ export const WarehouseOrdersScreen: React.FC<{
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true);
-                loadData();
+                loadData(true);
               }}
             />
           }

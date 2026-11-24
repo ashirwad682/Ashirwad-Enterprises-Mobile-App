@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { registerRootComponent } from 'expo';
 import {
   View,
@@ -12,6 +12,8 @@ import {
   LogBox,
 } from 'react-native';
 
+const ToastAndroid = (require('react-native') as any).ToastAndroid;
+
 LogBox.ignoreLogs([
   'Unable to open the Phone app in the simulator',
   'Cannot open telephone URLs',
@@ -19,7 +21,7 @@ LogBox.ignoreLogs([
 import { ThemeProvider } from '@ashirwad/theme';
 import { AuthProvider } from '@ashirwad/auth';
 import { Order } from '@ashirwad/types';
-import { deliveryApi } from '@ashirwad/api';
+import { deliveryApi, persistentCache } from '@ashirwad/api';
 // Main Delivery App with real database milestones & status sync
 import { DeliveryTasksScreen } from './src/screens/DeliveryTasksScreen';
 import { AttendanceScreen } from './src/screens/AttendanceScreen';
@@ -31,19 +33,7 @@ import { DeliveryLoginScreen } from './src/screens/DeliveryLoginScreen';
 
 type Tab = 'Tasks' | 'Attendance' | 'Profile';
 
-const DEFAULT_DEMO_PARTNER = {
-  id: '3e3ac0dc-7578-4ac6-96ae-11cf0e5a6eed',
-  delivery_partner_id: 'DP-1766754785008-1203',
-  name: 'Pathak',
-  email: 'pathak@gmail.com',
-  assigned_area: 'Patna',
-  status: 'active',
-  mobile_number: '986353425262',
-  salary_per_day: 100,
-  pay_per_delivery: 50,
-  profile_photo_url:
-    'https://kpnvvrmvwfztkfxdsrrb.supabase.co/storage/v1/object/public/delivery-partner-profile-photos/3e3ac0dc-7578-4ac6-96ae-11cf0e5a6eed/profile_photo.jpg',
-};
+const PARTNER_STORAGE_KEY = 'ashirwad_delivery_partner_session';
 
 // ==================== ADVANCED PROFESSIONAL VECTOR ICONS ====================
 
@@ -202,11 +192,18 @@ const iconStyles = StyleSheet.create({
 });
 
 function MainDeliveryApp() {
-  const [currentPartner, setCurrentPartner] = useState<any>(DEFAULT_DEMO_PARTNER);
+  const [currentPartner, setCurrentPartner] = useState<any | null>(() => {
+    return persistentCache.getSync<any>(PARTNER_STORAGE_KEY) || null;
+  });
   const [currentTab, setCurrentTab] = useState<Tab>('Tasks');
   const [activeStack, setActiveStack] = useState<{ screen: string; params?: any } | null>(null);
 
   const [activeTasksCount, setActiveTasksCount] = useState<number>(0);
+
+  const handleLogout = () => {
+    persistentCache.invalidate(PARTNER_STORAGE_KEY);
+    setCurrentPartner(null);
+  };
 
   // Fetch live partner details and real active tasks from database
   useEffect(() => {
@@ -278,6 +275,7 @@ function MainDeliveryApp() {
   };
 
   // Hardware Back Button Handler
+  const lastBackPressTimeRef = useRef(0);
   useEffect(() => {
     const onBackPress = () => {
       if (cashModalVisible) {
@@ -296,7 +294,17 @@ function MainDeliveryApp() {
         setCurrentTab('Tasks');
         return true;
       }
-      return false;
+      // Double-back exit confirmation at Tasks
+      const now = Date.now();
+      if (now - lastBackPressTimeRef.current < 2000) {
+        BackHandler.exitApp();
+        return true;
+      }
+      lastBackPressTimeRef.current = now;
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Press back again to exit', ToastAndroid.SHORT);
+      }
+      return true;
     };
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
@@ -308,6 +316,7 @@ function MainDeliveryApp() {
     return (
       <DeliveryLoginScreen
         onLoginSuccess={(partner) => {
+          persistentCache.set(PARTNER_STORAGE_KEY, partner, 30 * 24 * 60 * 60 * 1000);
           setCurrentPartner(partner);
           setCurrentTab('Tasks');
         }}
@@ -331,7 +340,7 @@ function MainDeliveryApp() {
             onOpenCashModal={handleOpenCashModal}
             onOpenOTPModal={(order) => handleOpenOTPModal(order)}
             onOpenAttendance={() => setCurrentTab('Attendance')}
-            onLogout={() => setCurrentPartner(null)}
+            onLogout={handleLogout}
             onActiveTasksCountChange={setActiveTasksCount}
           />
         );
@@ -341,7 +350,7 @@ function MainDeliveryApp() {
         return (
           <DeliveryProfileScreen
             partner={currentPartner}
-            onLogout={() => setCurrentPartner(null)}
+            onLogout={handleLogout}
           />
         );
     }

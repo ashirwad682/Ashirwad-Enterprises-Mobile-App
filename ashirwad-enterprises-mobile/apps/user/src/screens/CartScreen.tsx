@@ -360,7 +360,7 @@ export const CartScreen: React.FC<CartScreenProps> = ({
 
   // ─── Theme Colors ─────────────────────────────────────────────────────────
   const colors = {
-    bg: isDark ? '#070d1a' : '#f1f3f8',
+    bg: 'transparent',
     card: isDark ? '#111827' : '#ffffff',
     cardBorder: isDark ? '#1e293b' : '#e5e7eb',
     textPrimary: isDark ? '#f1f5f9' : '#0f172a',

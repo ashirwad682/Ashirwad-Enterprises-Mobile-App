@@ -12,6 +12,7 @@ import {
   Platform,
   Image,
   Modal,
+  BackHandler,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
@@ -37,6 +38,7 @@ export interface ChatAssistanceTicket {
   createdAt: string;
   assignedManagerName?: string;
   assignedManagerId?: string;
+  images?: string[];
   history?: ChatMessage[];
 }
 
@@ -146,6 +148,28 @@ export const ChatAssistanceScreen: React.FC<{
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const scrollViewRef = useRef<any>(null);
+
+  // Android Hardware Back Button Handling (Dismiss photo preview -> ticket modal -> goBack)
+  useEffect(() => {
+    const handleBack = () => {
+      if (previewImage) {
+        setPreviewImage(null);
+        return true;
+      }
+      if (showTicketModal) {
+        setShowTicketModal(false);
+        return true;
+      }
+      return false;
+    };
+
+    const backSub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    const unregister = navigation?.registerBackHandler?.(handleBack);
+    return () => {
+      backSub.remove();
+      unregister?.();
+    };
+  }, [previewImage, showTicketModal, navigation]);
 
   // Initialize ticket and seed messages matching website ChatAssistance.jsx
   useEffect(() => {
@@ -643,6 +667,29 @@ export const ChatAssistanceScreen: React.FC<{
           {cleanSubject(activeTicket.subject)}
         </Text>
 
+        {Boolean(activeTicket.images && activeTicket.images.length > 0) && (
+          <View style={{ marginTop: 6, marginBottom: 2 }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row' }}>
+              {(activeTicket.images || []).map((imgUri, idx) => (
+                <TouchableOpacity
+                  key={`tkt-img-${idx}`}
+                  onPress={() => setPreviewImage(imgUri)}
+                  activeOpacity={0.8}
+                  style={{
+                    marginRight: 8,
+                    borderRadius: 8,
+                    overflow: 'hidden',
+                    borderWidth: 1,
+                    borderColor: isDark ? '#334155' : '#cbd5e1',
+                  }}
+                >
+                  <Image source={{ uri: imgUri }} style={{ width: 44, height: 44 }} resizeMode="cover" />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
         <View style={styles.ticketActionRow}>
           {!isAssigned && !isClosed && (
             <TouchableOpacity
@@ -824,7 +871,7 @@ export const ChatAssistanceScreen: React.FC<{
       </View>
 
       {/* ─── Ticket Selector Modal ─── */}
-      <Modal visible={showTicketModal} transparent animationType="slide">
+      <Modal visible={showTicketModal} transparent animationType="slide" onRequestClose={() => setShowTicketModal(false)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff' }]}>
             <View style={styles.modalHeader}>
@@ -868,7 +915,7 @@ export const ChatAssistanceScreen: React.FC<{
       </Modal>
 
       {/* ─── Photo Preview Modal ─── */}
-      <Modal visible={Boolean(previewImage)} transparent animationType="fade">
+      <Modal visible={Boolean(previewImage)} transparent animationType="fade" onRequestClose={() => setPreviewImage(null)}>
         <View style={styles.imageModalOverlay}>
           <TouchableOpacity
             style={styles.closeImageModalBtn}

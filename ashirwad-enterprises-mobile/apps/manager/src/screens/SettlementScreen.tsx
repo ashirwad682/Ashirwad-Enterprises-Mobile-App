@@ -20,39 +20,57 @@ export const SettlementScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [settledPartners, setSettledPartners] = useState<{ [id: string]: boolean }>({});
 
-  const loadSettlements = async () => {
+  const loadSettlements = async (forceRefresh = false) => {
     try {
-      // Fetch orders with COD payments from Supabase
-      const { data: codOrders, error } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('payment_method', 'COD');
+      const [codOrdersRes, partnersRes] = await Promise.all([
+        supabase
+          .from('orders')
+          .select('id, delivery_partner_id, cash_collected_amount, total_amount, cod_amount_received, wallet_amount_used, remaining_payable_amount, status, delivery_status, is_settled')
+          .eq('payment_method', 'COD'),
+        supabase
+          .from('delivery_partners')
+          .select('id, name, vehicle_number, phone, status'),
+      ]);
 
-      if (!error && codOrders && codOrders.length > 0) {
-        // Group by delivery_partner_id or customer
-        const partnerMap: Record<string, any> = {};
-        codOrders.forEach((order: any) => {
-          const pId = order.delivery_partner_id || 'del_partner_01';
-          if (!partnerMap[pId]) {
-            partnerMap[pId] = {
-              id: pId,
-              name: pId === 'del_partner_01' ? 'Ramesh Kumar' : `Partner ${pId}`,
-              vehicle: 'Tata Ace (BR-01-GA-1234)',
-              codDue: 0,
-              ordersCount: 0,
-            };
-          }
-          partnerMap[pId].codDue += Number(order.cash_collected_amount || order.total_amount) || 0;
-          partnerMap[pId].ordersCount += 1;
-        });
-        setPartners(Object.values(partnerMap));
-      } else {
-        setPartners([
-          { id: 'del_partner_01', name: 'Ramesh Kumar', vehicle: 'Tata Ace (BR-01-GA-1234)', codDue: 8450, ordersCount: 5 },
-          { id: 'del_partner_02', name: 'Suresh Singh', vehicle: 'Mahindra Bolero (BR-01-PA-5678)', codDue: 5800, ordersCount: 3 },
-          { id: 'del_partner_03', name: 'Amit Verma', vehicle: 'Bajaj Maxima (BR-01-TA-9988)', codDue: 0, ordersCount: 4 },
-        ]);
-      }
+      const codOrders = codOrdersRes.data || [];
+      const deliveryPartners = partnersRes.data || [];
+
+      // Seed partner map from delivery_partners table
+      const partnerMap: Record<string, any> = {};
+      deliveryPartners.forEach((p: any) => {
+        partnerMap[p.id] = {
+          id: p.id,
+          name: p.name || `Partner ${p.id.slice(0, 6)}`,
+          vehicle: p.vehicle_number ? `Vehicle (${p.vehicle_number})` : 'Delivery Van',
+          codDue: 0,
+          ordersCount: 0,
+        };
+      });
+
+      // Aggregate unsettled COD orders
+      codOrders.forEach((order: any) => {
+        if (order.is_settled) return;
+        const pId = order.delivery_partner_id || 'unassigned';
+        if (!partnerMap[pId]) {
+          partnerMap[pId] = {
+            id: pId,
+            name: pId === 'unassigned' ? 'Unassigned Fleet' : `Partner ${pId.slice(0, 6)}`,
+            vehicle: 'Fleet Vehicle',
+            codDue: 0,
+            ordersCount: 0,
+          };
+        }
+        const walletUsed = Number(order.wallet_amount_used || 0);
+        const storedRemaining = Number(order.remaining_payable_amount ?? 0);
+        const due = walletUsed > 0 && storedRemaining > 0
+          ? storedRemaining
+          : Math.max(0, Number(order.cash_collected_amount || order.cod_amount_received || order.total_amount || 0) - walletUsed);
+
+        partnerMap[pId].codDue += due;
+        partnerMap[pId].ordersCount += 1;
+      });
+
+      setPartners(Object.values(partnerMap));
     } catch (err) {
       console.warn('Supabase settlement error:', err);
     } finally {
@@ -98,7 +116,17 @@ export const SettlementScreen: React.FC = () => {
 
   return (
     <ScrollView
-      style={[styles.container, { backgroundColor: theme.background }]}>
+      style={[styles.container, { backgroundColor: theme.background }]}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => {
+            setRefreshing(true);
+            loadSettlements(true);
+          }}
+        />
+      }
+    >
       <View style={styles.content}>
         <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
           Delivery Partner COD Settlement

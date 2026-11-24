@@ -1,30 +1,309 @@
 [
   {
-    "id": "FB-1791184278404-769Z",
-    "query_id": "QRY-1791184261799-NTJ5",
-    "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
-    "helpful": true,
-    "rating": 5,
-    "comment": "",
-    "created_at": "2026-10-05T07:11:18.404Z"
-  },
-  {
-    "id": "FB-1791184277546-AA95",
-    "query_id": "QRY-1791184261799-NTJ5",
-    "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+    "id": "FB-1794834337319-776V",
+    "query_id": null,
+    "user_id": null,
     "helpful": false,
-    "rating": 1,
-    "comment": "",
-    "created_at": "2026-10-05T07:11:17.546Z"
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T13:05:37.319Z"
   },
   {
-    "id": "FB-1791184276411-7LZV",
-    "query_id": "QRY-1791184261799-NTJ5",
-    "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
+    "id": "FB-1794832221786-U8IC",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T12:30:21.786Z"
+  },
+  {
+    "id": "FB-1794831751159-6UF4",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T12:22:31.159Z"
+  },
+  {
+    "id": "FB-1794831513166-DOOJ",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T12:18:33.166Z"
+  },
+  {
+    "id": "FB-1794831268090-QKHE",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T12:14:28.090Z"
+  },
+  {
+    "id": "FB-1794829424515-GXN1",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T11:43:44.515Z"
+  },
+  {
+    "id": "FB-1794829418767-ZP1I",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-16T11:43:38.767Z"
+  },
+  {
+    "id": "FB-1794827807619-BWO6",
+    "query_id": "QRY-1794827794550-1MFY",
+    "user_id": null,
     "helpful": true,
     "rating": 5,
     "comment": "",
-    "created_at": "2026-10-05T07:11:16.411Z"
+    "created_at": "2026-11-16T11:16:47.619Z"
+  },
+  {
+    "id": "FB-1794805880835-KSNC",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-16T05:11:20.835Z"
+  },
+  {
+    "id": "FB-1794805873345-2VUL",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T05:11:13.345Z"
+  },
+  {
+    "id": "FB-1794805829961-TXJQ",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-16T05:10:29.961Z"
+  },
+  {
+    "id": "FB-1794805825674-EA9Q",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T05:10:25.674Z"
+  },
+  {
+    "id": "FB-1794805374811-1GAX",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-16T05:02:54.811Z"
+  },
+  {
+    "id": "FB-1794805356922-J0HR",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-16T05:02:36.922Z"
+  },
+  {
+    "id": "FB-1794768399820-6TB8",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-15T18:46:39.820Z"
+  },
+  {
+    "id": "FB-1794767140146-HP7I",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-15T18:25:40.146Z"
+  },
+  {
+    "id": "FB-1794766512480-5RMP",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T18:15:12.480Z"
+  },
+  {
+    "id": "FB-1794766502254-GQEF",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-15T18:15:02.254Z"
+  },
+  {
+    "id": "FB-1794766326374-5AAJ",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-15T18:12:06.374Z"
+  },
+  {
+    "id": "FB-1794765498406-7CAO",
+    "query_id": null,
+    "user_id": null,
+    "helpful": false,
+    "rating": 5,
+    "comment": "Pristine service",
+    "created_at": "2026-11-15T17:58:18.406Z"
+  },
+  {
+    "id": "FB-1794764613597-IOJP",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T17:43:33.597Z"
+  },
+  {
+    "id": "FB-1794760239100-DM1S",
+    "query_id": "QRY-1794760228853-PQKZ",
+    "user_id": "dev-user-001",
+    "helpful": true,
+    "rating": 5,
+    "comment": "",
+    "created_at": "2026-11-15T16:30:39.100Z"
+  },
+  {
+    "id": "FB-1794760236917-2294",
+    "query_id": 1794760232878,
+    "user_id": "dev-user-001",
+    "helpful": true,
+    "rating": 5,
+    "comment": "",
+    "created_at": "2026-11-15T16:30:36.917Z"
+  },
+  {
+    "id": "FB-1794758720252-EDQX",
+    "query_id": "QRY-1794758708120-CQLC",
+    "user_id": null,
+    "helpful": true,
+    "rating": 5,
+    "comment": "",
+    "created_at": "2026-11-15T16:05:20.252Z"
+  },
+  {
+    "id": "FB-1794752525792-LXU9",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T14:22:05.792Z"
+  },
+  {
+    "id": "FB-1794750810576-BXLM",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T13:53:30.576Z"
+  },
+  {
+    "id": "FB-1794749319192-WXJT",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T13:28:39.192Z"
+  },
+  {
+    "id": "FB-1794748636660-ZITB",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T13:17:16.660Z"
+  },
+  {
+    "id": "FB-1794747604428-8B50",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T13:00:04.428Z"
+  },
+  {
+    "id": "FB-1794747047456-UVC7",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T12:50:47.456Z"
+  },
+  {
+    "id": "FB-1794746476464-7FSF",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T12:41:16.464Z"
+  },
+  {
+    "id": "FB-1794746267584-LA1G",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T12:37:47.584Z"
+  },
+  {
+    "id": "FB-1794746245794-5IRF",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T12:37:25.794Z"
+  },
+  {
+    "id": "FB-1794745863204-NU1X",
+    "query_id": "QRY-TEST-1",
+    "user_id": "usr_1",
+    "helpful": true,
+    "rating": 5,
+    "comment": "Very helpful!",
+    "created_at": "2026-11-15T12:31:03.204Z"
   },
   {
     "id": "fb_1789209423396_3db73588",

@@ -1358,8 +1358,14 @@ export default function ManagerProfileTab() {
             <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 16 }}>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <label style={labelStyle}>Personal Email (Google)</label>
-                  {personalEmailLocked && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, border: '1.5px solid #a5d6a7', background: '#e8f5e9', color: '#2e7d32', fontSize: 10, fontWeight: 700 }}>✓ Verified</span>}
+                  <label style={labelStyle}>Personal Email (Google / 2FA)</label>
+                  {personalEmailLocked ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, border: '1.5px solid #a5d6a7', background: '#e8f5e9', color: '#2e7d32', fontSize: 10, fontWeight: 700 }}>
+                      🔒 Verified & 2FA Protected
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: 10, color: '#f59e0b', fontWeight: 700 }}>Verification Required</span>
+                  )}
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                   <input
@@ -1371,6 +1377,11 @@ export default function ManagerProfileTab() {
                     placeholder="name@gmail.com"
                     style={personalEmailLocked ? { ...lockedInputStyle, marginTop: 0 } : { ...inputBaseStyle, marginTop: 0 }}
                   />
+                  {personalEmailLocked && (
+                    <div style={{ fontSize: 11, color: '#64748b', marginTop: 4, gridColumn: 'span 2' }}>
+                      🛡️ <em>This email is verified for 2FA login OTPs. Modifications require an Admin-authorized audit process.</em>
+                    </div>
+                  )}
                   {personalEmailNeedsVerification && (
                     <button
                       type="button"

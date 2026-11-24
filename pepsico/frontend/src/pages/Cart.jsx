@@ -26,7 +26,6 @@ function getBrandStyles(brandName = '') {
   if (key.includes('doritos')) return { bg: '#fef2f2', text: '#dc2626', border: '#fecaca', icon: '🔺' }
   if (key.includes('kurkure')) return { bg: '#fff7ed', text: '#c2410c', border: '#fed7aa', icon: '🌶️' }
   if (key.includes('sting')) return { bg: '#fef2f2', text: '#b91c1c', border: '#fecaca', icon: '⚡' }
-  if (key.includes('uncle') || key.includes('chipp')) return { bg: '#fffbeb', text: '#b45309', border: '#fde68a', icon: '🤠' }
   if (key.includes('gatorade')) return { bg: '#fff7ed', text: '#c2410c', border: '#fed7aa', icon: '🏃' }
   if (key.includes('aquafina')) return { bg: '#ecfeff', text: '#0891b2', border: '#a5f3fc', icon: '💧' }
   if (key.includes('tropicana') || key.includes('slice')) return { bg: '#fffbeb', text: '#d97706', border: '#fde68a', icon: '🥭' }
@@ -137,9 +136,9 @@ function ProductImage({ src, name }) {
 }
 
 /* ───────────────────────── B2B Quantity Controller ───────────────────────── */
-function QtyStepper({ qty, onInc, onDec, onAddBulk, maxStock = 999999 }) {
+function QtyStepper({ qty, onInc, onDec, onAddBulk, onSubBulk, maxStock = 999999 }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
       {/* Primary - / + stepper */}
       <div style={{
         display: 'inline-flex',
@@ -232,36 +231,80 @@ function QtyStepper({ qty, onInc, onDec, onAddBulk, maxStock = 999999 }) {
         </motion.button>
       </div>
 
-      {/* Quick B2B volume jump pills */}
+      {/* Quick subtract pills: -10, -50, -100 */}
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-        {[10, 50, 100].map(bump => (
-          <motion.button
-            key={bump}
-            type="button"
-            whileHover={{ scale: 1.05, backgroundColor: '#fff7ed' }}
-            whileTap={{ scale: 0.94 }}
-            onClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              onAddBulk(bump)
-            }}
-            title={`Quick add +${bump} units`}
-            style={{
-              fontSize: 11,
-              fontWeight: 700,
-              color: '#ea580c',
-              background: '#fff',
-              border: '1px solid #fed7aa',
-              padding: '6px 9px',
-              borderRadius: 8,
-              cursor: 'pointer',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-              userSelect: 'none'
-            }}
-          >
-            +{bump}
-          </motion.button>
-        ))}
+        {[10, 50, 100].map(bump => {
+          const isAtMin = qty <= 1
+          return (
+            <motion.button
+              key={`sub-${bump}`}
+              type="button"
+              whileHover={!isAtMin ? { scale: 1.05, backgroundColor: '#fef2f2' } : {}}
+              whileTap={!isAtMin ? { scale: 0.94 } : {}}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                if (!isAtMin && onSubBulk) onSubBulk(bump)
+              }}
+              disabled={isAtMin}
+              title={`Quick decrease -${bump} units`}
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                color: isAtMin ? '#94a3b8' : '#dc2626',
+                background: isAtMin ? '#f8fafc' : '#ffffff',
+                border: `1px solid ${isAtMin ? '#e2e8f0' : '#fecaca'}`,
+                padding: '6px 9px',
+                borderRadius: 8,
+                cursor: isAtMin ? 'not-allowed' : 'pointer',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                userSelect: 'none',
+                opacity: isAtMin ? 0.5 : 1,
+                transition: 'all 0.15s ease'
+              }}
+            >
+              −{bump}
+            </motion.button>
+          )
+        })}
+      </div>
+
+      {/* Quick add pills: +10, +50, +100 */}
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+        {[10, 50, 100].map(bump => {
+          const isAtMax = maxStock > 0 && qty >= maxStock
+          return (
+            <motion.button
+              key={`add-${bump}`}
+              type="button"
+              whileHover={!isAtMax ? { scale: 1.05, backgroundColor: '#fff7ed' } : {}}
+              whileTap={!isAtMax ? { scale: 0.94 } : {}}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                if (!isAtMax && onAddBulk) onAddBulk(bump)
+              }}
+              disabled={isAtMax}
+              title={`Quick add +${bump} units`}
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                color: isAtMax ? '#94a3b8' : '#ea580c',
+                background: '#ffffff',
+                border: `1px solid ${isAtMax ? '#e2e8f0' : '#fed7aa'}`,
+                padding: '6px 9px',
+                borderRadius: 8,
+                cursor: isAtMax ? 'not-allowed' : 'pointer',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                userSelect: 'none',
+                opacity: isAtMax ? 0.5 : 1,
+                transition: 'all 0.15s ease'
+              }}
+            >
+              +{bump}
+            </motion.button>
+          )
+        })}
       </div>
     </div>
   )
@@ -281,7 +324,8 @@ const CartItemCard = forwardRef(function CartItemCard({
   hasSlabOffers = false,
   index,
   dispatch,
-  isMobile
+  isMobile,
+  selected = true
 }, ref) {
   const price = Number(product.price || 0)
   const mrp = Number(product.mrp || 0)
@@ -320,6 +364,10 @@ const CartItemCard = forwardRef(function CartItemCard({
     handleQtyChange(qty + amount)
   }, [handleQtyChange, qty])
 
+  const handleSubBulk = useCallback((amount) => {
+    handleQtyChange(Math.max(1, qty - amount))
+  }, [handleQtyChange, qty])
+
   const hasActiveSlab = Boolean(slab && slab_discount > 0)
   const savingsPct = rawTotal > 0 ? Math.round((slab_discount / rawTotal) * 100) : 0
 
@@ -329,7 +377,7 @@ const CartItemCard = forwardRef(function CartItemCard({
       layout
       initial={{ opacity: 0, y: 16, scale: 0.98 }}
       animate={{
-        opacity: 1,
+        opacity: selected ? 1 : 0.72,
         y: 0,
         scale: 1,
         transition: { delay: Math.min(index * 0.04, 0.2), type: 'spring', stiffness: 280, damping: 24 }
@@ -338,16 +386,16 @@ const CartItemCard = forwardRef(function CartItemCard({
       whileHover={{ y: -2, boxShadow: '0 12px 30px rgba(10, 29, 83, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04)' }}
       style={{
         borderRadius: 20,
-        background: '#ffffff',
-        border: hasActiveSlab ? '1.5px solid #93c5fd' : '1px solid #e2e8f0',
-        boxShadow: '0 4px 20px rgba(10, 29, 83, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02)',
+        background: selected ? '#ffffff' : '#f8fafc',
+        border: selected ? (hasActiveSlab ? '1.5px solid #93c5fd' : '1px solid #e2e8f0') : '1.5px dashed #cbd5e1',
+        boxShadow: selected ? '0 4px 20px rgba(10, 29, 83, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02)' : 'none',
         position: 'relative',
         overflow: 'hidden',
-        transition: 'border-color 0.2s, box-shadow 0.2s'
+        transition: 'border-color 0.2s, box-shadow 0.2s, background-color 0.2s, opacity 0.2s'
       }}
     >
       {/* Top accent badge indicator */}
-      {hasActiveSlab && (
+      {selected && hasActiveSlab && (
         <div style={{
           position: 'absolute',
           top: 0,
@@ -362,9 +410,51 @@ const CartItemCard = forwardRef(function CartItemCard({
         padding: isMobile ? 14 : 20,
         display: 'flex',
         flexDirection: isMobile ? 'column' : 'row',
-        gap: isMobile ? 14 : 20,
+        gap: isMobile ? 14 : 18,
         alignItems: isMobile ? 'stretch' : 'flex-start'
       }}>
+        {/* Selection Checkbox */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          alignSelf: isMobile ? 'flex-start' : 'center',
+          flexShrink: 0
+        }}>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={selected}
+            aria-label={`Select ${product.name} for checkout`}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              dispatch({ type: 'toggle_select', id: product.id })
+            }}
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: 7,
+              border: selected ? '2px solid #ff671f' : '2px solid #94a3b8',
+              background: selected ? '#ff671f' : '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+              padding: 0,
+              boxShadow: selected ? '0 2px 6px rgba(255, 103, 31, 0.28)' : 'none'
+            }}
+            title={selected ? 'Deselect product (save for future)' : 'Select product for checkout'}
+          >
+            {selected && (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+            )}
+          </button>
+        </div>
+
         {/* Left: Product media & badge */}
         <div style={{
           display: 'flex',
@@ -420,15 +510,29 @@ const CartItemCard = forwardRef(function CartItemCard({
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
             <div>
-              <h3 style={{
-                margin: 0,
-                fontSize: isMobile ? 16 : 17,
-                fontWeight: 800,
-                color: '#0f172a',
-                lineHeight: 1.3
-              }}>
-                {product.name}
-              </h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <h3 style={{
+                  margin: 0,
+                  fontSize: isMobile ? 16 : 17,
+                  fontWeight: 800,
+                  color: selected ? '#0f172a' : '#64748b',
+                  lineHeight: 1.3
+                }}>
+                  {product.name}
+                </h3>
+                {!selected && (
+                  <span style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: '#64748b',
+                    background: '#e2e8f0',
+                    padding: '2px 8px',
+                    borderRadius: 6
+                  }}>
+                    Saved for future
+                  </span>
+                )}
+              </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
                 {mrp > 0 && (
@@ -445,7 +549,7 @@ const CartItemCard = forwardRef(function CartItemCard({
                   </>
                 )}
                 <span style={{ color: '#cbd5e1' }}>•</span>
-                <span style={{ fontSize: 12, color: '#0a1d53', fontWeight: 700 }}>
+                <span style={{ fontSize: 12, color: selected ? '#0a1d53' : '#94a3b8', fontWeight: 700 }}>
                   Wholesale: ₹{price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}/unit
                 </span>
               </div>
@@ -454,10 +558,19 @@ const CartItemCard = forwardRef(function CartItemCard({
             {/* Desktop Price Header */}
             {!isMobile && (
               <div style={{ textAlign: 'right', minWidth: 120 }}>
-                <div style={{ fontWeight: 900, fontSize: 20, color: '#0f172a', letterSpacing: -0.3 }}>
+                <div style={{
+                  fontWeight: 900,
+                  fontSize: 20,
+                  color: selected ? '#0f172a' : '#94a3b8',
+                  letterSpacing: -0.3
+                }}>
                   <AnimatedPrice value={hasActiveSlab ? totalAfter : rawTotal} />
                 </div>
-                {hasActiveSlab && (
+                {!selected ? (
+                  <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>
+                    Not in checkout total
+                  </span>
+                ) : hasActiveSlab ? (
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2, marginTop: 2 }}>
                     <span style={{ fontSize: 12, color: '#94a3b8', textDecoration: 'line-through', fontWeight: 500 }}>
                       ₹{rawTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -474,7 +587,7 @@ const CartItemCard = forwardRef(function CartItemCard({
                       Save ₹{formatCurrency(slab_discount)} ({savingsPct}%)
                     </span>
                   </div>
-                )}
+                ) : null}
               </div>
             )}
           </div>
@@ -665,19 +778,23 @@ const CartItemCard = forwardRef(function CartItemCard({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 13, color: '#64748b', fontWeight: 600 }}>Item Total</span>
                 <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontWeight: 900, fontSize: 19, color: '#0f172a' }}>
+                  <div style={{ fontWeight: 900, fontSize: 19, color: selected ? '#0f172a' : '#94a3b8' }}>
                     <AnimatedPrice value={hasActiveSlab ? totalAfter : rawTotal} />
                   </div>
-                  {hasActiveSlab && (
+                  {!selected ? (
+                    <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>
+                      Not in checkout total
+                    </span>
+                  ) : hasActiveSlab ? (
                     <span style={{ fontSize: 11, color: '#16a34a', fontWeight: 700 }}>
                       Saved ₹{formatCurrency(slab_discount)}
                     </span>
-                  )}
+                  ) : null}
                 </div>
               </div>
             )}
 
-            {/* Stepper with +10, +50, +100 volume buttons */}
+            {/* Stepper with -10, -50, -100 and +10, +50, +100 volume buttons */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>Quantity:</span>
               <QtyStepper
@@ -685,6 +802,7 @@ const CartItemCard = forwardRef(function CartItemCard({
                 onInc={() => handleQtyChange(qty + 1)}
                 onDec={() => handleQtyChange(qty - 1)}
                 onAddBulk={handleAddBulk}
+                onSubBulk={handleSubBulk}
                 maxStock={maxStock}
               />
             </div>
@@ -891,10 +1009,11 @@ export default function Cart() {
       if (slabsResults.status === 'fulfilled' && Array.isArray(slabsResults.value)) {
         const slabsMap = {}
         for (const [pId, slabs] of slabsResults.value) {
-          const validSlabs = Array.isArray(slabs) ? slabs : []
-          slabsMap[pId] = { loaded: true, slabs: validSlabs }
-          slabsCacheRef.current[pId] = { loaded: true, slabs: validSlabs }
-          dispatch({ type: 'update_item_slabs', productId: pId, slabs: validSlabs })
+          slabsMap[pId] = { loaded: true, slabs }
+          slabsCacheRef.current[pId] = { loaded: true, slabs }
+          if (slabs.length > 0) {
+            dispatch({ type: 'update_item_slabs', productId: pId, slabs })
+          }
         }
         setProductSlabsById(prev => ({ ...prev, ...slabsMap }))
       }
@@ -985,36 +1104,55 @@ export default function Cart() {
         allSlabs: activeSlabs,
         hasSlabOffers: activeSlabs.length > 0,
         nextSlab,
-        qtyNeededForNext
+        qtyNeededForNext,
+        selected: item.selected !== false
       }
     })
   }, [items, productSlabsById])
 
-  // Compute raw subtotal
+  // Filter selected cart items for checkout calculations
+  const selectedCartItems = useMemo(() => {
+    return resolvedCartItems.filter(item => item.selected !== false)
+  }, [resolvedCartItems])
+
+  // Compute raw subtotal for selected products
   const rawSubtotal = useMemo(() => {
-    return resolvedCartItems.reduce((sum, item) => sum + item.rawTotal, 0)
-  }, [resolvedCartItems])
+    return selectedCartItems.reduce((sum, item) => sum + item.rawTotal, 0)
+  }, [selectedCartItems])
 
-  // Total slab savings
+  // Total slab savings for selected products
   const totalSlabSavings = useMemo(() => {
-    return resolvedCartItems.reduce((sum, item) => sum + item.slab_discount, 0)
-  }, [resolvedCartItems])
+    return selectedCartItems.reduce((sum, item) => sum + item.slab_discount, 0)
+  }, [selectedCartItems])
 
-  // Cart total after slab discount
+  // Cart total after slab discount for selected products
   const slabAdjustedSubtotal = useMemo(() => {
     return Math.max(0, rawSubtotal - totalSlabSavings)
   }, [rawSubtotal, totalSlabSavings])
 
   const totalItemCount = useMemo(() => {
-    return resolvedCartItems.reduce((sum, item) => sum + Number(item.qty || 0), 0)
-  }, [resolvedCartItems])
+    return items.reduce((sum, item) => sum + Number(item.qty || 0), 0)
+  }, [items])
+
+  const selectedItemCount = useMemo(() => {
+    return selectedCartItems.reduce((sum, item) => sum + Number(item.qty || 0), 0)
+  }, [selectedCartItems])
+
+  const allSelected = useMemo(() => {
+    return items.length > 0 && selectedCartItems.length === items.length
+  }, [items.length, selectedCartItems.length])
+
+  const isIndeterminate = useMemo(() => {
+    return selectedCartItems.length > 0 && selectedCartItems.length < items.length
+  }, [selectedCartItems.length, items.length])
 
   const bestAutoOffer = useMemo(() => {
+    if (selectedCartItems.length === 0) return null
     let bestOffer = null
     let bestSavings = 0
 
     for (const offer of offers) {
-      const savings = calculateAdminOfferSavings(offer, resolvedCartItems, slabAdjustedSubtotal)
+      const savings = calculateAdminOfferSavings(offer, selectedCartItems, slabAdjustedSubtotal)
       if (savings > bestSavings) {
         bestSavings = savings
         bestOffer = offer
@@ -1022,7 +1160,7 @@ export default function Cart() {
     }
 
     return bestOffer ? { offer: normalizeOfferForCart(bestOffer), savings: Number(bestSavings.toFixed(2)) } : null
-  }, [offers, resolvedCartItems, slabAdjustedSubtotal])
+  }, [offers, selectedCartItems, slabAdjustedSubtotal])
 
   const netPayable = useMemo(() => {
     const adminSavings = bestAutoOffer ? bestAutoOffer.savings : 0
@@ -1344,6 +1482,83 @@ export default function Cart() {
             </div>
           )}
 
+          {/* ─── Select All & Selection Status Bar ─── */}
+          <div style={{
+            padding: '12px 18px',
+            borderRadius: 16,
+            background: '#ffffff',
+            border: '1.5px solid #e2e8f0',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            boxShadow: '0 2px 8px rgba(10, 29, 83, 0.04)'
+          }}>
+            <label style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 12,
+              cursor: 'pointer',
+              userSelect: 'none',
+              fontSize: 14,
+              fontWeight: 700,
+              color: '#0f172a'
+            }}>
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={allSelected ? 'true' : isIndeterminate ? 'mixed' : 'false'}
+                onClick={(e) => {
+                  e.preventDefault()
+                  dispatch({ type: 'select_all', selected: !allSelected })
+                }}
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: 6,
+                  border: (allSelected || isIndeterminate) ? '2px solid #ff671f' : '2px solid #94a3b8',
+                  background: (allSelected || isIndeterminate) ? '#ff671f' : '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  padding: 0,
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                {allSelected ? (
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                    <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                ) : isIndeterminate ? (
+                  <div style={{ width: 8, height: 2.5, background: '#ffffff', borderRadius: 1 }} />
+                ) : null}
+              </button>
+              <span>
+                Select All ({selectedCartItems.length} of {items.length} products selected for checkout)
+              </span>
+            </label>
+
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'select_all', selected: !allSelected })}
+              style={{
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: 8,
+                color: '#ff671f',
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                padding: '6px 14px',
+                transition: 'all 0.15s ease'
+              }}
+            >
+              {allSelected ? 'Deselect All' : 'Select All'}
+            </button>
+          </div>
+
           {/* Cart Item Cards list */}
           <AnimatePresence mode="popLayout">
             {resolvedCartItems.map((item, i) => (
@@ -1362,9 +1577,36 @@ export default function Cart() {
                 index={i}
                 dispatch={dispatch}
                 isMobile={isMobile}
+                selected={item.selected !== false}
               />
             ))}
           </AnimatePresence>
+
+          {/* Warning banner when no products are selected */}
+          {selectedCartItems.length === 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              style={{
+                marginTop: 8,
+                padding: '14px 18px',
+                borderRadius: 14,
+                background: '#fffbeb',
+                border: '1.5px solid #fde68a',
+                color: '#b45309',
+                fontSize: 13.5,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                boxShadow: '0 2px 8px rgba(180, 83, 9, 0.06)'
+              }}
+            >
+              <span style={{ fontSize: 20 }}>⚠️</span>
+              <span>Please select at least one product to proceed to checkout.</span>
+            </motion.div>
+          )}
+
           {/* ─── Bottom Total & Proceed to Checkout Card ─── */}
           <motion.div
             initial={{ opacity: 0, y: 16 }}
@@ -1391,21 +1633,29 @@ export default function Cart() {
               width: isMobile ? '100%' : 'auto',
               justifyContent: isMobile ? 'space-between' : 'flex-start'
             }}>
-              <span style={{ fontSize: 16, fontWeight: 700, color: '#64748b' }}>
-                Total Amount:
-              </span>
-              <div style={{ fontSize: isMobile ? 24 : 28, fontWeight: 900, color: '#ff671f', letterSpacing: -0.6 }}>
+              <div>
+                <span style={{ fontSize: 16, fontWeight: 700, color: '#64748b' }}>
+                  Total Amount ({selectedCartItems.length} selected):
+                </span>
+                {totalSlabSavings > 0 && selectedCartItems.length > 0 && (
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#16a34a', marginTop: 2 }}>
+                    Wholesale Slab Savings: ₹{formatCurrency(totalSlabSavings)}
+                  </div>
+                )}
+              </div>
+              <div style={{ fontSize: isMobile ? 24 : 28, fontWeight: 900, color: selectedCartItems.length > 0 ? '#ff671f' : '#94a3b8', letterSpacing: -0.6 }}>
                 <AnimatedPrice value={slabAdjustedSubtotal} />
               </div>
             </div>
 
             <motion.button
               type="button"
-              whileHover={{ scale: 1.02, boxShadow: '0 8px 24px rgba(255, 103, 31, 0.35)' }}
-              whileTap={{ scale: 0.97 }}
+              disabled={selectedCartItems.length === 0}
+              whileHover={selectedCartItems.length > 0 ? { scale: 1.02, boxShadow: '0 8px 24px rgba(255, 103, 31, 0.35)' } : {}}
+              whileTap={selectedCartItems.length > 0 ? { scale: 0.97 } : {}}
               onClick={(e) => {
                 e.preventDefault()
-                if (resolvedCartItems.length === 0) return
+                if (selectedCartItems.length === 0) return
                 window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
                 if (document.documentElement) document.documentElement.scrollTop = 0
                 if (document.body) document.body.scrollTop = 0
@@ -1414,22 +1664,25 @@ export default function Cart() {
               style={{
                 padding: '14px 36px',
                 borderRadius: 14,
-                background: 'linear-gradient(135deg, #ff671f 0%, #ea580c 100%)',
+                background: selectedCartItems.length > 0
+                  ? 'linear-gradient(135deg, #ff671f 0%, #ea580c 100%)'
+                  : '#cbd5e1',
                 color: '#ffffff',
                 fontWeight: 800,
                 fontSize: 16,
                 border: 'none',
-                cursor: 'pointer',
-                boxShadow: '0 4px 18px rgba(255, 103, 31, 0.25)',
+                cursor: selectedCartItems.length > 0 ? 'pointer' : 'not-allowed',
+                boxShadow: selectedCartItems.length > 0 ? '0 4px 18px rgba(255, 103, 31, 0.25)' : 'none',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 8,
                 letterSpacing: -0.2,
-                width: isMobile ? '100%' : 'auto'
+                width: isMobile ? '100%' : 'auto',
+                opacity: selectedCartItems.length > 0 ? 1 : 0.7
               }}
             >
-              <span>Proceed to Checkout</span>
+              <span>Proceed to Checkout {selectedCartItems.length > 0 ? `(${selectedCartItems.length})` : ''}</span>
               <span style={{ fontSize: 18 }}>→</span>
             </motion.button>
           </motion.div>

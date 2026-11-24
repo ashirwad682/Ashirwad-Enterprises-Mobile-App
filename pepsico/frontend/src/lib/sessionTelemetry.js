@@ -30,6 +30,23 @@ export function getOrCreateSessionId() {
   return sid;
 }
 
+/**
+ * Bulletproof helper to safely parse JSON only when response Content-Type is application/json.
+ * Prevents "SyntaxError: Unexpected token '<'" if proxy or HTML fallback is returned.
+ */
+async function parseJsonSafely(res) {
+  if (!res || !res.ok) return null;
+  const contentType = (res.headers && res.headers.get('content-type')) || '';
+  if (!contentType.includes('application/json')) {
+    return null;
+  }
+  try {
+    return await res.json();
+  } catch (_) {
+    return null;
+  }
+}
+
 // Cache for reverse geocoding to prevent rapid hammering during continuous location changes
 const geocodeCache = new Map();
 
@@ -136,15 +153,13 @@ export async function fetchIpLocationFallback() {
     const timer = setTimeout(() => controller.abort(), 3000);
     const res = await fetch(`${API_BASE}/api/sessions/resolve-ip`, { signal: controller.signal });
     clearTimeout(timer);
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.location) {
-        return {
-          ...data.location,
-          is_gps: false,
-          is_network_fallback: true
-        };
-      }
+    const data = await parseJsonSafely(res);
+    if (data?.location) {
+      return {
+        ...data.location,
+        is_gps: false,
+        is_network_fallback: true
+      };
     }
   } catch (_) {}
 
@@ -154,8 +169,8 @@ export async function fetchIpLocationFallback() {
     const timer = setTimeout(() => controller.abort(), 3000);
     const res = await fetch('https://ipapi.co/json/', { signal: controller.signal });
     clearTimeout(timer);
-    if (res.ok) {
-      const geo = await res.json();
+    const geo = await parseJsonSafely(res);
+    if (geo) {
       const parts = [geo.city, geo.region, geo.country_name].filter(Boolean);
       return {
         latitude: geo.latitude || null,
@@ -176,15 +191,19 @@ export async function fetchIpLocationFallback() {
 
 /**
  * Request real device GPS location with high accuracy.
- * If device GPS experiences timeouts or temporary signal loss (common during continuous movement),
- * automatically recovers using network/IP geolocation fallback so users are NEVER locked out.
+ * When `strict = true` (enforced during login authentication):
+ * - Requires genuine device GPS hardware coordinates (`navigator.geolocation`).
+ * - Never returns IP/network fallback.
+ * - Forces `maximumAge: 0` to prevent stale/cached positions.
+ * - Immediately rejects and clears cache if permission is denied, dismissed, or blocked.
  */
-export function requestDeviceGpsLocation() {
+export function requestDeviceGpsLocation(strict = false) {
   return new Promise(async (resolve, reject) => {
     if (typeof window === 'undefined' || !navigator.geolocation) {
-      // Fallback to IP geolocation if browser does not support geolocation
-      const ipFallback = await fetchIpLocationFallback();
-      if (ipFallback) return resolve(ipFallback);
+      if (!strict) {
+        const ipFallback = await fetchIpLocationFallback();
+        if (ipFallback) return resolve(ipFallback);
+      }
       return reject(new Error('Geolocation is not supported by your browser.'));
     }
 
@@ -214,14 +233,14 @@ export function requestDeviceGpsLocation() {
             longitude: pos.coords.longitude,
             accuracy: Math.round(pos.coords.accuracy || 0),
             location_label: `${pos.coords.latitude.toFixed(4)}°, ${pos.coords.longitude.toFixed(4)}°`,
-            is_gps: true
+            is_gps: true,
+            detected_at: new Date().toISOString()
           });
         }
       },
       async (err) => {
-        // If timeout or position unavailable (e.g. rapid location changing or indoor loss),
-        // seamlessly recover with IP location instead of locking out login!
-        if (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE) {
+        // If not strict and timeout or position unavailable, attempt IP fallback
+        if (!strict && (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE)) {
           try {
             const ipFallback = await fetchIpLocationFallback();
             if (ipFallback) {
@@ -230,13 +249,20 @@ export function requestDeviceGpsLocation() {
           } catch (_) {}
         }
 
+        // On permission denied or strict GPS mode, wipe any stale cache immediately
+        if (err.code === err.PERMISSION_DENIED || strict) {
+          try {
+            sessionStorage.removeItem(GPS_CACHE_KEY);
+          } catch (_) {}
+        }
+
         let msg = 'Unable to retrieve your location.';
         if (err.code === err.PERMISSION_DENIED) {
-          msg = 'Location permission was denied. Please allow location access in your browser settings to proceed.';
+          msg = 'Location permission was denied. You must allow device location access in your browser to sign in.';
         } else if (err.code === err.POSITION_UNAVAILABLE) {
-          msg = 'Location information is temporarily unavailable.';
+          msg = 'Accurate device GPS coordinates are currently unavailable. Please verify location services are enabled on your device.';
         } else if (err.code === err.TIMEOUT) {
-          msg = 'Location request timed out. Retrying...';
+          msg = 'Location request timed out. Please allow location access and try again.';
         }
         const customErr = new Error(msg);
         customErr.code = err.code;
@@ -244,8 +270,8 @@ export function requestDeviceGpsLocation() {
       },
       {
         enableHighAccuracy: true,
-        timeout: 6000,
-        maximumAge: 10000
+        timeout: 10000,
+        maximumAge: 0
       }
     );
   });
@@ -633,8 +659,8 @@ export async function fetchUserSessions(userId) {
         'x-session-id': sid
       }
     });
-    if (res.ok) {
-      const data = await res.json();
+    const data = await parseJsonSafely(res);
+    if (data) {
       return {
         sessions: Array.isArray(data.sessions) ? data.sessions : [],
         history: Array.isArray(data.history) ? data.history : []
@@ -693,8 +719,9 @@ export async function validateUserSession(userId) {
     const res = await fetch(`${API_BASE}/api/sessions/validate/${userId}?sessionId=${encodeURIComponent(currentSessionId)}`, {
       headers: { 'x-session-id': currentSessionId }
     });
-    if (res.ok) {
-      return await res.json();
+    const data = await parseJsonSafely(res);
+    if (data) {
+      return data;
     }
   } catch (err) {
     console.warn('[SessionTelemetry] Failed to validate session:', err);

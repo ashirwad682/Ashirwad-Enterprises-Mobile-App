@@ -3,7 +3,7 @@
     "name": "Ashirwad Connect — User",
     "slug": "ashirwad-enterprises-user",
     "scheme": ["ashirwad", "com.ashirwadenterprises.user"],
-    "version": "2.7.1",
+    "version": "2.8.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -15,7 +15,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.ashirwadenterprises.user",
-      "buildNumber": "28",
+      "buildNumber": "29",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "Ashirwad Enterprises requires camera access to capture live profile photos and identification documents.",
@@ -29,10 +29,10 @@
       "bundler": "metro"
     },
     "android": {
-      "versionCode": 28,
+      "versionCode": 29,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#181a1f"
+        "backgroundColor": "#ffffff"
       },
       "package": "com.ashirwadenterprises.user",
       "compileSdkVersion": 36,

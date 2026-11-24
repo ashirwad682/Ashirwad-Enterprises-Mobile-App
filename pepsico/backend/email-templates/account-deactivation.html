@@ -1,366 +1,162 @@
-<!DOCTYPE html>
-<html lang="en">
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Account Deactivation Confirmation</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background-color: #f1f5f9;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      color: #334155;
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
-    }
-    .wrapper {
-      max-width: 600px;
-      margin: 32px auto;
-      background: #ffffff;
-      border-radius: 20px;
-      overflow: hidden;
-      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
-      border: 1px solid #e2e8f0;
-    }
-    .header {
-      background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #881337 100%);
-      padding: 42px 32px 36px;
-      text-align: center;
-      position: relative;
-    }
-    .header-badge {
-      display: inline-block;
-      background: rgba(244, 63, 94, 0.2);
-      border: 1px solid rgba(251, 113, 133, 0.4);
-      color: #fda4af;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      padding: 5px 14px;
-      border-radius: 9999px;
-      margin-bottom: 16px;
-    }
-    .header-icon {
-      width: 68px;
-      height: 68px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.1);
-      border: 2px solid rgba(255, 255, 255, 0.25);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 32px;
-      margin-bottom: 14px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-    }
-    .header h1 {
-      color: #ffffff;
-      font-size: 24px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      margin-bottom: 6px;
-    }
-    .header p {
-      color: #cbd5e1;
-      font-size: 13.5px;
-      font-weight: 500;
-    }
-    .body {
-      padding: 36px 32px;
-    }
-    .greeting {
-      font-size: 17px;
-      font-weight: 700;
-      color: #0f172a;
-      margin-bottom: 12px;
-    }
-    .intro {
-      font-size: 14.5px;
-      color: #475569;
-      line-height: 1.7;
-      margin-bottom: 24px;
-    }
-    .intro strong {
-      color: #0f172a;
-    }
-    .status-card {
-      background: #fff1f2;
-      border: 1.5px solid #fecdd3;
-      border-radius: 16px;
-      padding: 20px 22px;
-      margin-bottom: 26px;
-    }
-    .status-card-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 14px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid #fda4af;
-    }
-    .status-title {
-      font-size: 12px;
-      font-weight: 800;
-      color: #9f1239;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-    }
-    .badge-deactivated {
-      background: #e11d48;
-      color: #ffffff;
-      font-size: 11px;
-      font-weight: 800;
-      text-transform: uppercase;
-      padding: 3px 10px;
-      border-radius: 9999px;
-      letter-spacing: 0.05em;
-    }
-    .details-table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-    .details-table tr {
-      border-bottom: 1px solid #f3f4f6;
-    }
-    .details-table tr:last-child {
-      border-bottom: none;
-    }
-    .details-table td {
-      padding: 10px 4px;
-      font-size: 13.5px;
-    }
-    .details-table td:first-child {
-      color: #64748b;
-      font-weight: 600;
-      width: 42%;
-    }
-    .details-table td:last-child {
-      color: #0f172a;
-      font-weight: 700;
-      text-align: right;
-      word-break: break-all;
-    }
-    .info-card {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 14px;
-      padding: 20px 22px;
-      margin-bottom: 26px;
-    }
-    .info-card h3 {
-      font-size: 13px;
-      font-weight: 800;
-      color: #1e293b;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      margin-bottom: 12px;
-    }
-    .info-list {
-      list-style: none;
-      padding: 0;
-      margin: 0;
-    }
-    .info-list li {
-      position: relative;
-      padding-left: 24px;
-      margin-bottom: 10px;
-      font-size: 13.5px;
-      color: #475569;
-      line-height: 1.5;
-    }
-    .info-list li:last-child {
-      margin-bottom: 0;
-    }
-    .info-list li::before {
-      content: "•";
-      position: absolute;
-      left: 6px;
-      color: #0284c7;
-      font-size: 18px;
-      line-height: 1;
-      top: -1px;
-    }
-    .cta-container {
-      text-align: center;
-      margin: 30px 0;
-    }
-    .cta-button {
-      display: inline-block;
-      background: linear-gradient(135deg, #004b93 0%, #0369a1 100%);
-      color: #ffffff !important;
-      padding: 14px 34px;
-      border-radius: 50px;
-      font-size: 14px;
-      font-weight: 700;
-      text-decoration: none;
-      letter-spacing: 0.02em;
-      box-shadow: 0 4px 14px rgba(0, 75, 147, 0.35);
-    }
-    .security-alert {
-      background: #fffbeb;
-      border: 1.5px solid #fef3c7;
-      border-left: 4px solid #f59e0b;
-      border-radius: 12px;
-      padding: 16px 18px;
-      margin-bottom: 24px;
-    }
-    .security-alert-title {
-      font-size: 13px;
-      font-weight: 800;
-      color: #92400e;
-      margin-bottom: 6px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .security-alert-desc {
-      font-size: 12.5px;
-      color: #78350f;
-      line-height: 1.6;
-    }
-    .security-alert-desc strong {
-      color: #451a03;
-    }
-    .footer {
-      background: #f8fafc;
-      border-top: 1px solid #e2e8f0;
-      padding: 28px 32px;
-      text-align: center;
-    }
-    .footer-brand {
-      font-size: 13px;
-      font-weight: 800;
-      color: #0f172a;
-      margin-bottom: 4px;
-    }
-    .footer-sub {
-      font-size: 12px;
-      color: #64748b;
-      margin-bottom: 16px;
-    }
-    .footer-links {
-      font-size: 12px;
-      color: #94a3b8;
-      margin-bottom: 12px;
-    }
-    .footer-links a {
-      color: #004b93;
-      text-decoration: none;
-      font-weight: 600;
-      margin: 0 6px;
-    }
-    .footer-disclaimer {
-      font-size: 11px;
-      color: #94a3b8;
-      line-height: 1.6;
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
+  <title>Account Deactivation Notice — Ashirwad Enterprises</title>
+  <style type="text/css">
+    body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }
+    body { height: 100% !important; margin: 0 !important; padding: 0 !important; width: 100% !important; }
+    @media only screen and (max-width: 600px) {
+      .email-container { width: 100% !important; max-width: 100% !important; border-radius: 0 !important; }
+      .mobile-padding { padding-left: 20px !important; padding-right: 20px !important; }
     }
   </style>
 </head>
-<body>
-  <div class="wrapper">
-    <!-- Header -->
-    <div class="header">
-      <div class="header-badge">Security &amp; Account Notice</div>
-      <br/>
-      <div class="header-icon">🔒</div>
-      <h1>Account Access Deactivated</h1>
-      <p>{{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}} · {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}}</p>
-    </div>
+<body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; width: 100%; margin: 0; padding: 40px 10px;">
+    <tr>
+      <td align="center">
+        <!--[if (gte mso 9)|(IE)]>
+        <table align="center" border="0" cellspacing="0" cellpadding="0" width="600">
+        <tr>
+        <td align="center" valign="top" width="600">
+        <![endif]-->
+        <table role="presentation" class="email-container" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 580px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180, 83, 9, 0.08); border: 1px solid #ebd2aa;">
+          
+          <!-- BRAND HEADER -->
+          <tr>
+            <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 36px 30px 30px; text-align: center;">
+              <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto 12px auto;">
+                <tr>
+                  <td style="background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 99px; padding: 4px 14px; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: #ffffff;">
+                    ACCOUNT LIFECYCLE NOTICE
+                  </td>
+                </tr>
+              </table>
+              <div style="font-size: 24px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; margin: 0; line-height: 1.2; text-transform: uppercase;">
+                {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}
+              </div>
+              <div style="font-size: 12px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 6px;">
+                {{#if authorizedTitle}}{{authorizedTitle}}{{else}}Authorized Distribution Partner{{/if}}
+              </div>
+            </td>
+          </tr>
+          <!-- SAFFRON ACCENT STRIP -->
+          <tr>
+            <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%); font-size: 0; line-height: 0;">&nbsp;</td>
+          </tr>
 
-    <!-- Body -->
-    <div class="body">
-      <div class="greeting">Hello {{userName}},</div>
-      <p class="intro">
-        We are writing to confirm that the distributor portal access for your account (<strong>{{userEmail}}</strong>) has been <strong>successfully deactivated</strong> at your request via the Account Security settings.
-      </p>
+          <!-- BODY -->
+          <tr>
+            <td class="mobile-padding" style="padding: 38px 36px 32px; text-align: left;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td>
+                    <div style="display: inline-block; width: 44px; height: 44px; line-height: 44px; border-radius: 12px; background: #f1f5f9; border: 1px solid #e2e8f0; text-align: center; font-size: 22px; margin-bottom: 16px;">
+                      🔒
+                    </div>
+                    <h1 style="color: #0f172a; margin: 0 0 8px 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em;">
+                      Account Deactivation Notice
+                    </h1>
+                    <p style="color: #475569; font-size: 15px; line-height: 1.6; margin: 0 0 24px 0;">
+                      Hello <strong>{{userName}}</strong>, your wholesale partner account (<strong>{{userEmail}}</strong>) was deactivated on <strong>{{deactivationDate}}</strong> in accordance with your request or administrative lifecycle policy.
+                    </p>
 
-      <!-- Deactivation Status Card -->
-      <div class="status-card">
-        <div class="status-card-header">
-          <span class="status-title">Status Summary</span>
-          <span class="badge-deactivated">Deactivated</span>
-        </div>
-        <table class="details-table">
-          <tr>
-            <td>Account Holder</td>
-            <td>{{userName}}</td>
+                    <!-- DEACTIVATION AUDIT CARD -->
+                    <div style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 14px; padding: 20px; margin: 0 0 24px 0;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Account Profile:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 13.5px; color: #0f172a; font-weight: 700;">{{userName}}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Registered Email:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-family: 'Courier New', Courier, monospace; font-weight: 700;">{{userEmail}}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Deactivated Date:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600;">{{deactivationDate}}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Account State:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 12px; color: #b91c1c; font-weight: 800; text-transform: uppercase;">
+                            <span style="background: #fef2f2; border: 1px solid #fecaca; padding: 2px 8px; border-radius: 99px;">Deactivated</span>
+                          </td>
+                        </tr>
+                      </table>
+                    </div>
+
+                    <!-- REACTIVATION INFO -->
+                    <div style="background: #fffbeb; border: 1px solid #fed7aa; border-left: 4px solid #f59e0b; border-radius: 12px; padding: 16px 18px; margin: 0 0 24px 0;">
+                      <div style="font-size: 13.5px; font-weight: 800; color: #92400e; margin-bottom: 4px;">
+                        Need to Reactivate Your Wholesale Account?
+                      </div>
+                      <div style="font-size: 13px; color: #78350f; line-height: 1.5;">
+                        Your store records and invoice history are securely preserved. You can restore access anytime simply by logging in at the portal with your registered credentials.
+                      </div>
+                    </div>
+
+                    <!-- CTA BUTTON -->
+                    <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto 24px auto;">
+                      <tr>
+                        <td align="center" style="border-radius: 12px; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); box-shadow: 0 4px 16px rgba(234, 88, 12, 0.3);">
+                          <a href="{{loginUrl}}" target="_blank" style="display: inline-block; padding: 14px 32px; font-size: 14px; font-weight: 800; color: #ffffff; text-decoration: none; border-radius: 12px; letter-spacing: 0.5px; text-transform: uppercase;">
+                            Reactivate via Login &rarr;
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
+
+                    <p style="color: #94a3b8; font-size: 12.5px; line-height: 1.5; margin: 0;">
+                      If you did not authorize this deactivation, please immediately contact distribution security at <a href="mailto:{{supportEmail}}" style="color: #ea580c; text-decoration: none; font-weight: 600;">{{supportEmail}}</a>.
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
           </tr>
+
+          <!-- FOOTER -->
           <tr>
-            <td>Registered Email</td>
-            <td>{{userEmail}}</td>
+            <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 26px 30px; text-align: center;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" style="font-size: 13px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: 0.5px;">
+                    {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 12px; color: #64748b; line-height: 1.6; padding-top: 4px;">
+                    Central FMCG &amp; Beverage Wholesale Logistics Hub<br />
+                    Anisabad Bypass Road, Patna, Bihar — 800002
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 12px; color: #475569; padding-top: 8px;">
+                    Support: <a href="mailto:{{#if supportEmail}}{{supportEmail}}{{else}}ashirwadenterprisesbihar@gmail.com{{/if}}" style="color: #ea580c; text-decoration: none; font-weight: 600;">{{#if supportEmail}}{{supportEmail}}{{else}}ashirwadenterprisesbihar@gmail.com{{/if}}</a> &bull; Phone: <strong style="color: #0f172a;">{{#if supportPhone}}{{supportPhone}}{{else}}+91 6204938006{{/if}}</strong>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 11px; color: #94a3b8; padding-top: 12px; border-top: 1px solid #ebd2aa; margin-top: 12px; line-height: 1.4;">
+                    &copy; 2026 {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}. All rights reserved.
+                  </td>
+                </tr>
+              </table>
+            </td>
           </tr>
-          {{#if duration}}
-          <tr>
-            <td>Intended Duration / Mode</td>
-            <td>{{duration}}</td>
-          </tr>
-          {{/if}}
-          {{#if reason}}
-          <tr>
-            <td>Reason / Note</td>
-            <td>{{reason}}</td>
-          </tr>
-          {{/if}}
-          <tr>
-            <td>Deactivation Date</td>
-            <td>{{deactivationDate}}</td>
-          </tr>
-          <tr>
-            <td>Request Reference</td>
-            <td style="font-family: monospace;">{{requestId}}</td>
-          </tr>
-          {{#if deviceInfo}}
-          <tr>
-            <td>Origin Device</td>
-            <td>{{deviceInfo}}</td>
-          </tr>
-          {{/if}}
+
         </table>
-      </div>
-
-      <!-- What does this mean -->
-      <div class="info-card">
-        <h3>What this means for your account</h3>
-        <ul class="info-list">
-          <li><strong>Active Sessions Ended:</strong> All current browser sessions and API tokens have been invalidated.</li>
-          <li><strong>Your Data is Safe:</strong> Your order history, GST invoice records, saved addresses, and wallet balances remain securely stored in our encrypted database.</li>
-          <li><strong>Effortless Reactivation:</strong> You are welcome to return at any time. Simply sign in with your regular credentials on the login page to immediately restore full access.</li>
-        </ul>
-      </div>
-
-      <!-- Reactivate CTA -->
-      <div class="cta-container">
-        <a href="{{loginUrl}}" class="cta-button" target="_blank">
-          Reactivate Account &amp; Log In
-        </a>
-      </div>
-
-      <!-- Security Notice -->
-      <div class="security-alert">
-        <div class="security-alert-title">
-          <span>⚠️</span> Did not request this deactivation?
-        </div>
-        <div class="security-alert-desc">
-          If you did not authorize this action, someone else may have accessed your account. Please reach out immediately to our support desk at <strong><a href="mailto:{{supportEmail}}" style="color: #92400e; text-decoration: underline;">{{supportEmail}}</a></strong> or call <strong>{{supportPhone}}</strong> to secure your account.
-        </div>
-      </div>
-    </div>
-
-    <!-- Footer -->
-    <div class="footer">
-      <div class="footer-brand">{{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}</div>
-      <div class="footer-sub">{{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}}</div>
-      <div class="footer-links">
-        <a href="{{loginUrl}}">Login Portal</a> •
-        <a href="mailto:{{supportEmail}}">Contact Support ({{supportEmail}})</a> •
-        <span>Helpline: {{supportPhone}}</span>
-      </div>
-      <p class="footer-disclaimer">
-        This is an automated operational security dispatch sent to {{userEmail}}.<br/>
-        &copy; {{currentYear}} {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}. All rights reserved.
-      </p>
-    </div>
-  </div>
+        <!--[if (gte mso 9)|(IE)]>
+        </td>
+        </tr>
+        </table>
+        <![endif]-->
+      </td>
+    </tr>
+  </table>
 </body>
 </html>

@@ -47,6 +47,7 @@ export const CACHE_TTL = {
   ADDRESSES: 30 * 60 * 1000,       // 30 minutes
   SLABS: 30 * 60 * 1000,           // 30 minutes
   SETTINGS: 60 * 60 * 1000,        // 60 minutes
+  REFUNDS: 30 * 1000,              // 30 seconds
 } as const;
 
 export class UnifiedCache {

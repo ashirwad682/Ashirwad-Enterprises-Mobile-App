@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { getAuthenticProductImage } from '../data/productImages'
+import { getAuthenticProductImage, AUTHENTIC_DATABASE_PRODUCTS } from '../data/productImages'
+import { fetchProducts } from '../api/client'
 import { supabase } from '../lib/supabaseClient'
 
 const rawBase = (import.meta.env.VITE_API_BASE || '').trim()
-const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : 'http://localhost:5001'
+const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : (import.meta.env.PROD ? '' : 'http://localhost:5001')
 
 /**
  * Fisher-Yates shuffle to randomize an array
@@ -19,53 +20,76 @@ function shuffleArray(array) {
   return arr
 }
 
+function getInitialShowcaseProducts() {
+  if (!Array.isArray(AUTHENTIC_DATABASE_PRODUCTS)) return []
+  return AUTHENTIC_DATABASE_PRODUCTS
+    .filter((p) => {
+      const stock = Number(p.stock ?? 0)
+      const hasImg = Boolean(p.image || p.image_url)
+      return stock > 0 && hasImg
+    })
+    .map((p) => ({
+      ...p,
+      resolvedImage: getAuthenticProductImage(p.name, p.image || p.image_url)
+    }))
+    .filter((p) => Boolean(p.resolvedImage))
+}
+
 /**
  * ProductImageShowcase
  * Premium Landing Page Section displaying ONLY authentic product images
  * with automated randomized rotation, 3D gallery stage transitions,
  * and context-aware authentication navigation.
  */
-export default function ProductImageShowcase({ isMobile, authState }) {
+export default function ProductImageShowcase({ isMobile, authState, productsList }) {
   const navigate = useNavigate()
-  const [products, setProducts] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [products, setProducts] = useState(() => {
+    const initial = getInitialShowcaseProducts()
+    return initial.length > 0 ? shuffleArray(initial) : []
+  })
+  const [loading, setLoading] = useState(false)
   const [currentIndex, setCurrentIndex] = useState(0)
   const [isHovered, setIsHovered] = useState(false)
   const timerRef = useRef(null)
 
-  // 1. Fetch products from database, filter active in-stock items with authentic images, and randomize
+  // 1. Process or fetch products from database, filter active in-stock items with authentic images, and randomize
   useEffect(() => {
     let isMounted = true
+
+    function processProducts(data) {
+      if (Array.isArray(data) && data.length > 0) {
+        const validProducts = data
+          .filter((p) => {
+            const stock = Number(p.stock ?? 0)
+            const hasImg = Boolean(p.image || p.image_url)
+            return stock > 0 && hasImg
+          })
+          .map((p) => {
+            const authenticImg = getAuthenticProductImage(p.name, p.image || p.image_url)
+            return {
+              ...p,
+              resolvedImage: authenticImg
+            }
+          })
+          .filter((p) => Boolean(p.resolvedImage))
+
+        if (isMounted && validProducts.length > 0) {
+          const randomized = shuffleArray(validProducts)
+          setProducts(randomized)
+          setCurrentIndex(0)
+        }
+      }
+    }
+
+    if (productsList && Array.isArray(productsList) && productsList.length > 0) {
+      processProducts(productsList)
+      return () => { isMounted = false }
+    }
+
     async function fetchShowcaseProducts() {
       try {
-        const res = await fetch(`${API_BASE}/api/products`)
-        if (!res.ok) throw new Error('Failed to fetch products')
-        const data = await res.json()
-
-        if (Array.isArray(data) && data.length > 0) {
-          // Filter to only products that are available and have usable images
-          const validProducts = data
-            .filter((p) => {
-              const stock = Number(p.stock ?? 0)
-              const hasImg = Boolean(p.image || p.image_url)
-              return stock > 0 && hasImg
-            })
-            .map((p) => {
-              const authenticImg = getAuthenticProductImage(p.name, p.image || p.image_url)
-              return {
-                ...p,
-                resolvedImage: authenticImg
-              }
-            })
-            .filter((p) => Boolean(p.resolvedImage))
-
-          if (isMounted) {
-            // Randomize product display order
-            const randomized = shuffleArray(validProducts)
-            setProducts(randomized)
-            setCurrentIndex(0)
-          }
-        }
+        const data = await fetchProducts()
+        if (isMounted) processProducts(data)
       } catch (err) {
         console.error('Error fetching showcase products:', err)
       } finally {
@@ -77,7 +101,7 @@ export default function ProductImageShowcase({ isMobile, authState }) {
     return () => {
       isMounted = false
     }
-  }, [])
+  }, [productsList])
 
   // 2. Automated continuous rotation timer (3.8s interval)
   useEffect(() => {
@@ -131,8 +155,18 @@ export default function ProductImageShowcase({ isMobile, authState }) {
   const prevProduct = products[(currentIndex - 1 + products.length) % products.length]
   const nextProduct = products[(currentIndex + 1) % products.length]
 
-  if (loading || products.length === 0) {
-    return null
+  if (products.length === 0) {
+    return (
+      <section
+        style={{
+          position: 'relative',
+          width: '100%',
+          minHeight: isMobile ? 380 : 490,
+          contain: 'strict'
+        }}
+        aria-label="Product Image Showcase Loading"
+      />
+    )
   }
 
   return (
@@ -140,6 +174,8 @@ export default function ProductImageShowcase({ isMobile, authState }) {
       style={{
         position: 'relative',
         width: '100%',
+        minHeight: isMobile ? 380 : 490,
+        contain: 'layout',
         padding: isMobile ? '36px 16px 44px' : '56px 24px 68px',
         overflow: 'hidden',
         background: 'linear-gradient(180deg, rgba(253, 248, 240, 0.6) 0%, rgba(255, 255, 255, 0.95) 50%, rgba(248, 250, 252, 0.7) 100%)',
@@ -159,11 +195,9 @@ export default function ProductImageShowcase({ isMobile, authState }) {
         @keyframes showcaseGlowPulse {
           0%, 100% {
             opacity: 0.45;
-            transform: scale(0.96);
           }
           50% {
             opacity: 0.85;
-            transform: scale(1.08);
           }
         }
         @keyframes pedestalSheen {
@@ -191,13 +225,15 @@ export default function ProductImageShowcase({ isMobile, authState }) {
           left: '50%',
           width: isMobile ? 320 : 580,
           height: isMobile ? 320 : 440,
-          transform: 'translate(-50%, -50%)',
+          transform: 'translate(-50%, -50%) translateZ(0)',
           borderRadius: '50%',
           background: 'radial-gradient(circle, rgba(249, 115, 22, 0.12) 0%, rgba(2, 132, 199, 0.06) 45%, transparent 70%)',
           filter: 'blur(50px)',
           animation: 'showcaseGlowPulse 6s ease-in-out infinite',
           pointerEvents: 'none',
-          zIndex: 0
+          zIndex: 0,
+          contain: 'strict',
+          willChange: 'opacity'
         }}
       />
 
@@ -429,17 +465,17 @@ export default function ProductImageShowcase({ isMobile, authState }) {
                 onClick={() => setCurrentIndex(idx)}
                 type="button"
                 style={{
-                  width: isActive ? 24 : 6,
-                  height: 6,
+                  width: isActive ? 24 : 8,
+                  height: 8,
                   borderRadius: 999,
                   background: isActive
-                    ? 'linear-gradient(90deg, #ea580c 0%, #f59e0b 100%)'
-                    : 'rgba(203, 213, 225, 0.8)',
+                    ? 'linear-gradient(90deg, #c2410c 0%, #9a3412 100%)'
+                    : '#94a3b8',
                   border: 'none',
                   padding: 0,
                   cursor: 'pointer',
                   transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
-                  boxShadow: isActive ? '0 0 8px rgba(234, 88, 12, 0.4)' : 'none'
+                  boxShadow: isActive ? '0 0 8px rgba(154, 52, 18, 0.45)' : 'none'
                 }}
                 aria-label={`Slide ${idx + 1}`}
               />

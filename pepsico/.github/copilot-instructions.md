@@ -42,6 +42,7 @@
   - All notification emails are sent from backend using templates.
 
 ## Conventions
+- **Never push directly to `main`**: Always push new changes to a dedicated feature/bugfix branch and open a Pull Request (PR) against `main` for review.
 - **Never expose backend secrets to frontend.**
 - **Keep all business logic in backend; frontend only calls APIs.**
 - **Use provided SQL for DB setup and updates.**

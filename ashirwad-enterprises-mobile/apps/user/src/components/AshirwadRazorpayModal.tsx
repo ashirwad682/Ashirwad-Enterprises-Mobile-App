@@ -90,10 +90,7 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
   // Exact brand saffron matching the website
   const primaryColor = options.theme?.color || '#ff671f';
 
-  // Construct official Razorpay options JSON matching website configuration
-  const callbackUrl =
-    options.callback_url || `${API_BASE_URL}/api/payments/razorpay-callback`;
-
+  // Construct official Razorpay options JSON matching website configuration EXACTLY (modal in-page handler mode, no external redirect)
   const razorpayConfig = {
     key: options.key,
     amount: options.amount,
@@ -124,8 +121,6 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
       backdrop_color: options.theme?.backdrop_color || 'rgba(0,0,0,0.6)',
       hide_topbar: false,
     },
-    callback_url: callbackUrl,
-    redirect: true,
     retry: { enabled: false },
     config: options.config,
   };
@@ -204,6 +199,23 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
         window.ReactNativeWebView.postMessage(JSON.stringify(payload));
       }
     }
+
+    // Capture postMessage events from Razorpay iframe if dispatched
+    window.addEventListener('message', function(e) {
+      try {
+        var data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+        if (data && data.razorpay_payment_id) {
+          post({
+            event: 'SUCCESS',
+            data: {
+              razorpay_payment_id: data.razorpay_payment_id,
+              razorpay_order_id: data.razorpay_order_id || '${options.order_id}',
+              razorpay_signature: data.razorpay_signature || ''
+            }
+          });
+        }
+      } catch(_) {}
+    });
 
     function initRazorpay() {
       if (typeof window.Razorpay === 'undefined') {
@@ -343,6 +355,8 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
               onShouldStartLoadWithRequest: (request: any) => {
                 const url = request.url;
                 const lower = url.toLowerCase();
+
+                // 1. External UPI payment intent apps (PhonePe, GPay, Paytm, BHIM, Cred, etc.)
                 const isUpi =
                   lower.startsWith('upi:') ||
                   lower.startsWith('phonepe:') ||
@@ -350,31 +364,35 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
                   lower.startsWith('gpay:') ||
                   lower.startsWith('tez:') ||
                   lower.startsWith('bhim:') ||
-                  lower.startsWith('cred:');
+                  lower.startsWith('cred:') ||
+                  lower.startsWith('amazonpay:') ||
+                  lower.startsWith('whatsapp:');
 
                 if (isUpi) {
-                  Linking.canOpenURL(url)
-                    .then((supported) => {
-                      if (supported) Linking.openURL(url);
-                      else Alert.alert('UPI App Not Found', 'Please choose Card or Netbanking.');
-                    })
-                    .catch(() => {});
+                  Linking.openURL(url).catch(() => {
+                    Alert.alert('UPI App Not Found', 'Please choose Card or Netbanking.');
+                  });
                   return false;
                 }
 
-                // Intercept callback redirect if hit directly via GET
-                if (lower.includes('/razorpay-callback')) {
-                  const matchPayment = url.match(/razorpay_payment_id=([^&]+)/);
-                  const matchOrder = url.match(/razorpay_order_id=([^&]+)/);
-                  const matchSig = url.match(/razorpay_signature=([^&]+)/);
-                  if (matchPayment && matchOrder && matchSig) {
+                // 2. Fallback parameter extraction if any bank or 3DS flow navigates with payment credentials
+                if (lower.includes('razorpay_payment_id') || lower.includes('razorpay_signature')) {
+                  const matchPayment = url.match(/[?&#]razorpay_payment_id=([^&#]+)/);
+                  const matchOrder = url.match(/[?&#]razorpay_order_id=([^&#]+)/);
+                  const matchSig = url.match(/[?&#]razorpay_signature=([^&#]+)/);
+                  if (matchPayment) {
                     onSuccess({
                       razorpay_payment_id: decodeURIComponent(matchPayment[1]),
-                      razorpay_order_id: decodeURIComponent(matchOrder[1]),
-                      razorpay_signature: decodeURIComponent(matchSig[1]),
+                      razorpay_order_id: matchOrder ? decodeURIComponent(matchOrder[1]) : (options.order_id || ''),
+                      razorpay_signature: matchSig ? decodeURIComponent(matchSig[1]) : '',
                     });
                     return false;
                   }
+                }
+
+                // 3. Block attempts to navigate to unconfigured callback URLs
+                if (lower.includes('/razorpay-callback')) {
+                  return false;
                 }
 
                 return true;

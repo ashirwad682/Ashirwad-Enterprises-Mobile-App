@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  RefreshControl,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { AshirwadCard, AshirwadButton, AshirwadBadge } from '@ashirwad/ui';
@@ -18,21 +19,23 @@ export const ManagerOrdersScreen: React.FC = () => {
   const { theme } = useTheme();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const loadOrders = async () => {
+  const loadOrders = useCallback(async (forceRefresh = false) => {
     try {
-      const data = await adminApi.getAllOrders();
+      const data = await adminApi.getAllOrders(forceRefresh);
       setOrders(data);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadOrders();
-  }, []);
+  }, [loadOrders]);
 
   const handleAssign = (orderId: string) => {
     Alert.alert(
@@ -107,6 +110,15 @@ export const ManagerOrdersScreen: React.FC = () => {
           keyExtractor={(item) => item.id}
           renderItem={renderOrder}
           contentContainerStyle={styles.list}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadOrders(true);
+              }}
+            />
+          }
         />
       )}
     </View>

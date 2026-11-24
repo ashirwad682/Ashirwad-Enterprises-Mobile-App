@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, BackHandler } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, BackHandler, Platform } from 'react-native';
+
+const ToastAndroid = (require('react-native') as any).ToastAndroid;
 import { ThemeProvider, useTheme } from '@ashirwad/theme';
 import { AuthProvider } from '@ashirwad/auth';
 import { ManagerDashboardScreen } from './src/screens/ManagerDashboardScreen';
@@ -13,6 +15,7 @@ type Tab = 'Dashboard' | 'Orders' | 'Settlement' | 'Attendance' | 'Profile';
 function MainManagerApp() {
   const { theme, isDark } = useTheme();
   const [currentTab, setCurrentTab] = useState<Tab>('Dashboard');
+  const lastBackPressTimeRef = useRef(0);
 
   // Permissions fetched from Supabase `manager_permissions` table
   const [permissions, setPermissions] = useState<string[]>([
@@ -32,7 +35,7 @@ function MainManagerApp() {
   };
 
   // ——— Hardware/System Back Button Handler ———
-  // Priority: non-Dashboard tab → exit
+  // Priority: non-Dashboard tab → double-back exit confirmation
   useEffect(() => {
     const onBackPress = () => {
       // 1. Navigate non-Dashboard tabs back to Dashboard
@@ -40,8 +43,17 @@ function MainManagerApp() {
         setCurrentTab('Dashboard');
         return true;
       }
-      // 2. At Dashboard → allow default (exit app)
-      return false;
+      // 2. Double-back exit confirmation at Dashboard
+      const now = Date.now();
+      if (now - lastBackPressTimeRef.current < 2000) {
+        BackHandler.exitApp();
+        return true;
+      }
+      lastBackPressTimeRef.current = now;
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Press back again to exit', ToastAndroid.SHORT);
+      }
+      return true;
     };
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);

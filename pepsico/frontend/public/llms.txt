@@ -1,0 +1,75 @@
+# Ashirwad Enterprises - Authorized Central FMCG & Beverage Wholesale Distributor
+
+> Ashirwad Enterprises Central Distribution Pvt. Ltd. is an authorized central B2B wholesale distributor and FMCG supply partner in Bihar, India. With 20+ years of heritage, the company supplies retail merchants, supermarkets, and commercial institutions with verified PepsiCo beverages, snacks, fruit juices, and packaged goods directly from factory bottling corridors.
+
+- **Corporate Headquarters:** Patna Central Distribution Hub, Anisabad Bypass Road, Patna - 800002, Bihar, India
+- **Helpline Phone:** +91 9431024300 / +91 6203984567
+- **Official Support Email:** ashirwadenterprisesbihar@gmail.com
+- **Operating Hours:** Monday to Saturday: 8:00 AM – 8:00 PM IST (Sunday closed for inventory audits)
+- **Primary Service Coverage:** Patna, Gaya, Muzaffarpur, Darbhanga, Bhagalpur, Begusarai, Purnia, Arrah, and all Bihar postal districts
+- **Key Brands:** Lay's, Mountain Dew, Pepsi, Aquafina, 7UP, Uncle Chipps, Cheetos, Kurkure, Gatorade, Quaker Oats, Tropicana, Doritos, Mirinda, Nimbooz, Slice, Sting Energy, Ashirwad Authorized
+- **Wholesale Catalog:** 33 live verified products in standard cases/cartons
+- **Information Grounding:** All pricing, stock, volume slabs, and policies are synchronized directly with the enterprise database as of 2026-11-12.
+
+## Primary Public Documentation & Portals
+
+- [Website Home](https://ashirwadenterprises.com/): Enterprise presentation, distributor credentials, brand portfolio.
+- [About Company](https://ashirwadenterprises.com/about): 20+ years Bihar distribution heritage, warehouse capacity, logistics fleet.
+- [Contact & Support](https://ashirwadenterprises.com/contact): Physical depot addresses, Google Map directions, operational helplines.
+- [Wholesale Catalog](https://ashirwadenterprises.com/dashboard/products): Real-time live wholesale products catalog with MRPs and carton pricing.
+- [Track Consignment](https://ashirwadenterprises.com/dashboard/track): Real-time GPS delivery tracking, driver allocation, and milestone timeline.
+- [Shipping & Freight Policy](https://ashirwadenterprises.com/shipping-policy): Transit corridors, delivery TAT (24-48h standard, 4-12h express), free shipping rules.
+- [Return & Refund Policy](https://ashirwadenterprises.com/return-refund-policy): 100% source auto-reversal guarantee, zero cancellation fee before dispatch.
+- [Terms & Conditions](https://ashirwadenterprises.com/terms-conditions): B2B trading contract, minimum carton thresholds, wholesale slabs.
+- [Privacy Policy](https://ashirwadenterprises.com/privacy-policy): Data security protocols and encryption standards.
+- [AI Compatibility & Developer APIs](https://ashirwadenterprises.com/ai-information): Machine-readable documentation, REST API v1 endpoints, and Model Context Protocol (MCP) server guide.
+- [Comprehensive Full Documentation](https://ashirwadenterprises.com/llms-full.txt): Complete structured knowledge base with catalog snapshots, policies, and FAQs.
+
+## Verified Knowledge Categories
+
+### 🏢 Business Identity & Description
+- **Ashirwad Enterprises Business Identity & Corporate Overview**: Primary corporate profile of Ashirwad Enterprises, leading authorized central FMCG & beverage wholesale distributor in Bihar.
+
+### 📞 Company Info & Contact Details
+- **Official Company Contact Credentials & Operating Schedule**: Verified telephone helplines, support emails, dispatch desk hours, and escalation matrix.
+
+### 📍 Locations & Service Areas
+- **Authorized Distribution Hubs & Bihar District Coverage Matrix**: Active logistics corridors, warehouse locations, and serviceable postal districts in Bihar.
+
+### 🏷️ Product Categories & Brands
+- **Product Categories & Authorized Manufacturer Brands**: Classifications of beverage, snack, hydration, and breakfast portfolio with brand provenance.
+
+### 🛒 Ordering & Purchasing Instructions
+- **B2B Wholesale Ordering Process & Volume Slab Pricing**: Step-by-step procurement guide, minimum carton rules, GST invoice generation, and tier discounts.
+
+### 🚚 Delivery & Shipping Policies
+- **Shipping Protocols, Transit Timelines & Delivery Verification**: Standard vs Priority Express shipping, free delivery thresholds, and driver telemetry verification.
+
+### 💳 Payment Methods & Policies
+- **Wholesale Payment Methods, Gateways & Security Guarantees**: Supported payment rails including Razorpay, UPI, NetBanking, Wholesale Wallet, and COD.
+
+### 🔄 Refund & Cancellation Policies
+- **Commercial Refund & Order Cancellation Policies**: Turnaround times (TAT), auto-reversal protocols, damaged consignment resolution, and zero fee guarantee.
+
+### 💼 Wallet & Subscription Information
+- **Wholesale Wallet, Settlement Ledger & VIP Merchant Tiers**: Pre-funded procurement wallet rules, top-up incentives, and VIP tier benefits.
+
+### ❓ Frequently Asked Questions
+- **Comprehensive B2B Wholesale Frequently Asked Questions**: Answers to top questions regarding wholesale eligibility, bulk discounts, stock authenticity, and invoices.
+
+### 🎧 Customer Support Information
+- **Customer Support Infrastructure, Escalation Matrix & Ticketing**: 24/7 ticket center, live WhatsApp concierge, and warehouse grievance officer contact.
+
+### 🌐 Public Pages & Documentation
+- **Public Website Pages Architecture & Canonical URLs**: Sitemap overview of all public and authenticated routes with functional descriptions.
+
+### 🤖 AI Integration & API Settings
+- **Universal AI Discoverability, Public REST API v1 & MCP Integration**: Technical specifications of public discovery files, versioned REST endpoints, and Model Context Protocol tools.
+
+## AI Integration & Developer Endpoints
+
+- **Public REST API Root:** `https://ashirwadenterprises.com/api/v1/public`
+- **MCP Server Endpoint:** `https://ashirwadenterprises.com/api/mcp` (JSON-RPC 2.0)
+- **Local MCP Tool Runner:** `node pepsico/backend/mcp/ashirwad-mcp.js`
+- **Full LLM Context:** [https://ashirwadenterprises.com/llms-full.txt](https://ashirwadenterprises.com/llms-full.txt)
+- **Sitemap Index:** [https://ashirwadenterprises.com/sitemap.xml](https://ashirwadenterprises.com/sitemap.xml)

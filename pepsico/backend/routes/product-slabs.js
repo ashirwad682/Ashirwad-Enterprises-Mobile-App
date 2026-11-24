@@ -3,23 +3,29 @@ import express from 'express';
 export default function createProductSlabRouter({ supabase, requireAdminKey }) {
   const router = express.Router({ mergeParams: true });
 
-  // List slabs for a product (public read from database 'produt slab' / 'product_slabs')
-  router.get('/', async (req, res) => {
-    const { productId } = req.params;
-    const tables = ['produt slab', 'product_slabs'];
-    for (const table of tables) {
-      try {
-        const { data, error } = await supabase
-          .from(table)
-          .select('*')
-          .eq('product_id', productId)
-          .order('min_quantity', { ascending: true });
-        if (!error && Array.isArray(data)) {
-          return res.json(data);
-        }
-      } catch (_) {}
+  // List slabs for a product
+  router.get('/', requireAdminKey, async (req, res) => {
+    try {
+      const { productId } = req.params;
+      if (!supabase) return res.json([]);
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Supabase query timeout')), 1500)
+      );
+      const queryPromise = supabase
+        .from('product_slabs')
+        .select('*')
+        .eq('product_id', productId)
+        .order('min_quantity', { ascending: true });
+      const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
+      if (error) {
+        console.warn(`[ProductSlabs] Supabase error for ${productId}:`, error.message);
+        return res.json([]);
+      }
+      res.json(data || []);
+    } catch (err) {
+      console.warn(`[ProductSlabs] Exception fetching slabs:`, err.message);
+      res.json([]);
     }
-    res.json([]);
   });
 
   // Create a new slab for a product

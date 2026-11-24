@@ -957,7 +957,7 @@ export default function DeliveryPartnersTab() {
                 top: 0,
                 right: 0,
                 bottom: 0,
-                width: 'min(100vw, 560px)',
+                width: 'min(100%, 560px)',
                 background: '#f8fafc',
                 boxShadow: '-20px 0 60px rgba(15, 23, 42, 0.18)',
                 zIndex: 1001,

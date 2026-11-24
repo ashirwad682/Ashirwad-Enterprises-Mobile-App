@@ -1023,7 +1023,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       style={[
         styles.container,
         {
-          backgroundColor: isDark ? SLATE_DARK : '#F6F8FC',
+          backgroundColor: 'transparent',
           opacity: screenFadeAnim,
           transform: [{ translateY: screenSlideAnim }],
         },

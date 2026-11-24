@@ -41,7 +41,6 @@ export const dashboardTranslations = {
       securityGroup: 'SECURITY',
       security: 'Security & Login',
       sessions: 'Active Sessions',
-      privacy: 'Privacy & Data',
       commGroup: 'COMMUNICATION',
       notifications: 'Notifications',
       email: 'Email Preferences',
@@ -52,7 +51,6 @@ export const dashboardTranslations = {
       appGroup: 'APPLICATION',
       appPrefs: 'App Preferences',
       connectedAccounts: 'Connected Accounts',
-      apiDeveloper: 'API & Developer Access',
       support: 'Support & System',
       dangerGroup: 'DANGER ZONE',
       dangerZone: 'Account Management'
@@ -128,7 +126,6 @@ export const dashboardTranslations = {
       securityGroup: 'सुरक्षा (SECURITY)',
       security: 'सुरक्षा एवं पासवर्ड लॉगिन',
       sessions: 'सक्रिय डिवाइसेस (Sessions)',
-      privacy: 'गोपनीयता एवं डेटा सुरक्षा',
       commGroup: 'संचार माध्यम (COMMUNICATION)',
       notifications: 'सूचना प्राथमिकताएं',
       email: 'ईमेल प्राथमिकताएं',
@@ -139,7 +136,6 @@ export const dashboardTranslations = {
       appGroup: 'एप्लिकेशन सेटिंग्स (APPLICATION)',
       appPrefs: 'ऐप प्राथमिकताएं (थीम / भाषा)',
       connectedAccounts: 'लिंक किए गए खाते',
-      apiDeveloper: 'एपीआई एवं डेवलपर एक्सेस',
       support: 'सहायता एवं सिस्टम स्थिति',
       dangerGroup: 'सुरक्षा क्षेत्र (DANGER ZONE)',
       dangerZone: 'खाता प्रबंधन एवं निष्क्रियता'

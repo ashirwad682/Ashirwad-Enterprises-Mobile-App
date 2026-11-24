@@ -66,25 +66,6 @@ export const DeliveryLoginScreen: React.FC<{
     }
   };
 
-  const handleQuickDemoLogin = async (demoEmail: string) => {
-    setEmail(demoEmail);
-    setPassword('123456');
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await deliveryApi.login(demoEmail, '123456');
-      if (res.success && res.deliveryPartner) {
-        onLoginSuccess(res.deliveryPartner);
-      } else {
-        setError(res.error || 'Login failed');
-      }
-    } catch (err: any) {
-      setError(err?.message || 'Login error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleForgotPassword = async () => {
     if (!forgotEmail.trim()) {
       setForgotStatus({ type: 'error', message: 'Enter your registered email address.' });
@@ -196,35 +177,6 @@ export const DeliveryLoginScreen: React.FC<{
               <Text style={styles.loginBtnText}>Sign In to Dashboard ➔</Text>
             )}
           </TouchableOpacity>
-
-          {/* Quick Demo Simulation Section */}
-          <View style={styles.demoSection}>
-            <Text style={styles.demoTitle}>— Live Simulation Quick Login —</Text>
-            <Text style={styles.demoHint}>Tap below to simulate as an active delivery partner:</Text>
-            <View style={styles.demoPills}>
-              <TouchableOpacity
-                style={styles.demoPill}
-                onPress={() => handleQuickDemoLogin('pathak@gmail.com')}
-              >
-                <Text style={styles.demoPillIcon}>🛵</Text>
-                <View>
-                  <Text style={styles.demoPillName}>Pathak (Patna Urban)</Text>
-                  <Text style={styles.demoPillId}>DP-1766754785008-1203 • Active</Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.demoPill}
-                onPress={() => handleQuickDemoLogin('wowame6096@bocably.com')}
-              >
-                <Text style={styles.demoPillIcon}>🛵</Text>
-                <View>
-                  <Text style={styles.demoPillName}>Partner A (Patna City)</Text>
-                  <Text style={styles.demoPillId}>DP-1772357383039-6724 • Active</Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-          </View>
         </View>
 
         {/* Forgot Password Modal */}
@@ -450,54 +402,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '800',
-  },
-  demoSection: {
-    marginTop: 24,
-    paddingTop: 18,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-  },
-  demoTitle: {
-    textAlign: 'center',
-    fontSize: 12,
-    fontWeight: '700',
-    color: BrandColors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 4,
-  },
-  demoHint: {
-    textAlign: 'center',
-    fontSize: 12,
-    color: BrandColors.textSecondary,
-    marginBottom: 12,
-  },
-  demoPills: {
-    gap: 8,
-  },
-  demoPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF7ED',
-    borderWidth: 1,
-    borderColor: '#FED7AA',
-    borderRadius: 12,
-    padding: 12,
-  },
-  demoPillIcon: {
-    fontSize: 22,
-    marginRight: 12,
-  },
-  demoPillName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#9A3412',
-  },
-  demoPillId: {
-    fontSize: 11,
-    color: '#C2410C',
-    fontWeight: '500',
-    marginTop: 2,
   },
   modalOverlay: {
     position: 'absolute',

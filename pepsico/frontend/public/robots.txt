@@ -1,0 +1,62 @@
+# Robots.txt for Ashirwad Enterprises Central Distribution
+# Universal AI Discoverability & Crawler Policy
+
+User-agent: *
+Allow: /
+Allow: /about
+Allow: /contact
+Allow: /dashboard/products
+Allow: /shipping-policy
+Allow: /return-refund-policy
+Allow: /privacy-policy
+Allow: /terms-conditions
+Allow: /ai-information
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /sitemap.xml
+Allow: /api/v1/public/
+
+# Protect authenticated and private administrative routes
+Disallow: /admin
+Disallow: /manager
+Disallow: /dashboard/orders
+Disallow: /dashboard/wallet
+Disallow: /dashboard/profile
+Disallow: /dashboard/settings
+Disallow: /api/admin/
+Disallow: /api/manager/
+
+# AI Bots Explicit Permissions
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Anthropic-AI
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: cohere-ai
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: Meta-ExternalAgent
+Allow: /
+
+# Sitemap & LLM Discovery References
+Sitemap: https://ashirwadenterprises.com/sitemap.xml
+# LLMs Text Standard Reference: https://ashirwadenterprises.com/llms.txt

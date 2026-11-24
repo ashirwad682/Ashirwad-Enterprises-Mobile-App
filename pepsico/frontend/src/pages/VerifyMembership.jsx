@@ -164,8 +164,9 @@ export default function VerifyMembership() {
       className="verify-page-wrapper"
       style={{
         minHeight: '100vh',
-        width: '100vw',
-        background: 'linear-gradient(135deg, #fdfbf7 0%, #fbf5ea 50%, #f6efe2 100%)',
+        width: '100%',
+        maxWidth: '100%',
+        background: 'transparent',
         padding: '36px 16px 70px',
         display: 'flex',
         flexDirection: 'column',

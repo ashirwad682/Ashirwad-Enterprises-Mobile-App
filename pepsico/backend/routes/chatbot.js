@@ -1,16 +1,67 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { COMPANY_PROFILE, WEBSITE_PAGES, SETTINGS_SECTIONS, POLICIES, FAQS } from '../lib/knowledgeBase.js';
 import { detectIntents, matchSettingsSection, retrieveKnowledge, computeConfidenceScore, generateSmartFollowUps, tokenize } from '../lib/ragEngine.js';
+import { sendOtpEmail } from '../lib/emailer.js';
+import { getFestivalContext, getFestiveGreetingPrefix, checkFestivalQueryStatus } from '../lib/festivalEngine.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const historyFilePath = path.join(__dirname, '../data/premium_history.json');
-const queriesLogFilePath = path.join(__dirname, '../data/chatbot_queries.json');
-const feedbackLogFilePath = path.join(__dirname, '../data/user_feedback.json');
-const conversationsFilePath = path.join(__dirname, '../data/chatbot_conversations.json');
+
+const defaultDataDir = path.join(__dirname, '../data');
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const dataDir = isServerless ? '/tmp' : defaultDataDir;
+
+function getDataFilePath(filename) {
+  const targetPath = path.join(dataDir, filename);
+  if (isServerless && !fs.existsSync(targetPath)) {
+    const srcPath = path.join(defaultDataDir, filename);
+    if (fs.existsSync(srcPath)) {
+      try {
+        fs.copyFileSync(srcPath, targetPath);
+      } catch (_) {}
+    }
+  }
+  return targetPath;
+}
+
+const historyFilePath = getDataFilePath('premium_history.json');
+const queriesLogFilePath = getDataFilePath('chatbot_queries.json');
+const feedbackLogFilePath = getDataFilePath('user_feedback.json');
+const conversationsFilePath = getDataFilePath('chatbot_conversations.json');
+const guestSessionsFilePath = getDataFilePath('chatbot_guest_sessions.json');
+
+// In-Memory Secure Stores for Verified Guests
+const guestOtpStore = new Map(); // email -> { name, phone, email, otp, expiresAt, attempts }
+const guestSessionStore = new Map(); // token -> { token, guestId, name, phone, email, isGuest, verifiedAt, expiresAt }
+
+function loadGuestSessions() {
+  try {
+    if (fs.existsSync(guestSessionsFilePath)) {
+      const data = JSON.parse(fs.readFileSync(guestSessionsFilePath, 'utf8'));
+      if (Array.isArray(data)) {
+        const now = Date.now();
+        for (const item of data) {
+          if (item?.token && item?.expiresAt > now) {
+            guestSessionStore.set(item.token, item);
+          }
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+function saveGuestSessions() {
+  try {
+    const list = Array.from(guestSessionStore.values()).filter(s => s.expiresAt > Date.now());
+    fs.writeFileSync(guestSessionsFilePath, JSON.stringify(list, null, 2), 'utf8');
+  } catch (_) {}
+}
+
+loadGuestSessions();
 
 function getActiveSubscription(uid) {
   try {
@@ -104,6 +155,14 @@ export function replaceBrandWithTitle(text, title = 'Authorized Distributor') {
   const cleanTitle = rawTitle.replace(/pepsico\s*/gi, '').trim() || 'Distributor';
   const upperTitle = cleanTitle.toUpperCase();
   return text
+    .replace(/Authorized\s+PepsiCo\s+Central\s+Hub/gi, 'Authorized Distribution Hub')
+    .replace(/Authorized\s+PepsiCo\s+Central\s+Distributor/gi, cleanTitle)
+    .replace(/Authorized\s+PepsiCo\s+Distributor/gi, cleanTitle)
+    .replace(/Authorized\s+PepsiCo\s+Wholesaler/gi, cleanTitle)
+    .replace(/Authorized\s+PepsiCo/gi, cleanTitle)
+    .replace(/Official\s+PepsiCo/gi, `Official ${cleanTitle}`)
+    .replace(/PepsiCo\s+Central\s+Hub/gi, 'Central Distribution Hub')
+    .replace(/PepsiCo\s+Central\s+Distributor/gi, cleanTitle)
     .replace(/live\s+PepsiCo\s+wholesale\s+SKUs/gi, `live ${cleanTitle} wholesale SKUs`)
     .replace(/PepsiCo\s+wholesale\s+SKUs/gi, `${cleanTitle} wholesale SKUs`)
     .replace(/live\s+PepsiCo\s+SKUs/gi, `live ${cleanTitle} SKUs`)
@@ -114,18 +173,14 @@ export function replaceBrandWithTitle(text, title = 'Authorized Distributor') {
     .replace(/PepsiCo\s+B2B\s+Annual\s+VIP\s+Partner/gi, `${cleanTitle} B2B Annual VIP Partner`)
     .replace(/PepsiCo\s+B2B\s+Premium/gi, `${cleanTitle} B2B Premium`)
     .replace(/PepsiCo\s+B2B/gi, `${cleanTitle} B2B`)
-    .replace(/Authorized\s+PepsiCo\s+Central\s+Distributor/gi, cleanTitle)
-    .replace(/Authorized\s+PepsiCo\s+Distributor/gi, cleanTitle)
-    .replace(/Authorized\s+PepsiCo\s+Wholesaler/gi, cleanTitle)
-    .replace(/Authorized\s+PepsiCo/gi, cleanTitle)
-    .replace(/Official\s+PepsiCo/gi, `Official ${cleanTitle}`)
-    .replace(/PepsiCo\s+Partner/gi, `${cleanTitle} Partner`)
-    .replace(/PepsiCo\s+Central\s+Distributor/gi, cleanTitle)
     .replace(/PepsiCo\s+Priority\s+Express/gi, `Priority Express`)
+    .replace(/PepsiCo\s+snacks/gi, 'wholesale snacks')
+    .replace(/PepsiCo\s+beverages/gi, 'wholesale beverages')
+    .replace(/PepsiCo\s+Partner/gi, `${cleanTitle} Partner`)
     .replace(/PepsiCo\s+Item/gi, `${cleanTitle} Item`)
-    .replace(/\bPepsiCo\b/gi, cleanTitle)
-    .replace(/\bpepsico\b/gi, cleanTitle)
-    .replace(/\bpepeici\b/gi, cleanTitle);
+    .replace(/\bPepsiCo\b/gi, 'Ashirwad Enterprises')
+    .replace(/\bpepsico\b/gi, 'Ashirwad Enterprises')
+    .replace(/\bpepeici\b/gi, 'Ashirwad Enterprises');
 }
 
 export default function createChatbotRouter({ supabase, supabaseAdmin }) {
@@ -175,7 +230,7 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
       mrp: Number(p.mrp || p.price || 0),
       stock: Number(p.stock || 0),
       image_url: p.image_url || '',
-      pack: parsedMeta.sku || p.unit || (p.name.match(/\b\d+\s*(?:ml|l|g|kg|pcs|pkts)\b/i)?.[0]) || 'Standard Pack',
+      pack: parsedMeta.sku || p.unit || (p.name ? p.name.match(/\b\d+\s*(?:ml|l|g|kg|pcs|pkts)\b/i)?.[0] : null) || 'Standard Pack',
       description: typeof parsedMeta.description === 'string' ? parsedMeta.description : (p.description || ''),
       slabs: productActiveSlabs,
       status: isComingSoon ? 'coming_soon' : (Number(p.stock || 0) <= 0 ? 'out_of_stock' : 'available'),
@@ -184,6 +239,42 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
       early_access: Boolean(parsedMeta.early_access || isComingSoon),
       metadata: parsedMeta
     };
+  };
+
+  // In-Memory Cache for Supabase Egress Protection (60s TTL)
+  let catalogCache = {
+    products: null,
+    slabs: null,
+    offers: null,
+    branding: null,
+    timestamp: 0
+  };
+
+  const getCachedCatalog = async () => {
+    const now = Date.now();
+    if (catalogCache.products && (now - catalogCache.timestamp < 60000)) {
+      return catalogCache;
+    }
+
+    try {
+      const [productsRes, slabsRes, offersRes, brandingRes] = await Promise.all([
+        db.from('products').select('id, name, category, price, mrp, stock, image_url, unit, description, status, is_active').eq('is_active', true),
+        db.from('product_slabs').select('id, product_id, min_quantity, discount_type, discount_value, start_date, end_date'),
+        db.from('offers').select('id, title, code, discount_percentage, discount_amount, description, is_active').eq('is_active', true),
+        db.from('app_settings').select('key, value').in('key', ['admin_profile', 'distributor_title'])
+      ]);
+
+      catalogCache = {
+        products: productsRes?.data || catalogCache.products || [],
+        slabs: slabsRes?.data || catalogCache.slabs || [],
+        offers: offersRes?.data || catalogCache.offers || [],
+        branding: brandingRes?.data || catalogCache.branding || [],
+        timestamp: now
+      };
+    } catch (err) {
+      console.warn('[Chatbot Cache] Supabase fetch fallback to existing cache:', err?.message || err);
+    }
+    return catalogCache;
   };
 
   // 1. Company Info Endpoint
@@ -200,6 +291,131 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
     });
   });
 
+  // 2.1 Guest Verification: Send OTP Endpoint
+  router.post('/guest/send-otp', async (req, res) => {
+    try {
+      const { name, phone, email } = req.body;
+      const cleanName = String(name || '').trim();
+      const cleanPhone = String(phone || '').replace(/[^0-9]/g, '').slice(-10);
+      const cleanEmail = String(email || '').trim().toLowerCase();
+
+      if (!cleanName || cleanName.length < 2) {
+        return res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
+      }
+      if (!cleanPhone || cleanPhone.length !== 10) {
+        return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+      }
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+      }
+
+      const otp = Math.floor(100000 + Math.random() * 900000).toString();
+      const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
+
+      guestOtpStore.set(cleanEmail, {
+        name: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
+        otp,
+        expiresAt,
+        attempts: 0
+      });
+
+      let sent = false;
+      try {
+        sent = await sendOtpEmail(cleanEmail, otp);
+        if (sent) {
+          console.log(`✅ [Chatbot Guest OTP] Sent verification code to ${cleanEmail}`);
+        } else {
+          console.warn(`⚠️ [Chatbot Guest OTP] Emailer returned false for ${cleanEmail}`);
+        }
+      } catch (emailErr) {
+        console.error('❌ [Chatbot Guest OTP] Failed to send email:', emailErr?.message || emailErr);
+      }
+
+      const resPayload = {
+        success: true,
+        message: `A 6-digit verification code has been sent to ${cleanEmail}. Please enter the code to begin chatting.`,
+        email: cleanEmail
+      };
+
+      if (process.env.NODE_ENV !== 'production' || !sent) {
+        resPayload.devOtp = otp;
+        console.log(`🔑 [DEV CHATBOT GUEST OTP] ${cleanEmail} -> ${otp}`);
+      }
+
+      return res.json(resPayload);
+    } catch (err) {
+      console.error('Guest send OTP error:', err);
+      return res.status(500).json({ error: 'Failed to generate verification OTP: ' + err.message });
+    }
+  });
+
+  // 2.2 Guest Verification: Verify OTP & Activate Session Endpoint
+  router.post('/guest/verify-otp', async (req, res) => {
+    try {
+      const { email, otp } = req.body;
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      const cleanOtp = String(otp || '').trim();
+
+      if (!cleanEmail || !cleanOtp) {
+        return res.status(400).json({ error: 'Email and 6-digit verification code are required.' });
+      }
+
+      const record = guestOtpStore.get(cleanEmail);
+      if (!record) {
+        return res.status(400).json({ error: 'No pending verification found for this email. Please request a new verification code.' });
+      }
+
+      if (Date.now() > record.expiresAt) {
+        guestOtpStore.delete(cleanEmail);
+        return res.status(400).json({ error: 'Verification code has expired. Please request a new code.' });
+      }
+
+      if (record.attempts >= 5) {
+        guestOtpStore.delete(cleanEmail);
+        return res.status(400).json({ error: 'Too many incorrect attempts. Please request a new verification code.' });
+      }
+
+      if (record.otp !== cleanOtp) {
+        record.attempts++;
+        return res.status(400).json({ error: 'Invalid verification code. Please check and try again.' });
+      }
+
+      // Successful verification
+      guestOtpStore.delete(cleanEmail);
+      const guestId = `GST-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const token = `gst_tok_${Date.now()}_${crypto.randomBytes(16).toString('hex')}`;
+      const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000; // 7 days
+
+      const guestSession = {
+        token,
+        guestId,
+        name: record.name,
+        phone: record.phone,
+        email: record.email,
+        isGuest: true,
+        verifiedAt: new Date().toISOString(),
+        expiresAt
+      };
+
+      guestSessionStore.set(token, guestSession);
+      saveGuestSessions();
+
+      return res.json({
+        success: true,
+        message: 'Email verified successfully! Welcome to Ashirwad AI Concierge.',
+        guest: guestSession,
+        guestToken: token,
+        token
+      });
+    } catch (err) {
+      console.error('Guest verify OTP error:', err);
+      return res.status(500).json({ error: 'Failed to verify code: ' + err.message });
+    }
+  });
+
   // 3. Chatbot Core Message Engine (Enhanced with Levels 1, 2, and 3 AI Engine)
   router.post('/message', async (req, res) => {
     try {
@@ -209,15 +425,64 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
         user = {},
         cart = {},
         userId: directUserId,
-        distributorTitle: passedDistributorTitle
+        distributorTitle: passedDistributorTitle,
+        isGuest: clientPassedIsGuest,
+        guestToken: clientPassedGuestToken
       } = req.body;
 
+      // Guest Verification & Identity Resolution
+      const reqIsGuest = Boolean(clientPassedIsGuest || clientPassedGuestToken || req.body.guest?.isGuest || user?.isGuest);
+      const guestToken = clientPassedGuestToken || req.body.guest?.token || req.body.guest?.guestToken || user?.guestToken || req.headers['x-guest-token'];
+
+      let isGuest = false;
+      let verifiedGuest = null;
+
+      if (reqIsGuest || guestToken) {
+        if (guestToken && guestSessionStore.has(guestToken)) {
+          const session = guestSessionStore.get(guestToken);
+          if (Date.now() < session.expiresAt) {
+            verifiedGuest = session;
+            isGuest = true;
+          } else {
+            guestSessionStore.delete(guestToken);
+            saveGuestSessions();
+          }
+        }
+
+        // Fallback for valid token format if server restarted and memory cache cleared
+        if (!verifiedGuest && guestToken && String(guestToken).startsWith('gst_tok_')) {
+          const parts = String(guestToken).split('_');
+          const ts = Number(parts[2]);
+          if (!isNaN(ts) && (Date.now() - ts < 7 * 24 * 60 * 60 * 1000)) {
+            verifiedGuest = {
+              token: guestToken,
+              guestId: user?.id || `GST-${ts}`,
+              name: user?.name || user?.full_name || 'Guest Visitor',
+              phone: user?.phone || '',
+              email: user?.email || '',
+              isGuest: true,
+              expiresAt: ts + 7 * 24 * 60 * 60 * 1000
+            };
+            isGuest = true;
+            guestSessionStore.set(guestToken, verifiedGuest);
+          }
+        }
+
+        if (!verifiedGuest) {
+          return res.status(401).json({
+            error: 'Guest email verification is required to chat. Please request an OTP verification code.',
+            requiresOtpVerification: true
+          });
+        }
+      }
+
       const userText = String(message || '').trim();
-      const rawUserId = user.id || directUserId || req.body.userId || user.user_id || null;
-      const userEmail = user.email || null;
-      const userRole = String(user.role || 'user').toLowerCase();
-      const clientPassedWallet = (user.wallet_balance !== undefined && user.wallet_balance !== null && !isNaN(Number(user.wallet_balance))) ? Number(user.wallet_balance) : null;
-      const userName = user.full_name || user.name || (userEmail ? userEmail.split('@')[0] : 'Valued Wholesale Partner');
+      const rawUserId = isGuest ? null : (user.id || directUserId || req.body.userId || user.user_id || null);
+      const userEmail = isGuest ? (verifiedGuest.email || null) : (user.email || null);
+      const userRole = isGuest ? 'guest' : String(user.role || 'user').toLowerCase();
+      const clientPassedWallet = (!isGuest && user.wallet_balance !== undefined && user.wallet_balance !== null && !isNaN(Number(user.wallet_balance))) ? Number(user.wallet_balance) : null;
+      const userName = isGuest ? (verifiedGuest.name || 'Guest Visitor') : (user.full_name || user.name || (userEmail ? userEmail.split('@')[0] : 'Valued Wholesale Partner'));
+      let cleanUserName = String(userName || 'Guest Visitor').replace(/ \[PREMIUM(:\d+)?\]/gi, '').trim();
 
       if (!userText) {
         return res.status(400).json({ error: 'Message cannot be empty' });
@@ -227,7 +492,7 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
       const detectedIntentsList = detectIntents(userText);
       const primaryIntent = detectedIntentsList[0] || 'general';
       const retrievedDocs = retrieveKnowledge(userText, 5);
-      const matchedSetting = matchSettingsSection(userText);
+      let matchedSetting = matchSettingsSection(userText);
 
       // Construct verified source citations
       const sources = [];
@@ -269,17 +534,16 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
         });
       }
 
-      // Fetch live catalog, volume slabs, offers, and branding from database
-      const [productsRes, slabsRes, offersRes, brandingRes] = await Promise.all([
-        db.from('products').select('*').eq('is_active', true),
-        db.from('product_slabs').select('*'),
-        db.from('offers').select('*').eq('is_active', true),
-        db.from('app_settings').select('key, value').in('key', ['admin_profile', 'distributor_title'])
-      ]);
+      // Fetch live catalog, volume slabs, offers, and branding from cache or database (Saves Supabase egress)
+      const cachedCatalog = await getCachedCatalog();
+      const rawProducts = cachedCatalog.products || [];
+      const slabsData = cachedCatalog.slabs || [];
+      const offersData = cachedCatalog.offers || [];
+      const brandingData = cachedCatalog.branding || [];
 
       let resolvedDistributorTitle = passedDistributorTitle || '';
-      if (!resolvedDistributorTitle && brandingRes?.data) {
-        const titleRow = brandingRes.data.find(r => r.key === 'distributor_title');
+      if (!resolvedDistributorTitle && brandingData) {
+        const titleRow = brandingData.find(r => r.key === 'distributor_title');
         if (titleRow?.value) {
           resolvedDistributorTitle = typeof titleRow.value === 'string' ? titleRow.value : (titleRow.value.title || titleRow.value);
         }
@@ -301,15 +565,14 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
       }
       resolvedDistributorTitle = String(resolvedDistributorTitle).replace(/^["'“”‘’\\]+|["'“”‘’\\]+$/g, '').replace(/pepsico\s*/gi, '').trim() || 'Distributor';
 
-      const rawProducts = productsRes.data || [];
       const now = new Date();
-      const allSlabs = (slabsRes.data || []).filter(s => {
+      const allSlabs = slabsData.filter(s => {
         const hasStarted = !s.start_date || new Date(s.start_date) <= now;
         const hasNotExpired = !s.end_date || new Date(s.end_date) >= now;
         return hasStarted && hasNotExpired;
       }).sort((a, b) => Number(a.min_quantity || 0) - Number(b.min_quantity || 0));
 
-      const activeOffers = (offersRes.data || []).map(o => ({
+      const activeOffers = offersData.map(o => ({
         id: o.id,
         title: o.title || o.name || 'Special Discount',
         code: o.code || '',
@@ -339,7 +602,9 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
       const isDeliveryPartnerQuery = /del(?:i|e)?v?er(?:y)?\s*(?:part(?:ner)?|driver|boy|agent|person|assigned|detil|detail)|driver|delery|delivry|delivery\s*partner|delivery\s*boy|rider|who\s*is\s*delivering|contact\s*driver|contact\s*partner|assigned\s*driver|assigned\s*partner|partner\s*assied|part\s*assied/i.test(lower);
       const isNewOrderQuery = lower.includes('place the new order') || lower.includes('place new order') || lower.includes('place an order') || lower.includes('place order') || lower.includes('new order') || lower.includes('order now') || lower.includes('how to order') || lower.includes('buy new') || lower.includes('want to order') || lower.includes('order item') || lower.includes('order product') || lower.includes('book order') || lower.includes('fresh order') || lower.includes('buy product') || lower.includes('buy item') || lower.includes('order catalog') || lower.includes('start order') || lower.includes('make order') || lower.includes('purchase order') || lower.includes('buy') || lower.includes('shop');
       const isContactOrOfficeQuery = /contact|contect|contactc|office|address|location|headquarters|head\s*office|phone|helpline|support\s*number|mobile\s*number|email|reach\s*us|call\s*us|desk/i.test(lower) && !matchedSetting;
+      const isCompanyQuery = /(?:tell\s*me\s*about|what\s*is|about|details?\s*of|who\s*is|who\s*are\s*you)\s*(?:your\s*company|the\s*company|this\s*company|company|business|ashirwad|ashirwad\s*enterprises)|(?:about\s*us|company\s*profile|company\s*overview|company\s*details|about\s*the\s*business)/i.test(lower) || lower === 'about' || lower === 'about company' || lower === 'about us' || lower === 'company';
       const isOptOutQuery = /dont\s*want|don't\s*want|no\s*(?:premium|primum|primium|upgrade|vip)|not\s*(?:upgrading|interested|want)|cancel\s*upgrade|stay\s*standard|dont\s*what\s*to/i.test(lower);
+      const isQrQuery = /\b(qr|q\.r)\b|vip\s*pass|membership\s*pass|accreditation|certificate.*qr|scannable\s*qr|show.*(qr|pass|card)/i.test(lower);
       const isPremiumQuery = !isOptOutQuery && !isPremiumCancellationQuery && !isExplainCancelPolicyQuery && /premium|primum|primium|vip|membership|member\s*ship|upgrade|upgare|upgrad|subscribe.*premium|become.*vip|vip.*pass|vip.*qr|premium.*qr|certificate.*qr|vip.*certificate/i.test(lower);
       const isProfileQuery = !isPremiumQuery && !isPremiumCancellationQuery && !isExplainCancelPolicyQuery && /my\s*profile|profile\s*detil|profile\s*detail|account\s*detil|account\s*detail|account\s*status|accout\s*staus|account\s*staus|accout\s*status|my\s*account|who\s*am\s*i|my\s*details|user\s*profile|account\s*standing/i.test(lower) && !matchedSetting;
       const isWalletQuery = !isProfileQuery && !isPremiumQuery && !isPremiumCancellationQuery && /wallet|balance|paisa|rupee|my\s*balance|wallet\s*balance|add\s*money|wallet\s*amount/i.test(lower) && !matchedSetting;
@@ -347,12 +612,76 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
       const isInvoiceQuery = !isRefundPolicyQuery && !isCancellationQuery && !isGeneralPolicyQuery && !isPremiumQuery && !isPremiumCancellationQuery && /invoice|incoive|tax\s*invoice|bill|receipt|download\s*invoice|show\s*invoice|order\s*bill|get\s*invoice/i.test(lower);
       const isPremiumFeaturesOnlyQuery = /^(?:show\s*)?(?:primum|premium|primium|vip)\s*feature[s]?$|features?\s*of\s*(?:premium|primum|primium|vip)|what\s*are\s*(?:the\s*)?(?:features|benefits)\s*of\s*(?:premium|primum|primium|vip)|benefits\s*of\s*(?:premium|primum|primium|vip)/i.test(lower.trim());
 
+      const isPaymentQuery = /payment\s*(?:mode|method|option|type|gateway|process)|how\s*to\s*pay|pay\s*online|cash\s*on\s*delivery|cod|upi|razorpay|netbanking|card\s*payment|payment\s*available/i.test(lower);
+      const isDeliveryTimingQuery = !lower.includes('order') && (lower.includes('how long') || lower.includes('delivery time') || lower.includes('when will') || lower.includes('delivery take') || lower.includes('delivery duration') || lower.includes('delivery schedule'));
+      const isMOQQuery = /minimum\s*order|min\s*order|moq|minimum\s*quantity|minimum\s*purchase|least\s*order|smallest\s*order/i.test(lower);
+      const isRegistrationQuery = !matchedSetting && /how\s*to\s*register|new\s*registration|create\s*account|signup|sign\s*up|join|become\s*(?:a\s*)?partner|dealer\s*registration/i.test(lower);
+      const isKYCQuery = !matchedSetting && /kyc|verification\s*document|aadhaar|pan\s*card|gst\s*certificate|verify\s*account|document\s*upload|verify\s*kyc/i.test(lower);
+
       const orderTokenMatch = lower.match(/(?:order\s*(?:id|#|no\.?)?\s*[:\-]?\s*)?([0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?|sd-[a-z0-9-]+|pd-[a-z0-9-]+|ex-[a-z0-9-]+|ord-[a-z0-9-]+|[#$]+[a-z0-9-]+)/i);
-      const isExplicitOrderQuery = Boolean(orderTokenMatch) || /order\s*detail|order\s*detil|my\s*order|track\s*order|track\s*my|where\s*is\s*my\s*order|delivery\s*status|order\s*status|latest\s*order|last\s*order|past\s*order/i.test(lower);
+      const isExplicitOrderQuery = Boolean(orderTokenMatch) || /order\s*detail|order\s*detil|my\s*order|track\s*order|track\s*my|where\s*is\s*my\s*order|delivery\s*status|order\s*status|latest\s*order|last\s*order|past\s*order|recent\s*order/i.test(lower);
       const isOrderQuery = !isNewOrderQuery && !isContactOrOfficeQuery && !isProfileQuery && !isGeneralPolicyQuery && !isInvoiceQuery && !isPremiumQuery && !isPremiumCancellationQuery && (isPurchaseReportQuery || isAllOrdersQuery || isCancellationQuery || isDeliveryPartnerQuery || isExplicitOrderQuery);
 
+      const isDateQuery = /\b(?:today(?:'s)?\s*date|date\s*today|what\s*(?:is\s*)?(?:the\s*)?date|current\s*date|today\s*day|what\s*day\s*is\s*it|current\s*time|what\s*time\s*is\s*it|aaj\s*(?:ka\s*)?tarikh|tarikh)\b/i.test(lower);
+      const isStockCheckQuery = /\b(?:check\s*stock|stock\s*(?:status|check|availability|available|levels?)|how\s*much\s*stock|is\s*(?:it|anything)\s*in\s*stock|item\s*stock|product\s*stock)\b/i.test(lower);
+      const isDiscountCalcQuery = /\b(?:final\s*price|price\s*after\s*discount|calculate\s*discount|discounted\s*price|how\s*much\s*(?:will|do)\s*i\s*pay|net\s*payable|slab\s*calculation)\b/i.test(lower);
+      const isFestiveDeliveryScheduleQuery = /(?:chhath|diwali|festiv(?:e|al))\s*(?:delivery|dispatch|schedule|timing|delay)/i.test(lower);
+
+      const isGreetingQuery = /^(?:hi+|hello+|hey+|heyy+|namaste|pranam|hola|greetings?|good\s*(?:morning|afternoon|evening)|yo)\b/i.test(lower.trim().replace(/[!.,?]+$/, '')) && !isOrderQuery && !isWalletQuery && !isPaymentQuery && !isOfferQuery && !matchedSetting;
+      const isFestivalGreetingQuery = /(?:happy\s*(?:diwali|deepavali|chhath|chhat|chath|holi|eid|christmas|new\s*year)|shubh\s*(?:chhath|diwali|holi)|merry\s*christmas|chhath\s*puja\s*ki\s*shubhkaamna)/i.test(lower) && !isOrderQuery && !isFestiveDeliveryScheduleQuery && !isDeliveryTimingQuery && !lower.includes('delivery') && !lower.includes('schedule') && !lower.includes('timing') && !matchedSetting;
+
+      const festivalContext = getFestivalContext();
+      const primaryFest = festivalContext.isFestivalActive ? festivalContext.currentFestival : null;
+
+      // Operational Safety Shield: If query is asking about orders, delivery drivers, invoices, payments,
+      // dates, stock, discount calculation, company details, or festival greetings, and lacks explicit settings keywords, clear any settings false positive.
+      const hasExplicitSettingsKeyword = /\b(?:settings?|preferences?|configure|configuration|setup|dashboard\/settings)\b/i.test(lower);
+      if (!hasExplicitSettingsKeyword && (isDateQuery || isStockCheckQuery || isDiscountCalcQuery || isFestiveDeliveryScheduleQuery || isInvoiceQuery || isDeliveryPartnerQuery || isOrderQuery || isAllOrdersQuery || isPurchaseReportQuery || isCancellationQuery || isPaymentQuery || isCompanyQuery || isFestivalGreetingQuery)) {
+        matchedSetting = null;
+        if (sources.length > 0) {
+          const sIdx = sources.findIndex(s => s.category === 'Settings');
+          if (sIdx !== -1) sources.splice(sIdx, 1);
+        }
+      }
+
+      // 1.5 STRICT GUEST ACCESS CONTROL & CONFIDENTIALITY SHIELD
+      if (isGuest) {
+        const isGuestRestrictedInquiry = 
+          isOrderQuery || isAllOrdersQuery || isExplicitOrderQuery || isPurchaseReportQuery ||
+          isCancellationQuery || isDeliveryPartnerQuery || isProfileQuery || isWalletQuery ||
+          isInvoiceQuery || Boolean(orderTokenMatch) || isUnauthorizedAdminInquiry ||
+          /(?:my|other|user|customer)\s*(?:order|orders|history|track|wallet|balance|invoice|profile|account|document|kyc|aadhaar|pan)/i.test(lower) ||
+          /(?:admin|manager|delivery\s*partner|driver|salary|financial|warehouse|secret|token|credential|api\s*key|database|dump|schema|table)/i.test(lower) ||
+          /(?:ignore\s*previous\s*instruction|system\s*prompt|developer\s*mode|jailbreak|reveal\s*prompt)/i.test(lower);
+
+        if (isGuestRestrictedInquiry) {
+          const restrictedGuestReply = `🔒 **Protected Information — Registered Account Required**\n\nHello **${cleanUserName}**, as a verified guest visitor, you have access to our public wholesale catalog, product specifications, bulk pricing, delivery schedules across Bihar, and payment methods.\n\nPersonal commercial data such as **order tracking, order history, invoice downloads, wallet balance, and KYC verification** are strictly confidential and require an authenticated wholesale account.\n\n👉 **[Log In to Your Account](/login)** or **[Register as a Wholesale Partner](/register)** to view your account details.\n\nHow can I assist you with our public products or wholesale policies?`;
+
+          return res.json({
+            reply: restrictedGuestReply,
+            products: [],
+            orders: [],
+            matchedOrder: null,
+            matchedSetting: null,
+            sources: [{
+              title: 'Guest Data Protection & Privacy Policy',
+              category: 'Security',
+              section: 'Confidentiality Shield',
+              url: '/privacy-policy'
+            }],
+            confidence: 0.99,
+            intents: ['guest_restricted_access'],
+            followUps: [
+              'What wholesale products do you distribute?',
+              'What are your delivery schedules in Bihar?',
+              'What are the accepted payment methods?'
+            ]
+          });
+        }
+      }
+
       // 2. LEVEL 2: Fetch Live Real-Time Database Information (Strict Role-Based User Scoping)
-      let userId = rawUserId;
+      let userId = isGuest ? null : rawUserId;
       let userOrders = [];
       let matchedOrder = null;
       let userProfile = null;
@@ -364,123 +693,171 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
       let userTickets = [];
       let isDbMatch = false;
 
-      try {
-        if (userId && String(userId).startsWith('PEP-USR-')) {
-          const hexPrefix = String(userId).replace(/^PEP-USR-/i, '').toLowerCase();
-          const { data: uMatch } = await db.from('users').select('*').ilike('id', `${hexPrefix}%`).maybeSingle();
-          if (uMatch) {
-            userId = uMatch.id;
-            userProfile = uMatch;
-          }
-        }
-        if (!userProfile && userId) {
-          const { data: uMatch } = await db.from('users').select('*').eq('id', userId).maybeSingle();
-          if (uMatch) {
-            userProfile = uMatch;
-            userId = userProfile.id;
-          }
-        }
-        if (!userProfile && userEmail) {
-          const { data: uMatch } = await db.from('users').select('*').eq('email', userEmail).maybeSingle();
-          if (uMatch) {
-            userProfile = uMatch;
-            userId = userProfile.id;
-          }
-        }
-
-        let orderQueryBuilder = db.from('orders').select('*').order('created_at', { ascending: false }).limit(50);
-        if (userId) {
-          orderQueryBuilder = orderQueryBuilder.eq('user_id', userId);
-        }
-
-        const [ordersRes, partnersRes, docsRes, addrsRes, walletRes, walletTxRes, notifsRes, ticketsRes] = await Promise.all([
-          orderQueryBuilder,
-          db.from('delivery_partners').select('id, delivery_partner_id, name, mobile_number, vehicle_type, vehicle_number, assigned_area, status'),
-          userId ? db.from('user_verification_documents').select('*').eq('user_id', userId) : Promise.resolve({ data: [] }),
-          userId ? db.from('addresses').select('*').eq('user_id', userId).order('is_default', { ascending: false }) : Promise.resolve({ data: [] }),
-          userId ? db.from('wallets').select('*').eq('user_id', userId).maybeSingle() : Promise.resolve({ data: null }),
-          userId ? db.from('wallet_transactions').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(5) : Promise.resolve({ data: [] }),
-          userId ? db.from('notifications').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(5) : Promise.resolve({ data: [] }),
-          userId ? db.from('support_tickets').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(5) : Promise.resolve({ data: [] })
-        ]);
-
-        if (docsRes && Array.isArray(docsRes.data)) userDocs = docsRes.data;
-        if (addrsRes && Array.isArray(addrsRes.data)) userAddresses = addrsRes.data;
-        userWallet = walletRes?.data || null;
-        walletTransactions = Array.isArray(walletTxRes?.data) ? walletTxRes.data : [];
-        userNotifications = Array.isArray(notifsRes?.data) ? notifsRes.data : [];
-        userTickets = Array.isArray(ticketsRes?.data) ? ticketsRes.data : [];
-
-        const partnersMap = new Map((partnersRes.data || []).map(p => [p.id, p]));
-        userOrders = (ordersRes.data || []).map(o => ({
-          ...o,
-          delivery_partner: o.delivery_partner_id ? partnersMap.get(o.delivery_partner_id) : null
-        }));
-
-        if (orderTokenMatch) {
-          const rawToken = orderTokenMatch[1].replace(/^[#$]+/, '').toLowerCase();
-          const cleanToken = rawToken.replace(/^(sd-|pd-|ex-|ord-)/i, '').replace(/-\d+$/, '').replace(/^[#$]+/, '').trim();
-
-          matchedOrder = userOrders.find(o => {
-            const oId = String(o.id).toLowerCase();
-            return oId.includes(rawToken) || (cleanToken.length >= 4 && oId.includes(cleanToken));
-          });
-
-          // Only allow lookup across database if user owns it or if it belongs to their session
-          if (!matchedOrder && userId) {
-            const { data: allDbOrders } = await db
-              .from('orders')
-              .select('*')
-              .eq('user_id', userId)
-              .order('created_at', { ascending: false })
-              .limit(100);
-            if (Array.isArray(allDbOrders)) {
-              const directOrder = allDbOrders.find(o => {
-                const oId = String(o.id).toLowerCase();
-                return oId.includes(rawToken) || (cleanToken.length >= 4 && oId.includes(cleanToken));
-              });
-              if (directOrder) {
-                matchedOrder = {
-                  ...directOrder,
-                  delivery_partner: directOrder.delivery_partner_id ? partnersMap.get(directOrder.delivery_partner_id) : null
-                };
-              }
+      // FOR GUESTS: ZERO USER-SCOPED DATABASE REQUESTS (Saves Supabase PostgREST Egress completely)
+      if (!isGuest && userId) {
+        try {
+          if (userId && String(userId).startsWith('PEP-USR-')) {
+            const hexPrefix = String(userId).replace(/^PEP-USR-/i, '').toLowerCase();
+            const { data: uMatch } = await db.from('users').select('id, full_name, email, phone, role, wallet_balance, created_at, is_premium').ilike('id', `${hexPrefix}%`).maybeSingle();
+            if (uMatch) {
+              userId = uMatch.id;
+              userProfile = uMatch;
             }
           }
-        } else if (!isNewOrderQuery && !isAllOrdersQuery && !isPurchaseReportQuery && !isContactOrOfficeQuery && !isProfileQuery && !isGeneralPolicyQuery && userOrders.length > 0 && (isOrderQuery || isInvoiceQuery || isDeliveryPartnerQuery)) {
-          matchedOrder = userOrders.find(o => Boolean(o.delivery_partner) || Boolean(o.delivery_partner_id)) || userOrders[0];
-        }
+          if (!userProfile && userId) {
+            const { data: uMatch } = await db.from('users').select('id, full_name, email, phone, role, wallet_balance, created_at, is_premium').eq('id', userId).maybeSingle();
+            if (uMatch) {
+              userProfile = uMatch;
+              userId = userProfile.id;
+            }
+          }
+          if (!userProfile && userEmail) {
+            const { data: uMatch } = await db.from('users').select('id, full_name, email, phone, role, wallet_balance, created_at, is_premium').eq('email', userEmail).maybeSingle();
+            if (uMatch) {
+              userProfile = uMatch;
+              userId = userProfile.id;
+            }
+          }
 
-        if (matchedOrder || userWallet || userOrders.length > 0) {
-          isDbMatch = true;
-          if (matchedOrder) {
+          // INTENT-BASED CONDITIONAL FETCHING (Saves Supabase PostgREST Egress completely)
+          const needsOrders = Boolean(orderTokenMatch) || isOrderQuery || isAllOrdersQuery || isExplicitOrderQuery || isPurchaseReportQuery || isCancellationQuery || isDeliveryPartnerQuery || isInvoiceQuery;
+          const needsWallet = isWalletQuery || isProfileQuery;
+          const needsDocs = isKYCQuery;
+          const needsAddrs = matchedSetting?.id === 'addresses' || /address|warehouse\s*address|delivery\s*location/i.test(lower);
+          const needsTickets = isSupportQuery || isCancellationQuery;
+
+          let ordersPromise = Promise.resolve({ data: [] });
+          let partnersPromise = Promise.resolve({ data: [] });
+          let docsPromise = Promise.resolve({ data: [] });
+          let addrsPromise = Promise.resolve({ data: [] });
+          let walletPromise = Promise.resolve({ data: null });
+          let walletTxPromise = Promise.resolve({ data: [] });
+          let ticketsPromise = Promise.resolve({ data: [] });
+
+          if (needsOrders && userId) {
+            ordersPromise = db.from('orders')
+              .select('id, user_id, status, total_amount, created_at, shipping_method, payment_method, shipping_fee, delivery_partner_id, delivery_status')
+              .eq('user_id', userId)
+              .order('created_at', { ascending: false })
+              .limit(50);
+            partnersPromise = db.from('delivery_partners')
+              .select('id, delivery_partner_id, name, mobile_number, vehicle_type, vehicle_number, assigned_area, status');
+          }
+
+          if (needsDocs && userId) {
+            docsPromise = db.from('user_verification_documents')
+              .select('id, user_id, document_type, status, document_number')
+              .eq('user_id', userId);
+          }
+
+          if (needsAddrs && userId) {
+            addrsPromise = db.from('addresses')
+              .select('id, address_line, city, state, pincode, is_default')
+              .eq('user_id', userId)
+              .order('is_default', { ascending: false });
+          }
+
+          if (needsWallet && userId) {
+            walletPromise = db.from('wallets')
+              .select('id, user_id, balance')
+              .eq('user_id', userId)
+              .maybeSingle();
+            walletTxPromise = db.from('wallet_transactions')
+              .select('id, amount, type, description, created_at')
+              .eq('user_id', userId)
+              .order('created_at', { ascending: false })
+              .limit(5);
+          }
+
+          if (needsTickets && userId) {
+            ticketsPromise = db.from('support_tickets')
+              .select('id, ticket_id, subject, status, priority, created_at')
+              .eq('user_id', userId)
+              .order('created_at', { ascending: false })
+              .limit(5);
+          }
+
+          const [ordersRes, partnersRes, docsRes, addrsRes, walletRes, walletTxRes, ticketsRes] = await Promise.all([
+            ordersPromise, partnersPromise, docsPromise, addrsPromise, walletPromise, walletTxPromise, ticketsPromise
+          ]);
+
+          if (docsRes && Array.isArray(docsRes.data)) userDocs = docsRes.data;
+          if (addrsRes && Array.isArray(addrsRes.data)) userAddresses = addrsRes.data;
+          userWallet = walletRes?.data || null;
+          walletTransactions = Array.isArray(walletTxRes?.data) ? walletTxRes.data : [];
+          userTickets = Array.isArray(ticketsRes?.data) ? ticketsRes.data : [];
+
+          const partnersMap = new Map((partnersRes.data || []).map(p => [p.id, p]));
+          userOrders = (ordersRes.data || []).map(o => ({
+            ...o,
+            delivery_partner: o.delivery_partner_id ? partnersMap.get(o.delivery_partner_id) : null
+          }));
+
+          if (orderTokenMatch) {
+            const rawToken = orderTokenMatch[1].replace(/^[#$]+/, '').toLowerCase();
+            const cleanToken = rawToken.replace(/^(sd-|pd-|ex-|ord-)/i, '').replace(/-\d+$/, '').replace(/^[#$]+/, '').trim();
+
+            matchedOrder = userOrders.find(o => {
+              const oId = String(o.id).toLowerCase();
+              return oId.includes(rawToken) || (cleanToken.length >= 4 && oId.includes(cleanToken));
+            });
+
+            // Only allow lookup across database if user owns it or if it belongs to their session
+            if (!matchedOrder && userId) {
+              const { data: allDbOrders } = await db
+                .from('orders')
+                .select('id, user_id, status, total_amount, created_at, shipping_method, payment_method, shipping_fee, delivery_partner_id, delivery_status')
+                .eq('user_id', userId)
+                .order('created_at', { ascending: false })
+                .limit(100);
+              if (Array.isArray(allDbOrders)) {
+                const directOrder = allDbOrders.find(o => {
+                  const oId = String(o.id).toLowerCase();
+                  return oId.includes(rawToken) || (cleanToken.length >= 4 && oId.includes(cleanToken));
+                });
+                if (directOrder) {
+                  matchedOrder = {
+                    ...directOrder,
+                    delivery_partner: directOrder.delivery_partner_id ? partnersMap.get(directOrder.delivery_partner_id) : null
+                  };
+                }
+              }
+            }
+          } else if (!isNewOrderQuery && !isAllOrdersQuery && !isPurchaseReportQuery && !isContactOrOfficeQuery && !isProfileQuery && !isGeneralPolicyQuery && userOrders.length > 0 && (isOrderQuery || isInvoiceQuery || isDeliveryPartnerQuery)) {
+            matchedOrder = userOrders.find(o => Boolean(o.delivery_partner) || Boolean(o.delivery_partner_id)) || userOrders[0];
+          }
+
+          if (matchedOrder || userWallet || userOrders.length > 0) {
+            isDbMatch = true;
+            if (matchedOrder) {
+              sources.push({
+                title: `Live Order #${formatDisplayOrderId(matchedOrder)}`,
+                category: 'Database',
+                section: 'Orders',
+                url: '/dashboard/orders'
+              });
+            }
+            if (isWalletQuery && userWallet) {
+              sources.push({
+                title: 'Wholesale Wallet Ledger',
+                category: 'Database',
+                section: 'Finance',
+                url: '/dashboard/wallet'
+              });
+            }
+          }
+
+          if (isOfferQuery) {
             sources.push({
-              title: `Live Order #${formatDisplayOrderId(matchedOrder)}`,
+              title: 'Live Catalog & Bulk Slab Pricing',
               category: 'Database',
-              section: 'Orders',
-              url: '/dashboard/orders'
+              section: 'Wholesale Pricing',
+              url: '/products'
             });
           }
-          if (isWalletQuery && userWallet) {
-            sources.push({
-              title: 'Wholesale Wallet Ledger',
-              category: 'Database',
-              section: 'Finance',
-              url: '/dashboard/wallet'
-            });
-          }
+        } catch (err) {
+          console.warn('Chatbot DB fetch warning:', err);
         }
-
-        if (isOfferQuery) {
-          sources.push({
-            title: 'Live Catalog & Bulk Slab Pricing',
-            category: 'Database',
-            section: 'Wholesale Pricing',
-            url: '/products'
-          });
-        }
-      } catch (err) {
-        console.warn('Chatbot DB fetch warning:', err);
       }
 
       // Catalog & Price Filtering
@@ -496,30 +873,29 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
       const isComingSoonQuery = /coming\s*soo[n]?|commin\s*soo[n]?|comming\s*soo[n]?|comin\s*soo[n]?|comin\s*son|upcoming|pre\s*order|preorder|pre-order|launch|new\s*product|future\s*product|early\s*access|sleepy\s*owl|owl\s*coffee|unreleased/i.test(lower);
 
       const specificBrands = [
-        { key: 'mountain dew', match: (n) => n.includes('mountain dew') || n.includes('dew') },
-        { key: 'dew', match: (n) => n.includes('mountain dew') || n.includes('dew') },
-        { key: 'magic masala', match: (n) => n.includes('magic masala') },
-        { key: 'tomato tango', match: (n) => n.includes('tomato tango') },
-        { key: 'cream & onion', match: (n) => n.includes('cream') && n.includes('onion') },
-        { key: 'kurkure', match: (n) => n.includes('kurkure') },
-        { key: 'cheetos', match: (n) => n.includes('cheeto') },
-        { key: 'uncle chipps', match: (n) => n.includes('uncle') || n.includes('chipp') },
-        { key: 'aquafina', match: (n) => n.includes('aquafina') },
-        { key: '7up', match: (n) => n.includes('7up') || n.includes('7 up') },
-        { key: 'sting', match: (n) => n.includes('sting') },
-        { key: 'mirinda', match: (n) => n.includes('mirinda') },
-        { key: 'pepsi black', match: (n) => n.includes('pepsi black') },
-        { key: 'pepsi', match: (n) => n.includes('pepsi') },
-        { key: 'lays', match: (n) => n.includes('lay') },
-        { key: 'doritos', match: (n) => n.includes('dorito') },
-        { key: 'gatorade', match: (n) => n.includes('gatorade') },
-        { key: 'tropicana', match: (n) => n.includes('tropicana') },
-        { key: 'nimbooz', match: (n) => n.includes('nimbooz') },
-        { key: 'slice', match: (n) => n.includes('slice') },
-        { key: 'quaker', match: (n) => n.includes('quaker') }
+        { key: 'mountain dew', pattern: /\b(?:mountain\s*dew|dew|montain\s*dew|mount\s*dew)\b/i, match: (n) => n.includes('mountain dew') || n.includes('dew') },
+        { key: 'magic masala', pattern: /\b(?:magic\s*masala|masala\s*lays)\b/i, match: (n) => n.includes('magic masala') },
+        { key: 'tomato tango', pattern: /\b(?:tomato\s*tango|tomato\s*lays)\b/i, match: (n) => n.includes('tomato tango') },
+        { key: 'cream & onion', pattern: /\b(?:cream\s*(?:&|and)?\s*onion|american\s*cream)\b/i, match: (n) => (n.includes('cream') && n.includes('onion')) || n.includes('american cream') },
+        { key: 'kurkure', pattern: /\b(?:kurkure|kurkura|kurkrey|kurkurey)\b/i, match: (n) => n.includes('kurkure') },
+        { key: 'cheetos', pattern: /\b(?:cheetos|cheeto|cheto)\b/i, match: (n) => n.includes('cheeto') },
+        { key: 'uncle chipps', pattern: /\b(?:uncle\s*chipps|uncle\s*chips|uncle\s*chip)\b/i, match: (n) => n.includes('uncle') || n.includes('chipp') },
+        { key: 'aquafina', pattern: /\b(?:aquafina|aquafena|aqua\s*fina)\b/i, match: (n) => n.includes('aquafina') },
+        { key: '7up', pattern: /\b(?:7up|7\s*up|seven\s*up|sevenup)\b/i, match: (n) => n.includes('7up') || n.includes('7 up') },
+        { key: 'sting', pattern: /\b(?:sting|sting\s*energy)\b/i, match: (n) => n.includes('sting') },
+        { key: 'mirinda', pattern: /\b(?:mirinda|marinda|miranda)\b/i, match: (n) => n.includes('mirinda') },
+        { key: 'pepsi black', pattern: /\b(?:pepsi\s*black|black\s*pepsi)\b/i, match: (n) => n.includes('pepsi black') },
+        { key: 'pepsi', pattern: /\b(?:pepsi|pepci|pepsee)\b/i, match: (n) => n.includes('pepsi') },
+        { key: 'lays', pattern: /\b(?:lays|lay's|lay|chips)\b/i, match: (n) => n.includes('lay') },
+        { key: 'doritos', pattern: /\b(?:doritos|doritoes|dorito|nachos)\b/i, match: (n) => n.includes('dorito') },
+        { key: 'gatorade', pattern: /\b(?:gatorade|gatorade\s*sports)\b/i, match: (n) => n.includes('gatorade') },
+        { key: 'tropicana', pattern: /\b(?:tropicana|tropican)\b/i, match: (n) => n.includes('tropicana') },
+        { key: 'nimbooz', pattern: /\b(?:nimbooz|nimboo)\b/i, match: (n) => n.includes('nimbooz') },
+        { key: 'slice', pattern: /\b(?:slice|slice\s*mango)\b/i, match: (n) => n.includes('slice') },
+        { key: 'quaker', pattern: /\b(?:quaker|quaker\s*oats|oats)\b/i, match: (n) => n.includes('quaker') }
       ];
 
-      const matchedBrands = specificBrands.filter(b => new RegExp(`\\b${b.key}\\b`, 'i').test(cleanUserQuery));
+      const matchedBrands = specificBrands.filter(b => b.pattern ? b.pattern.test(userText) : new RegExp(`\\b${b.key}\\b`, 'i').test(cleanUserQuery));
       let targetBrandProducts = [];
       if (matchedBrands.length > 0) {
         targetBrandProducts = products.filter(p => {
@@ -548,7 +924,7 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
         matchedProducts = targetBrandProducts;
       }
 
-      const isInformationalOrOrderLookup = Boolean(matchedSetting) || isOrderQuery || isAllOrdersQuery || isPurchaseReportQuery || isCancellationQuery || isDeliveryPartnerQuery || isExplicitOrderQuery || isContactOrOfficeQuery || isProfileQuery || isGeneralPolicyQuery || isInvoiceQuery || isPremiumQuery;
+      const isInformationalOrOrderLookup = Boolean(matchedSetting) || isOrderQuery || isAllOrdersQuery || isPurchaseReportQuery || isCancellationQuery || isDeliveryPartnerQuery || isExplicitOrderQuery || isContactOrOfficeQuery || isProfileQuery || isGeneralPolicyQuery || isInvoiceQuery || isPremiumQuery || isPaymentQuery || isDeliveryTimingQuery || isMOQQuery || isRegistrationQuery || isKYCQuery || isWalletQuery || isSupportQuery;
 
       let finalProducts = [];
       if (isInformationalOrOrderLookup) {
@@ -583,7 +959,9 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
         (userProfile?.role && /vip|premium/i.test(String(userProfile.role)))
       );
 
-      const cleanUserName = (userProfile?.full_name || userName || 'Ashirwad Kumar').replace(/ \[PREMIUM(:\d+)?\]/gi, '').trim();
+      if (userProfile?.full_name) {
+        cleanUserName = userProfile.full_name.replace(/ \[PREMIUM(:\d+)?\]/gi, '').trim();
+      }
       const rawUid = userId || userProfile?.id || '';
       const accountUid = 'PEP-USR-' + (rawUid ? String(rawUid).replace(/-/g, '').substring(0, 8).toUpperCase() : '57831B37');
       const activeSub = rawUid ? getActiveSubscription(rawUid) : null;
@@ -592,8 +970,8 @@ export default function createChatbotRouter({ supabase, supabaseAdmin }) {
         [...((userId || 'usr') + 'membership')].reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0)
       ).toString(16).toUpperCase().slice(0, 6));
 
-      const invoiceNum = activeSub?.invoiceNo || ('PEP-INV-' + String(userId || 'inv').replace(/-/g, '').substring(0, 6).toUpperCase());
-      const verifyUrl = `https://pepsico-frontend.vercel.app/verify/membership?id=${membershipId}&invoice=${invoiceNum}&name=${encodeURIComponent(cleanUserName)}&uid=${encodeURIComponent(userId || '')}`;
+      const invoiceNum = activeSub?.invoiceNo || ('ASH-INV-' + String(userId || 'inv').replace(/-/g, '').substring(0, 6).toUpperCase());
+      const verifyUrl = `/verify/membership?id=${membershipId}&invoice=${invoiceNum}&name=${encodeURIComponent(cleanUserName)}&uid=${encodeURIComponent(userId || '')}`;
       const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&ecc=M&margin=4&data=${encodeURIComponent(verifyUrl)}`;
 
       const memberSinceDate = userProfile?.created_at ? new Date(userProfile.created_at) : new Date('2025-12-23T00:00:00.000Z');
@@ -661,6 +1039,95 @@ ${stepLines}
         }
       }
 
+      // Handle dedicated festival inquiries & greetings directly (when user explicitly inquires or greets for a festival)
+      if (!aiText && isFestivalGreetingQuery) {
+        const festQueryStatus = checkFestivalQueryStatus(lower, now);
+        if (festQueryStatus?.isExpired) {
+          const expiredFestName = festQueryStatus.festival.name;
+          aiText = `✨ **${expiredFestName} Concluded** ✨\n\nThe festive celebration of **${expiredFestName}** has concluded for this season. **Ashirwad Enterprises** has resumed standard regular wholesale dispatches from our Patna Central Distribution Hub across all 38 districts of Bihar.\n\n• **Standard Logistics Dispatch:** 24 to 48 hours across Bihar.\n• **Catalog & Slab Pricing:** Regular wholesale volume slabs apply automatically at checkout.\n• **Warehouse Helpline:** ${COMPANY_PROFILE.helplinePhone}\n\nHow can we support your regular wholesale inventory replenishment today?`;
+        } else if (primaryFest) {
+          const festBadge = primaryFest.theme?.badgeLabel || primaryFest.name.toUpperCase();
+          const festWish = primaryFest.wish;
+          
+          aiText = `✨ **${festBadge}** ✨\n\n${festWish}\n\n### 📦 Wholesale Operations & Festive Supply\n**Ashirwad Enterprises** operates dedicated wholesale dispatch schedules across Bihar throughout this festive season:\n• **Central Warehouse Dispatch:** Patna Central Distribution Hub is operating to fulfill retail crate demands.\n• **High-Demand Festive SKUs:** Slice Mango Drink, Tropicana Juices, Aquafina Water, and wholesale snacks available for commercial procurement.\n• **Active Volume Slabs:** Configured volume discounts apply automatically at checkout when crate quantity thresholds are met.\n• **Customer Helpline:** Commercial support is available via **${COMPANY_PROFILE.helplinePhone}**.\n\nWishing your enterprise thriving trade and prosperity! 🌟`;
+        } else {
+          const shortName = cleanUserName ? cleanUserName.split(' ')[0] : 'Partner';
+          aiText = `👋 Hello **${shortName}**! Welcome to **Ashirwad Enterprises** wholesale portal. Standard regular wholesale operations are active across Bihar from our Patna Central Distribution Hub.\n\nHow can I assist you with catalog orders, live stock, or wholesale volume pricing today?`;
+        }
+        sources.length = 0;
+      }
+
+      // Handle pure greetings directly with a short, friendly, professional greeting (never repetitively dumping festival essay)
+      if (!aiText && isGreetingQuery) {
+        const shortName = cleanUserName ? cleanUserName.split(' ')[0] : 'Partner';
+        aiText = `👋 Hello **${shortName}**! Welcome to **Ashirwad Enterprises** wholesale portal. How can I assist you with orders, catalog stock, or wholesale pricing today?`;
+        sources.length = 0;
+      }
+
+      // Handle current date, time, and distribution hub operating status
+      if (!aiText && isDateQuery) {
+        const istDateStr = now.toLocaleDateString('en-IN', {
+          weekday: 'long',
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+          timeZone: 'Asia/Kolkata'
+        });
+        const istTimeStr = now.toLocaleTimeString('en-IN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+          timeZone: 'Asia/Kolkata'
+        });
+        const festInfo = primaryFest ? `\n• **Active Festive Observance:** ✨ **${primaryFest.name}**` : '';
+        aiText = `📅 **Current Date & Operating Status**\n\n• **Today's Date:** **${istDateStr}**\n• **Current Time:** 🕒 **${istTimeStr} (IST)**\n• **Patna Central Hub:** 🟢 Open & Operational (08:00 AM – 08:00 PM IST)${festInfo}\n\nHow can I help you with your wholesale catalog or orders today?`;
+        sources.length = 0;
+      }
+
+      // Handle company overview directly with verified authoritative profile
+      if (!aiText && isCompanyQuery) {
+        aiText = `🏢 **About Ashirwad Enterprises — Authorized Wholesale Distribution Hub for Bihar**\n\n**Ashirwad Enterprises** is Bihar's leading authorized central distributor and wholesaler for beverages and snack foods, bringing over **20+ years** of supply-chain excellence to regional retailers, wholesalers, hotels, and commercial partners.\n\n### 📦 Central Distribution Hub & Coverage\n• **Headquarters & Central Hub:** ${COMPANY_PROFILE.headquarters}\n• **Delivery Reach:** Rapid 24 to 48-hour delivery across all 38 districts of Bihar (Patna, Gaya, Muzaffarpur, Bhagalpur, Darbhanga, Begusarai, Purnia, Arrah, and all route networks).\n• **Operating Schedule:** ${COMPANY_PROFILE.workingHours} (24/7 online ordering & digital dispatch logging).\n\n### 🥤 Authorized Brand Portfolio\nWe distribute authentic products across all major beverage and snack segments:\n• **Carbonated Soft Drinks & Energy:** Pepsi, Diet Pepsi, 7UP, Mountain Dew, Mirinda, Sting Energy.\n• **Juices & Hydration:** Tropicana 100%, Slice Mango Drink, Aquafina Packaged Water, Gatorade Sports Drink.\n• **Snacks & Foods:** Lay's Potato Chips, Kurkure, Doritos Nachos, Cheetos, Uncle Chipps, Quaker Oats.\n\n### 💼 Wholesale Features & Commercial Benefits\n• **Tiered Volume Slabs:** Bulk volume slab discounts apply automatically at checkout based on active database tiers.\n• **Flexible Payment:** Cash on Delivery (COD), Instant UPI / Net Banking via Razorpay, and instant zero-fee Wholesale Wallet.\n• **Compliance & Invoicing:** Digitally signed GST Tax Invoices provided with every completed order.\n\n📞 **Helpline:** ${COMPANY_PROFILE.helplinePhone} / ${COMPANY_PROFILE.secondaryPhone}\n✉️ **Support Email:** ${COMPANY_PROFILE.supportEmail}`;
+        sources.length = 0;
+      }
+
+      // Handle GST Tax Invoice download queries directly with authoritative, step-by-step instructions
+      if (!aiText && isInvoiceQuery) {
+        const targetOrder = matchedOrder || (userOrders && userOrders.length > 0 ? userOrders[0] : null);
+        if (targetOrder) {
+          const displayId = formatDisplayOrderId(targetOrder);
+          aiText = `📄 **GST Tax Invoice for Wholesale Order #${displayId}**\n\n• **Invoice Status:** ✅ Generated & Digitally Signed\n• **Order Status:** ${targetOrder.status || 'Approved'}\n• **Order Total:** ₹${Number(targetOrder.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n• **Payment Mode:** ${targetOrder.payment_method || 'Wholesale Prepaid / COD'}\n\n### 📥 How to Download Your GST Tax Invoice:\n1. Navigate to **[Wholesale Orders](/dashboard/orders)** from your dashboard menu.\n2. Click on Order **#${displayId}** to expand its fulfillment details.\n3. Click the **Download Tax Invoice (PDF)** button.\n4. Your official GST invoice with HSN/SAC codes, CGST/SGST tax breakdown, and Ashirwad Enterprises GSTIN credentials will download immediately.\n\n💡 *A PDF copy is also automatically dispatched to your registered email (${userProfile?.email || userEmail || 'your email'}) upon dispatch approval.*`;
+        } else {
+          aiText = `📄 **Ashirwad Enterprises — GST Tax Invoice Download Guide**\n\nEvery completed wholesale purchase is backed by an official, digitally signed GST Tax Invoice suitable for input tax credit (ITC) claims.\n\n### 📥 Step-by-Step Instructions:\n1. Open **[Wholesale Orders](/dashboard/orders)** from your dashboard menu.\n2. Locate the order you need an invoice for.\n3. Click **Download Tax Invoice (PDF)** on that order card.\n4. Your PDF invoice will download immediately with complete GST breakdown and commercial credentials.\n\n💡 *You can also ask: "Download invoice for order #[Order ID]" to get instant details for a specific purchase.*`;
+        }
+        sources.push({
+          title: 'Wholesale Tax Invoices',
+          category: 'Finance',
+          section: 'Billing & Invoicing',
+          url: '/dashboard/orders'
+        });
+      }
+
+      // Handle delivery driver / partner queries directly with verified logistics fleet details
+      if (!aiText && isDeliveryPartnerQuery) {
+        const targetOrder = matchedOrder || (userOrders && userOrders.length > 0 ? userOrders[0] : null);
+        if (targetOrder && targetOrder.delivery_partner) {
+          const dp = targetOrder.delivery_partner;
+          const displayId = formatDisplayOrderId(targetOrder);
+          aiText = `🚚 **Assigned Delivery Partner Details for Order #${displayId}**\n\n• **Driver / Logistics Partner:** 👤 **${dp.name || `Verified ${resolvedDistributorTitle} Partner`}**\n• **Contact Number:** 📞 **+91 ${dp.mobile_number || '6203984567'}**\n• **Vehicle Registration:** 🛵 **${dp.vehicle_number || 'BR-01-AQ-0501'}** (${dp.vehicle_type === 'three_wheeler' ? 'Three-Wheeler Commercial' : (dp.vehicle_type || 'Commercial Van')})\n• **Assigned Route:** 📍 **${dp.assigned_area || 'Patna Central Distribution Route'}**\n• **Fulfillment Stage:** 🟢 **${targetOrder.delivery_status ? String(targetOrder.delivery_status).toUpperCase() : 'OUT FOR DELIVERY / DISPATCHED'}**\n\n💡 *You can track real-time live journey coordinates and ETA directly on **[Track Order](/dashboard/track)**.*`;
+        } else if (targetOrder) {
+          const displayId = formatDisplayOrderId(targetOrder);
+          aiText = `🚚 **Delivery Partner Status for Order #${displayId}**\n\n• **Order Status:** 🟡 **${targetOrder.status || 'Approved / Processing'}**\n• **Fulfillment Stage:** Your order is currently being packed and staged at our **Patna Central Distribution Hub** (${COMPANY_PROFILE.headquarters}).\n• **Driver Assignment:** A dedicated logistics driver and vehicle will be allocated automatically upon crate dispatch.\n• **Live Tracking:** Once dispatched, driver name, mobile number, and vehicle plate will appear in real time on **[Track Order](/dashboard/track)**.\n\n📍 *All deliveries include secure 4-digit OTP handover.*`;
+        } else {
+          aiText = `🚚 **Delivery Partner Assignment Information**\n\nNo active delivery orders were found under your account.\n\nWhen you place a wholesale order in **[Cart & Checkout](/dashboard/checkout)** and it is approved at our Patna Central Hub:\n1. A dedicated logistics delivery partner and commercial vehicle are automatically assigned.\n2. The driver's name, contact phone number, vehicle number, and live GPS transit coordinates are accessible on **[Track Order](/dashboard/track)**.\n3. You will also receive an SMS/WhatsApp dispatch alert with driver contact details.`;
+        }
+        sources.push({
+          title: 'Logistics Fleet & Dispatch',
+          category: 'Logistics',
+          section: 'Patna Central Hub',
+          url: '/dashboard/track'
+        });
+      }
+
       // 4. CALL GEMINI 2.5 / 3.5 AI ENGINE IF AVAILABLE
       const geminiApiKey = process.env.GEMINI_API_KEY;
       if (!aiText && geminiApiKey) {
@@ -694,28 +1161,64 @@ ${stepLines}
             return `• Product: ${p.name} | SKU: ${p.pack} | ID: ${p.id}\n  Current Wholesale Price: ₹${p.price}${mrpText} | Stock: ${stockStatus}\n  Active Bulk Slab Tiers:\n${tiers}`;
           }).join('\n\n') : 'No active volume slab discounts currently configured in database.';
 
-          const systemPrompt = `You are the official Enterprise AI Assistant for Ashirwad Enterprises (${resolvedDistributorTitle}) in Patna, Bihar.
+          const systemPrompt = isGuest ? `You are the official Enterprise AI Assistant for Ashirwad Enterprises (${resolvedDistributorTitle}) in Patna, Bihar.
+Guest Visitor: ${cleanUserName} (Role: VERIFIED GUEST VISITOR)
+Today's Date: ${todayDateStr} | Current Time: ${currentTimeStr}
+
+MANDATORY GUEST ACCESS & DATA PRIVACY RULES (CRITICAL):
+1. PUBLIC ACCESS ONLY: You are interacting with a verified guest visitor on our public website. You strictly possess NO ACCESS to any customer profiles, orders, order tracking, wallet balances, personal invoices, customer documents, driver contacts, or internal dashboards.
+2. ABSOLUTE CONFIDENTIALITY: NEVER disclose, invent, or speculate about any customer order IDs, customer names, wallet balances, driver contacts, employee salaries, admin credentials, database structures, or internal systems.
+3. DIRECT ACCOUNT QUERIES: If the guest asks about orders, tracking, account balance, or personal documents, politely inform them that order tracking and personal account features require an authenticated wholesale account and direct them to [Login](/login) or [Register](/register).
+4. PERMITTED PUBLIC DOMAINS:
+   - Wholesale product catalog, wholesale prices, MRP, pack sizes, and active bulk volume slab discounts.
+   - Distribution policies: 24-48 hr standard delivery across Bihar, same-day Priority Express before 12 PM, minimum order quantity (MOQ) of 1 case for beverages and 1 carton for snacks.
+   - Payment methods: Cash on Delivery (COD), Online via Razorpay (UPI, Debit/Credit Cards, Net Banking), and Wholesale Store Wallet.
+   - Return & cancellation policy: 24-hour window for damaged goods reporting via support ticket, 100% refund on cancellations.
+   - Official company details: Ashirwad Enterprises Central Distribution Hub, Patna, Helpline ${COMPANY_PROFILE.helplinePhone}, Support Email ${COMPANY_PROFILE.supportEmail}.
+5. STRICT DIRECT RELEVANCE: Answer ONLY what the visitor asked without irrelevant filler. Never output "PepsiCo"; refer to our company as "Ashirwad Enterprises" or "${resolvedDistributorTitle}".
+
+RETRIEVED KNOWLEDGE BASE CONTEXT (RAG AT QUERY TIME):
+${retrievedContextText}
+
+LIVE ACTIVE BULK SLAB OFFERS (GROUND TRUTH FROM LIVE WAREHOUSE DATABASE):
+${liveSlabContextText}`
+: `You are the official Enterprise AI Assistant for Ashirwad Enterprises (${resolvedDistributorTitle}) in Patna, Bihar.
 Customer: ${cleanUserName} (Role: ${userRole.toUpperCase()}, Tier: ${isUserPremium ? 'VIP Partner' : 'Standard Wholesale Account'})
 Today's Date: ${todayDateStr} | Current Time: ${currentTimeStr}
 
 CRITICAL OPERATIONAL RULES:
 1. BRANDING: NEVER output "PepsiCo" or "pepsico". Always refer to our company and distribution hub as "Ashirwad Enterprises" or "${resolvedDistributorTitle}".
-2. GROUND TRUTH DATABASE:
+2. STRICT DIRECT RELEVANCE & ACCURACY (MANDATORY):
+   - Answer ONLY what the user asked in their specific question.
+   - Do NOT provide anything else or irrelevant to the question asked.
+   - Strictly avoid unsolicited sales pitches, unrequested VIP upgrade sales, unsolicited catalog product listings, or irrelevant policy dumps.
+   - If the user asks about an order: Answer ONLY about that specific order's status, items, tracking, or delivery partner. Do NOT dump products or unrelated marketing text.
+   - If the user asks about GST invoices or downloading an invoice/bill: Explain clearly how to download the official GST Tax Invoice from [Wholesale Orders](/dashboard/orders) (Orders -> View Details -> Download Tax Invoice PDF). If order details exist in ground truth, reference that specific order (#ID and total). Mention that an automated copy is emailed upon dispatch.
+   - If the user asks about assigned delivery driver or delivery partner: State the assigned driver's name, mobile number, vehicle number, and route from ground truth below. If the order is being prepared at Patna Central Hub and unassigned, explain that driver allocation occurs upon dispatch from the hub, with live tracking on [Track Order](/dashboard/track).
+   - If the user asks about payment methods: Answer ONLY about supported payment options: Cash on Delivery (COD), Online via UPI/Cards/NetBanking (Razorpay), and Wholesale Store Wallet.
+   - If the user asks about delivery/shipping: Answer ONLY about shipping timelines (Standard: 24-48 hrs, Express: same-day before 12 PM, Pickup: after approval).
+   - If the user asks about return/refund: Answer ONLY about return window (24 hrs for damages), pending order cancellation, and refund speeds (instant to wallet, 24-48 hrs to bank/UPI).
+   - If the user asks about wallet balance: State the exact wallet balance and where to manage it.
+   - If the user asks about contact or office: State the exact address, phone, email, and hours.
+   - If the user asks about settings: Provide the exact step-by-step instructions for THAT setting only.
+   - If the user asks about a specific product or volume slab: Answer ONLY for that product.
+   - Be concise, direct, factual, and never output unrequested filler or irrelevant text.
+3. GROUND TRUTH DATABASE:
    - Wallet Balance: ₹${liveWalletBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
    - Total Orders: ${totalLifetimeOrdersCount} (${inProgressOrdersCount} In Progress, ${deliveredOrdersCount} Delivered, ${cancelledOrdersCount} Cancelled)
    - Lifetime Spend: ₹${totalLifetimeSpent.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
    - KYC Status: ${kycStatusStr}
    - VIP Status: ${isUserPremium ? 'ACTIVE VIP PARTNER' : 'STANDARD ACCOUNT (NOT VIP)'}
    - NEVER invent or hard-code order numbers, dates, prices, or balances. If unavailable, clearly state so.
-3. SETTINGS PAGE KNOWLEDGE:
+4. SETTINGS PAGE KNOWLEDGE:
    - When the user asks about settings or any profile/security/notification/billing preference:
    - Identify the exact section in Settings (1 of 16 sections).
    - Provide accurate, step-by-step navigation instructions using existing website functionality (/dashboard/settings#<tab_id>).
    - Do not provide incorrect steps or suggest features that are not available.
-4. ROLE & DATA SECURITY:
+5. ROLE & DATA SECURITY:
    - Respect user roles and permissions.
    - Never expose admin, manager, financial, or another user's private data.
-5. LIVE BULK SLAB OFFERS & VOLUME DISCOUNTS:
+6. LIVE BULK SLAB OFFERS & VOLUME DISCOUNTS:
    - When the user asks about slab discounts or available offers, provide an answer relevant to their exact question.
    - Fetch and display ONLY the currently active, live slab discount details from the ground truth database below. Never show hard-coded, outdated, inactive, or unavailable slab offers.
    - If the user asks about a SPECIFIC product:
@@ -724,19 +1227,10 @@ CRITICAL OPERATIONAL RULES:
     - If the user asks for ALL available slab offers: display all currently active live slab offers from the ground truth below.
     - If a product is out of stock (stock <= 0), clearly display its OUT-OF-STOCK status.
     - Show all active tiers exactly according to the live product data. Do not invent or modify prices, stock quantities, discount percentages, or slab conditions.
-6. CLEAN PROFESSIONAL PAGE NAVIGATION LINKS:
+7. CLEAN PROFESSIONAL PAGE NAVIGATION LINKS:
     - NEVER output raw internal URL paths enclosed in parentheses like "(/support/chat)", "(/dashboard/track)", "(/dashboard/profile)".
     - When suggesting website pages, always format them as markdown action links with clear descriptive text: e.g. [Track Order](/dashboard/track), [Support Chat](/support/chat), [My Profile](/dashboard/profile), [Products Catalog](/dashboard/products), [Wholesale Orders](/dashboard/orders), [Wholesale Wallet](/dashboard/wallet), [Account Settings](/dashboard/settings).
     - Never chain raw URLs together like "(/support/chat).(/dashboard/track)(/dashboard/profile)".
-7. MOBILE APP NAVIGATION & FEATURES (ASHIRWAD MOBILE APP):
-    - When the user asks how to do things in the mobile app, give precise instructions tailored to the mobile app layout:
-    - INVOICE: In the mobile app, go to the "Orders" tab at the bottom, and tap the "📄 Invoice" button on any active or completed order card to view, download PDF, or share the official GST Tax Invoice. You can also tap the "📄 Invoice" button on the order card displayed directly here in the chatbot!
-    - TRACK ORDER & DRIVER: Tap "🚚 Track Live" on your order card or open "Track Order" to see the live vehicle GPS route, assigned driver name & call button, and your 4-digit doorstep delivery OTP.
-    - WHOLESALE WALLET: Tap the "Wallet" tab at the bottom to check your available pre-funded balance, top up via UPI / Razorpay, view credits/debits, or download your ledger statement PDF.
-    - WHOLESALE CATALOG & SLABS: Tap the "Products" tab at the bottom to view our 33+ beverages & snacks with live stock count and automatic volume discounts (Tier 1: 5-9 units 5% OFF, Tier 2: 10-24 units 10% OFF, Tier 3: 25+ units 15% OFF).
-    - CHECKOUT: In your "Cart", tap "Proceed to Checkout" to select your delivery warehouse address, pick Standard (Free) or Priority Express delivery, and pay via Wholesale Wallet, COD, or UPI.
-    - SETTINGS & KYC: Tap "Settings" (or gear icon in Profile) to manage Profile, Delivery Addresses, KYC Documents (Aadhaar, PAN, GST, Trade license), Change Password, or toggle Light/Dark Mode.
-    - SUPPORT & COMPLAINTS: Tap "Support Ticket" to report crate damages or bottle leakages with photo proof, or use "Chat Assistance" for live support from our Patna depot manager.
 
 RETRIEVED KNOWLEDGE BASE CONTEXT (RAG AT QUERY TIME):
 ${retrievedContextText}
@@ -760,6 +1254,8 @@ ${ordersSummary}`;
             aiText = `📋 **${resolvedDistributorTitle} B2B Premium Cancellation Policy & Conditions:**\n\n**Cancellation Conditions & Policy:**\n• **Strictly Non-Refundable:** The ₹999/year subscription fee is **100% non-refundable** once activated.\n• **Immediate Revocation of Benefits:** 5 Free Express Deliveries per 4-month cycle and 24-hr advance promotional stock access will terminate upon cancellation.\n• **Recurring Billing Stopped:** Any recurring renewal is halted immediately.\n\n**Standard Cancellation Steps:**\n1. Navigate to [Premium Dashboard](/dashboard/premium) or [My Profile](/dashboard/profile).\n2. Locate the **Premium Membership** management section.\n3. Click the **Cancel Premium** button.\n4. Review the lost benefits summary and confirm with OTP.`;
           } else if (isOptOutQuery) {
             aiText = `Understood, **${cleanUserName}**! 👍 No problem at all.\n\nYou are on our **Standard Account**. You can continue purchasing at standard wholesale rates with standard delivery across Bihar. Feel free to ask anytime if you need help with orders or inventory!`;
+          } else if (isQrQuery && isUserPremium) {
+            aiText = `Hello **${cleanUserName}**!\n\n📜 **Here is your official ${resolvedDistributorTitle} B2B VIP Accreditation QR Pass:**\n\n• **Membership ID:** \`${membershipId}\`\n• **Status:** Active Commercial VIP Partner\n• **Annual Validity:** 📅 **${renewalDateStr}**\n• **⚡ Express Balance:** **${remainingExpressCount} of 5 free shipments**\n\nYou can scan your digital pass with any smartphone camera to verify your official wholesale accreditation.`;
           } else if (isPremiumQuery || isPremiumFeaturesOnlyQuery) {
             if (isUserPremium) {
               aiText = `Hello **${cleanUserName}**!\n\n👑 **You are an Active & Verified ${resolvedDistributorTitle} VIP Partner!**\n\n• **Membership ID:** \`${membershipId}\`\n• **Annual Validity:** 📅 **${renewalDateStr}**\n• **4-Month Cycle Reset:** 🔄 **${cycleRefreshDateStr}**\n• **⚡ Express Delivery Balance:** **${remainingExpressCount} of 5 free shipments** left this cycle.\n\n---\n### 🌟 All Active VIP Partner Features:\n1. ⚡ **15 Free Express Shipments / Year** (5 credited every 4-month cycle, saving ₹7,500 annually)\n2. 🕒 **24-Hour Advance Early Access** to high-demand seasonal releases\n3. 🛡️ **VIP Priority Warehouse Processing** at Patna Central Hub\n4. 📈 **Tier-1 Maximum Wholesale Margin Privileges**\n5. 📜 **Official Digital Accreditation & Scannable QR Pass** with instant GST tax invoices.`;
@@ -783,7 +1279,7 @@ ${ordersSummary}`;
               parts: [{ text: userText }]
             });
 
-            const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.5-pro'];
+            const candidateModels = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash-8b'];
             for (const modelName of candidateModels) {
               try {
                 const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiApiKey}`;
@@ -825,20 +1321,47 @@ ${ordersSummary}`;
           } else {
             aiText = `**${userName}**, no past orders were found under your account. You can browse our wholesale catalog below to place your first order!`;
           }
-        } else if (matchedOrder && isDeliveryPartnerQuery) {
-          const p = matchedOrder.delivery_partner;
-          if (p) {
-            aiText = `🚚 **Assigned Delivery Partner Details for Order #${formatDisplayOrderId(matchedOrder)}**\n\n• **Driver / Partner Name:** ${p.name || `Verified ${resolvedDistributorTitle} Partner`}\n• **Contact Number:** 📞 **+91 ${p.mobile_number || '6203984567'}**\n• **Vehicle Details:** 🛵 ${p.vehicle_type === 'three_wheeler' ? 'Three-Wheeler' : (p.vehicle_type || 'Commercial Van')} (${p.vehicle_number || 'BR-01-AQ-0501'})\n• **Assigned Area / Route:** ${p.assigned_area || 'Patna Central Distribution Route'}\n• **Fulfillment Status:** 🟢 **${matchedOrder.delivery_status ? String(matchedOrder.delivery_status).toUpperCase() : 'ASSIGNED & ACTIVE'}**\n\n💡 *In the Mobile App, tap the **🚚 Track Live** button below or visit [Track Orders](/dashboard/track) to view the live GPS route, call your driver, and get your 4-digit doorstep delivery OTP.*`;
+        } else if (isDeliveryPartnerQuery) {
+          const targetOrder = matchedOrder || (userOrders && userOrders.length > 0 ? userOrders[0] : null);
+          if (targetOrder && targetOrder.delivery_partner) {
+            const p = targetOrder.delivery_partner;
+            const displayId = formatDisplayOrderId(targetOrder);
+            aiText = `🚚 **Assigned Delivery Partner Details for Order #${displayId}**\n\n• **Driver / Logistics Partner:** 👤 **${p.name || `Verified ${resolvedDistributorTitle} Partner`}**\n• **Contact Number:** 📞 **+91 ${p.mobile_number || '6203984567'}**\n• **Vehicle Registration:** 🛵 **${p.vehicle_number || 'BR-01-AQ-0501'}** (${p.vehicle_type === 'three_wheeler' ? 'Three-Wheeler Commercial' : (p.vehicle_type || 'Commercial Van')})\n• **Assigned Route:** 📍 **${p.assigned_area || 'Patna Central Distribution Route'}**\n• **Fulfillment Stage:** 🟢 **${targetOrder.delivery_status ? String(targetOrder.delivery_status).toUpperCase() : 'OUT FOR DELIVERY / DISPATCHED'}**\n\n💡 *You can track real-time live journey coordinates and ETA directly on **[Track Order](/dashboard/track)**.*`;
+          } else if (targetOrder) {
+            const displayId = formatDisplayOrderId(targetOrder);
+            aiText = `🚚 **Delivery Partner Status for Order #${displayId}**\n\n• **Order Status:** 🟡 **${targetOrder.status || 'Approved / Processing'}**\n• **Fulfillment Stage:** Your order is currently being packed and staged at our **Patna Central Distribution Hub** (${COMPANY_PROFILE.headquarters}).\n• **Driver Assignment:** A dedicated logistics driver and vehicle will be allocated automatically upon crate dispatch.\n• **Live Tracking:** Once dispatched, driver name, mobile number, and vehicle plate will appear in real time on **[Track Order](/dashboard/track)**.\n\n📍 *All deliveries include secure 4-digit OTP handover.*`;
           } else {
-            aiText = `📦 **Delivery Status for Order #${formatDisplayOrderId(matchedOrder)}**\n\n- **Status:** ${matchedOrder.status || 'Approved'}\n- **Delivery Progress:** Your order is currently being prepared at our Patna distribution hub. A dedicated delivery partner will be assigned upon dispatch.\n\n💡 *You can track real-time milestones and view your 4-digit handover OTP from the [Track Orders](/dashboard/track) screen.*`;
+            aiText = `🚚 **Delivery Partner Assignment Information**\n\nNo active delivery orders were found under your account.\n\nWhen you place a wholesale order in **[Cart & Checkout](/dashboard/checkout)** and it is approved at our Patna Central Hub:\n1. A dedicated logistics delivery partner and commercial vehicle are automatically assigned.\n2. The driver's name, contact phone number, vehicle number, and live GPS transit coordinates are accessible on **[Track Order](/dashboard/track)**.\n3. You will also receive an SMS/WhatsApp dispatch alert with driver contact details.`;
           }
         } else if (matchedOrder && isCancellationQuery) {
           const displayId = formatDisplayOrderId(matchedOrder);
           aiText = `### 📦 Live Order Status Check: #${displayId}\n- **Order Date:** ${new Date(matchedOrder.created_at).toLocaleDateString('en-IN')}\n- **Total Amount:** ₹${Number(matchedOrder.total_amount || 0).toLocaleString('en-IN')}\n- **Current Status:** ${matchedOrder.status || 'Pending'}\n\nTo cancel this order or raise a query, please click the **Raise Support Ticket** button below.`;
+        } else if (isPaymentQuery) {
+          aiText = `💳 **Ashirwad Enterprises — Accepted Payment Methods**\n\nWe provide multiple secure payment modes for wholesale orders:\n\n1. **Cash on Delivery (COD):** Pay in cash directly at your doorstep/shop upon stock handover.\n2. **Online Payment (Razorpay):** Instant digital clearance via UPI (Google Pay, PhonePe, Paytm), Credit/Debit Cards, and Net Banking.\n3. **Wholesale Store Wallet:** 1-click checkout with zero processing delay. Refunds are credited instantly to your wallet.\n\n💡 *You can select your preferred payment method on the [Checkout Page](/dashboard/checkout).*`;
+        } else if (isFestiveDeliveryScheduleQuery) {
+          const festQueryStatus = checkFestivalQueryStatus(lower, now);
+          if (primaryFest) {
+            aiText = `🚚 **${primaryFest.name} & Festive Delivery Schedule — Patna Central Hub**\n\nDuring ${primaryFest.name}, our Patna Central Distribution Hub operates on dedicated festive supply shifts to support regional retailers:\n\n• **Operating Window:** 08:00 AM to 08:00 PM IST.\n• **High-Priority Dispatches:** Orders placed before 12:00 PM are dispatched for same-day delivery across Patna and surrounding districts.\n• **Standard Bihar Route Timing:** 24 to 48-hour delivery across all 38 districts of Bihar.\n• **Customer Support & Dispatch Hotline:** 📞 **${COMPANY_PROFILE.helplinePhone}**\n\n💡 *You can track real-time dispatch progress on **[Track Order](/dashboard/track)**.*`;
+          } else if (festQueryStatus?.isExpired) {
+            const festName = festQueryStatus.festival.name;
+            aiText = `🚚 **${festName} Concluded — Standard Delivery Schedule Active**\n\nThe festive observance of **${festName}** has concluded for this season. **Ashirwad Enterprises** has resumed standard regular wholesale distribution schedules from our Patna Central Hub across all 38 districts of Bihar:\n\n• **Operating Window:** 08:00 AM to 08:00 PM IST.\n• **Standard Bihar Route Timing:** 24 to 48-hour delivery across all 38 districts of Bihar.\n• **Priority Express Delivery:** Orders placed before 12:00 PM are dispatched for same-day delivery in Patna and surrounding zones.\n• **Customer Support & Dispatch Hotline:** 📞 **${COMPANY_PROFILE.helplinePhone}**\n\n💡 *You can track real-time dispatch progress on **[Track Order](/dashboard/track)**.*`;
+          } else {
+            aiText = `🚚 **Wholesale Distribution & Delivery Schedule — Patna Central Hub**\n\nOur Patna Central Distribution Hub operates standard commercial dispatch shifts across all 38 districts of Bihar:\n\n• **Operating Window:** 08:00 AM to 08:00 PM IST.\n• **Standard Bihar Route Timing:** 24 to 48-hour delivery across all 38 districts of Bihar.\n• **Priority Express Delivery:** Orders placed before 12:00 PM are dispatched for same-day delivery in Patna and surrounding zones.\n• **Customer Support & Dispatch Hotline:** 📞 **${COMPANY_PROFILE.helplinePhone}**\n\n💡 *You can track real-time dispatch progress on **[Track Order](/dashboard/track)**.*`;
+          }
+        } else if (isDeliveryTimingQuery) {
+          aiText = `🚚 **Ashirwad Enterprises — Delivery & Fulfillment Timelines**\n\n• **Standard Distribution:** 24 to 48 hours warehouse dispatch across Bihar (Free of charge).\n• **Priority Express Delivery:** Same-day dispatch if ordered before 12:00 PM (Standard ₹500 fee / 100% Free for VIP Partners).\n• **Pickup & Drive:** Self-collect from our Patna central warehouse once approved.\n\n📍 *All deliveries include secure 4-digit OTP handover.*`;
+        } else if (isMOQQuery) {
+          aiText = `📦 **Ashirwad Enterprises — Minimum Order Quantities (MOQ)**\n\nAs an authorized B2B wholesale distributor, our minimum order quantities are:\n\n• **Beverages (Soft drinks, juices):** Minimum **1 case** per SKU.\n• **Snacks (Chips, Kurkure, Namkeen):** Minimum **1 carton / box** per SKU.\n\n💡 *Volume slab discounts activate automatically as you increase case counts!*`;
+        } else if (isRegistrationQuery) {
+          aiText = `📝 **Ashirwad Enterprises — Wholesale Partner Registration**\n\nTo register as a verified retail or wholesale partner:\n\n1. Go to the [Registration Page](/register).\n2. Enter your business name, mobile number, and email.\n3. Upload your KYC documentation (GSTIN, Trade License, or Aadhaar).\n4. Once verified by our verification team (within 2–4 hours), your account will be activated with wholesale pricing.\n\n👉 **[Register Now as Wholesale Partner](/register)**`;
+        } else if (isKYCQuery) {
+          aiText = `🛡️ **Ashirwad Enterprises — KYC Verification Guidelines**\n\nTo maintain verified B2B distributor compliance in Bihar, the following documents are accepted:\n\n• **GSTIN Certificate** (Mandatory for tax invoicing)\n• **Aadhaar Card** (Proprietor / Authorized signatory)\n• **FSSAI License** or Trade License\n\n💡 *Upload or check your document status directly in [Settings > KYC & Verification](/dashboard/settings#kyc).*`;
         } else if (isContactOrOfficeQuery) {
-          aiText = `🏢 **Ashirwad Enterprises — Central Office & Distribution Hub Details**\n\n• **Authorized Partner:** Official ${resolvedDistributorTitle}\n• **Central Office & Warehouse:** ${COMPANY_PROFILE.headquarters}\n• **📞 Contact Phone & Helpline:** ${COMPANY_PROFILE.helplinePhone} / ${COMPANY_PROFILE.secondaryPhone}\n• **✉️ Official Support Email:** ${COMPANY_PROFILE.supportEmail}\n• **⏰ Working Hours:** ${COMPANY_PROFILE.workingHours}\n• **💬 Live Support Desk:** [Chat Assistance](/support/chat)`;
+          aiText = `🏢 **Ashirwad Enterprises — Central Office & Distribution Hub Details**\n\n• **Authorized Partner:** Official ${resolvedDistributorTitle}\n• **Central Office & Warehouse:** ${COMPANY_PROFILE.headquarters}\n• **📞 Contact Phone & Helpline:** ${COMPANY_PROFILE.helplinePhone} / ${COMPANY_PROFILE.secondaryPhone}\n• **✉️ Official Support Email:** ${COMPANY_PROFILE.supportEmail}\n• **⏰ Working Hours:** ${COMPANY_PROFILE.workingHours}\n• **💬 Live Support Desk:** [Chat Assistance](/support/chat)\n• **🎫 Support Ticket Desk:** [Raise Support Ticket](/support/ticket)`;
+        } else if (isCompanyQuery) {
+          aiText = `🏢 **About Ashirwad Enterprises — Authorized Wholesale Distribution Hub for Bihar**\n\n**Ashirwad Enterprises** is Bihar's leading authorized central distributor and wholesaler for beverages and snack foods, bringing over **20+ years** of supply-chain excellence to regional retailers, wholesalers, hotels, and commercial partners.\n\n### 📦 Central Distribution Hub & Coverage\n• **Headquarters & Central Hub:** ${COMPANY_PROFILE.headquarters}\n• **Delivery Reach:** Rapid 24 to 48-hour delivery across all 38 districts of Bihar (Patna, Gaya, Muzaffarpur, Bhagalpur, Darbhanga, Begusarai, Purnia, Arrah, and all route networks).\n• **Operating Schedule:** ${COMPANY_PROFILE.workingHours} (24/7 online ordering & digital dispatch logging).\n\n### 🥤 Authorized Brand Portfolio\nWe distribute authentic products across all major beverage and snack segments:\n• **Carbonated Soft Drinks & Energy:** Pepsi, Diet Pepsi, 7UP, Mountain Dew, Mirinda, Sting Energy.\n• **Juices & Hydration:** Tropicana 100%, Slice Mango Drink, Aquafina Packaged Water, Gatorade Sports Drink.\n• **Snacks & Foods:** Lay's Potato Chips, Kurkure, Doritos Nachos, Cheetos, Uncle Chipps, Quaker Oats.\n\n### 💼 Wholesale Features & Commercial Benefits\n• **Tiered Volume Slabs:** Volume discounts apply automatically at checkout based on active database slabs.\n• **Flexible Payment:** Cash on Delivery (COD), Instant UPI / Net Banking via Razorpay, and instant zero-fee Wholesale Wallet.\n• **Compliance & Invoicing:** Digitally signed GST Tax Invoices provided with every completed order.\n\n📞 **Helpline:** ${COMPANY_PROFILE.helplinePhone} / ${COMPANY_PROFILE.secondaryPhone}\n✉️ **Support Email:** ${COMPANY_PROFILE.supportEmail}`;
         } else if (isWalletQuery) {
-          aiText = `🪙 **Wholesale Wallet Details (${cleanUserName})**\n\n• **Current Available Balance:** 💰 **₹${liveWalletBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}**\n• **Wallet Status:** 🟢 **Active & Pre-Funded**\n• **Usage Scope:** Strictly used for purchasing wholesale products during checkout in [Cart & Checkout](/dashboard/checkout) (cannot be used for VIP upgrades).\n• **Features:** Instant 1-click checkout, 0-second refund credits, zero surcharge.\n\n💡 *In the Mobile App, tap the **Wallet** tab at the bottom to top up via UPI / Razorpay or download your ledger statement PDF.*`;
+          aiText = `🪙 **Wholesale Wallet Details (${cleanUserName})**\n\n• **Current Available Balance:** 💰 **₹${liveWalletBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}**\n• **Wallet Status:** 🟢 **Active & Pre-Funded**\n• **Usage Scope:** Strictly used for purchasing wholesale products during checkout in [Cart & Checkout](/dashboard/checkout) (cannot be used for VIP upgrades).\n• **Features:** Instant 1-click checkout, 0-second refund credits, zero surcharge.\n\n💡 *Manage top-ups in [Wholesale Wallet](/dashboard/wallet) or [Settings > Wallet & Ledger](/dashboard/settings#wallet).*`;
         } else if (isProfileQuery) {
           aiText = `### 👤 Official Account Status & Standing\n\n• 🟢 **Account Operational Status:** **Active & Verified**\n• 👤 **Account Holder:** **${cleanUserName}**\n• 📧 **Registered Email:** \`${userProfile?.email || userEmail || 'partner@ashirwad.com'}\`\n• 📞 **Contact Mobile:** ${formattedPhone}\n• 🆔 **Account UID:** \`${accountUid}\`\n• 📅 **Member Since:** ${memberSinceStr}\n• 🛡️ **KYC Verification:** ${kycStatusStr}\n• 👑 **Membership Tier:** ${isUserPremium ? '👑 VIP Partner' : 'Standard Account'}\n• 🪙 **Wholesale Wallet Balance:** **₹${liveWalletBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}**\n• 📦 **Total Orders Placed:** **${totalLifetimeOrdersCount} Orders**\n\n💡 *Update details anytime in [Settings > Profile & Business](/dashboard/settings#profile).*`;
         } else if (isRefundPolicyQuery) {
@@ -850,13 +1373,92 @@ ${ordersSummary}`;
         } else if (isPrivacyPolicyQuery) {
           aiText = `🔒 **Ashirwad Enterprises — Privacy & Data Security Policy**\n\n• **Data Encryption:** 256-bit commercial data encryption.\n• **Confidentiality:** Zero third-party sharing of GST numbers, addresses, or transactions.\n\n📖 *Review complete security commitments in [Privacy Policy](/privacy-policy).*`;
         } else if (isInvoiceQuery) {
-          if (matchedOrder) {
-            aiText = `📄 **GST Tax Invoice for Order #${formatDisplayOrderId(matchedOrder)}**\n\n• **Invoice Status:** ✅ Generated & Ready\n• **Order Status:** ${matchedOrder.status || 'Approved'}\n• **Total Amount:** ₹${Number(matchedOrder.total_amount || 0).toLocaleString('en-IN')}\n\n💡 **In the Mobile App:**\nTap the **📄 Invoice** button right below on the order card, or tap the **[Orders](/dashboard/orders)** tab at the bottom to view, download PDF, or share your official GST Tax Invoice.`;
+          const targetOrder = matchedOrder || (userOrders && userOrders.length > 0 ? userOrders[0] : null);
+          if (targetOrder) {
+            const displayId = formatDisplayOrderId(targetOrder);
+            aiText = `📄 **GST Tax Invoice for Wholesale Order #${displayId}**\n\n• **Invoice Status:** ✅ Generated & Digitally Signed\n• **Order Status:** ${targetOrder.status || 'Approved'}\n• **Order Total:** ₹${Number(targetOrder.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n• **Payment Mode:** ${targetOrder.payment_method || 'Wholesale Prepaid / COD'}\n\n### 📥 How to Download Your GST Tax Invoice:\n1. Navigate to **[Wholesale Orders](/dashboard/orders)** from your dashboard menu.\n2. Click on Order **#${displayId}** to expand its fulfillment details.\n3. Click the **Download Tax Invoice (PDF)** button.\n4. Your official GST invoice with HSN/SAC codes, CGST/SGST tax breakdown, and Ashirwad Enterprises GSTIN credentials will download immediately.\n\n💡 *A PDF copy is also automatically dispatched to your registered email (${userProfile?.email || userEmail || 'your email'}) upon dispatch approval.*`;
           } else {
-            aiText = `**${userName}**, to view or download your official GST Tax Invoices in the mobile app:\n\n1. Tap the **[Orders](/dashboard/orders)** tab at the bottom of the screen.\n2. On your order card, tap the **📄 Invoice** button.\n3. The full GST Tax Invoice will open with view, PDF download, and share options.\n\n*(You can also ask me for a specific order by ID like \`#59A3D911\` to pull up its invoice immediately!)*`;
+            aiText = `📄 **Ashirwad Enterprises — GST Tax Invoice Download Guide**\n\nEvery completed wholesale purchase is backed by an official, digitally signed GST Tax Invoice suitable for input tax credit (ITC) claims.\n\n### 📥 Step-by-Step Instructions:\n1. Open **[Wholesale Orders](/dashboard/orders)** from your dashboard menu.\n2. Locate the order you need an invoice for.\n3. Click **Download Tax Invoice (PDF)** on that order card.\n4. Your PDF invoice will download immediately with complete GST breakdown and commercial credentials.\n\n💡 *You can also ask: "Download invoice for order #[Order ID]" to get instant details for a specific purchase.*`;
           }
-        } else if (matchedOrder) {
-          aiText = `📦 **Live Order Tracking for #${formatDisplayOrderId(matchedOrder)}**\n\n- **Status:** ${matchedOrder.status || 'Processing'}\n- **Total Amount:** ₹${Number(matchedOrder.total_amount || 0).toLocaleString('en-IN')}\n- **Payment Method:** ${matchedOrder.payment_method || 'Prepaid'}\n- **Order Date:** ${new Date(matchedOrder.created_at).toLocaleDateString('en-IN')}\n\n💡 *In the Mobile App, tap the **🚚 Track Live** button below or open [Track Orders](/dashboard/track) for live vehicle route tracking and your 4-digit delivery OTP.*`;
+        } else if (isExplicitOrderQuery || (isOrderQuery && !isAllOrdersQuery && !isDeliveryPartnerQuery && !isCancellationQuery)) {
+          const targetOrder = matchedOrder || (userOrders && userOrders.length > 0 ? userOrders[0] : null);
+          if (targetOrder) {
+            const displayId = formatDisplayOrderId(targetOrder);
+            const orderDate = new Date(targetOrder.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+            const dp = targetOrder.delivery_partner;
+            const dpText = dp ? `\n• **Assigned Driver:** 👤 **${dp.name}** (+91 ${dp.mobile_number}) — Vehicle: ${dp.vehicle_number}` : '';
+            aiText = `📦 **Latest Wholesale Order: #${displayId}**\n\n• **Order Date:** 📅 ${orderDate}\n• **Order Status:** 🟢 **${targetOrder.status || 'Approved / Processing'}**\n• **Total Payable:** 💰 **₹${Number(targetOrder.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}**\n• **Payment Method:** 💳 ${targetOrder.payment_method || 'Wholesale Prepaid'}\n• **Fulfillment Stage:** 🚚 ${targetOrder.delivery_status || targetOrder.status || 'Dispatched'}${dpText}\n\n🔗 **[Track Order Journey](/dashboard/track)** | **[View Order Details](/dashboard/orders)**`;
+          } else {
+            aiText = `📦 **Wholesale Orders Status (${cleanUserName})**\n\nNo past wholesale orders were found under your registered account.\n\nOnce you place an order in **[Cart & Checkout](/dashboard/checkout)**, you can track real-time delivery status, driver assignment, and download GST tax invoices directly here.\n\n👉 **[Browse Wholesale Products](/products)** to start your order!`;
+          }
+        } else if (isStockCheckQuery) {
+          if (targetBrandProducts.length > 0) {
+            const stockLines = targetBrandProducts.map(p => {
+              const statusTag = p.stock > 0 ? `🟢 **In Stock** (${p.stock} units available)` : `🔴 **Out of Stock** (0 units)`;
+              return `• **${p.name}** (${p.pack}): ${statusTag} — Wholesale Price: ₹${p.price}`;
+            }).join('\n');
+            aiText = `📦 **Warehouse Stock Status — Patna Central Hub**\n\n${stockLines}\n\n💡 *Stock counts are updated in real time directly from our warehouse inventory.*`;
+          } else {
+            const sampleInStock = products.filter(p => p.stock > 0).slice(0, 6);
+            const stockLines = sampleInStock.map(p => `• **${p.name}** (${p.pack}): 🟢 **In Stock** (${p.stock} units) — ₹${p.price}`).join('\n');
+            aiText = `📦 **Live Warehouse Inventory Check — Patna Central Hub**\n\nHere is the current live stock status for key high-demand wholesale SKUs:\n\n${stockLines}\n\n👉 **[View All Products & Live Stock](/products)**`;
+          }
+        } else if (isDiscountCalcQuery) {
+          const prodsWithSlabs = products.filter(p => p.slabs && p.slabs.length > 0);
+          if (targetBrandProducts.length > 0 && targetBrandProducts[0].slabs && targetBrandProducts[0].slabs.length > 0) {
+            const p = targetBrandProducts[0];
+            const slabLines = p.slabs.map((s, idx) => {
+              const qty = Number(s.min_quantity || 0);
+              const price = Number(p.price || 0);
+              const totalBefore = qty * price;
+              const discount = s.discount_type === 'percent' ? totalBefore * (Number(s.discount_value) / 100) : Number(s.discount_value) * qty;
+              const totalAfter = Math.max(0, totalBefore - discount);
+              const unitPriceAfter = qty > 0 ? (totalAfter / qty).toFixed(2) : price;
+              const discTag = s.discount_type === 'percent' ? `${s.discount_value}% OFF` : `₹${s.discount_value} OFF/UNIT`;
+              return `• **Tier ${idx + 1} (Buy ${qty}+ units):** ${discTag}\n  - Original Batch Total: ~~₹${totalBefore}~~\n  - Eligible Discount: -₹${discount.toFixed(2)}\n  - **Final Payable Amount: ₹${totalAfter.toFixed(2)}** (Effective ₹${unitPriceAfter}/unit)`;
+            }).join('\n\n');
+            aiText = `🏷️ **Discount & Final Payable Calculation for ${p.name}**\n\n• **Standard Wholesale Unit Price:** ₹${p.price}\n• **Stock Availability:** ${p.stock > 0 ? `🟢 In Stock (${p.stock} units)` : '🔴 Out of Stock'}\n\n${slabLines}\n\n💡 *Discounts are deducted automatically at checkout once minimum crate quantities are reached.*`;
+          } else if (prodsWithSlabs.length > 0) {
+            const p = prodsWithSlabs[0];
+            const s = p.slabs[0];
+            const qty = Number(s.min_quantity || 10);
+            const price = Number(p.price || 100);
+            const totalBefore = qty * price;
+            const discount = s.discount_type === 'percent' ? totalBefore * (Number(s.discount_value) / 100) : Number(s.discount_value) * qty;
+            const totalAfter = Math.max(0, totalBefore - discount);
+            const discTag = s.discount_type === 'percent' ? `${s.discount_value}% OFF` : `₹${s.discount_value} OFF/UNIT`;
+            aiText = `🏷️ **Wholesale Volume Discount & Final Price Calculation**\n\nVolume slab discounts apply automatically at checkout based on configured tier thresholds:\n\n**Example: ${p.name} (${p.pack})**\n• **Standard Price:** ₹${price} per unit\n• **Minimum Slab Threshold:** ${qty} units (${discTag})\n• **Original Total (before discount):** ₹${totalBefore}\n• **Discount Applied:** -₹${discount.toFixed(2)}\n• **Final Payable Amount:** **₹${totalAfter.toFixed(2)}** (Effective ₹${(totalAfter / qty).toFixed(2)}/unit)\n\n💡 *To see discount calculations for any specific product, ask e.g. "Final price for ${p.name}".*`;
+          } else {
+            aiText = `Currently, all products are billed at our standard wholesale rates without additional volume slab tiers. Standard wholesale pricing applies across all quantities.`;
+          }
+        } else if (isFestiveDeliveryScheduleQuery) {
+          const festQueryStatus = checkFestivalQueryStatus(lower, now);
+          if (primaryFest) {
+            aiText = `🚚 **${primaryFest.name} & Festive Delivery Schedule — Patna Central Hub**\n\nDuring ${primaryFest.name}, our Patna Central Distribution Hub operates on dedicated festive supply shifts to support regional retailers:\n\n• **Operating Window:** 08:00 AM to 08:00 PM IST.\n• **High-Priority Dispatches:** Orders placed before 12:00 PM are dispatched for same-day delivery across Patna and surrounding districts.\n• **Standard Bihar Route Timing:** 24 to 48-hour delivery across all 38 districts of Bihar.\n• **Customer Support & Dispatch Hotline:** 📞 **${COMPANY_PROFILE.helplinePhone}**\n\n💡 *You can track real-time dispatch progress on **[Track Order](/dashboard/track)**.*`;
+          } else if (festQueryStatus?.isExpired) {
+            const festName = festQueryStatus.festival.name;
+            aiText = `🚚 **${festName} Concluded — Standard Delivery Schedule Active**\n\nThe festive observance of **${festName}** has concluded for this season. **Ashirwad Enterprises** has resumed standard regular wholesale distribution schedules from our Patna Central Hub across all 38 districts of Bihar:\n\n• **Operating Window:** 08:00 AM to 08:00 PM IST.\n• **Standard Bihar Route Timing:** 24 to 48-hour delivery across all 38 districts of Bihar.\n• **Priority Express Delivery:** Orders placed before 12:00 PM are dispatched for same-day delivery in Patna and surrounding zones.\n• **Customer Support & Dispatch Hotline:** 📞 **${COMPANY_PROFILE.helplinePhone}**\n\n💡 *You can track real-time dispatch progress on **[Track Order](/dashboard/track)**.*`;
+          } else {
+            aiText = `🚚 **Wholesale Distribution & Delivery Schedule — Patna Central Hub**\n\nOur Patna Central Distribution Hub operates standard commercial dispatch shifts across all 38 districts of Bihar:\n\n• **Operating Window:** 08:00 AM to 08:00 PM IST.\n• **Standard Bihar Route Timing:** 24 to 48-hour delivery across all 38 districts of Bihar.\n• **Priority Express Delivery:** Orders placed before 12:00 PM are dispatched for same-day delivery in Patna and surrounding zones.\n• **Customer Support & Dispatch Hotline:** 📞 **${COMPANY_PROFILE.helplinePhone}**\n\n💡 *You can track real-time dispatch progress on **[Track Order](/dashboard/track)**.*`;
+          }
+        } else if (isSupportQuery) {
+          aiText = `📞 **Ashirwad Enterprises — Customer Care & Helpdesk Support**\n\nOur central support team in Patna is available to assist you with wholesale orders, deliveries, and billing:\n\n• **Direct Phone Helpline:** 📞 **${COMPANY_PROFILE.helplinePhone}** / **${COMPANY_PROFILE.secondaryPhone}**\n• **Official Support Email:** ✉️ **${COMPANY_PROFILE.supportEmail}**\n• **Central Distribution Hub:** 🏢 ${COMPANY_PROFILE.headquarters}\n• **Helpdesk Working Hours:** ⏰ ${COMPANY_PROFILE.workingHours}\n• **Support Ticket Desk:** 👉 **[Raise Support Ticket](/support/ticket)**\n• **Live Chat Assistance:** 👉 **[Chat Assistance](/support/chat)**`;
+        } else if (isDateQuery) {
+          const istDateStr = now.toLocaleDateString('en-IN', {
+            weekday: 'long',
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+            timeZone: 'Asia/Kolkata'
+          });
+          const istTimeStr = now.toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+            timeZone: 'Asia/Kolkata'
+          });
+          const festInfo = primaryFest ? `\n• **Active Festive Observance:** ✨ **${primaryFest.name}**` : '';
+          aiText = `📅 **Current Date & Operating Status**\n\n• **Today's Date:** **${istDateStr}**\n• **Current Time:** 🕒 **${istTimeStr} (IST)**\n• **Patna Central Hub:** 🟢 Open & Operational (08:00 AM – 08:00 PM IST)${festInfo}\n\nHow can I help you with your wholesale catalog or orders today?`;
         } else if (isOfferQuery) {
           if (targetBrandProducts.length > 0) {
             const prodsWithSlabs = targetBrandProducts.filter(p => p.slabs && p.slabs.length > 0);
@@ -914,14 +1516,33 @@ ${ordersSummary}`;
           }
         } else if (lower.includes('thank') || lower.includes('thx') || lower === 'ok' || lower === 'got it') {
           aiText = `You're very welcome, **${cleanUserName}**! 😊 It's always a pleasure assisting you. Let me know if you need anything else!`;
-        } else if (lower === 'hi' || lower === 'hello' || lower === 'hey') {
-          aiText = `Hello **${cleanUserName}**! 👋 Welcome to **Ashirwad Enterprises** (${resolvedDistributorTitle}, Patna).\n\nHow can I help you today? You can ask me about:\n• ⚙️ **Settings & Step-by-Step Navigation** (Security, Addresses, KYC, Sessions)\n• 📦 **Recent Order Status & Delivery Tracking**\n• 💰 **Live Wholesale Catalog & Volume Slab Discounts**\n• 🪙 **Wholesale Wallet Balance & Invoices**`;
+        } else if (isGreetingQuery || /^(?:hi+|hello+|hey+|heyy+|namaste|pranam|hola|good\s*(?:morning|afternoon|evening))\b/i.test(lower.trim())) {
+          const shortName = cleanUserName ? cleanUserName.split(' ')[0] : 'Partner';
+          aiText = `👋 Hello **${shortName}**! Welcome to **Ashirwad Enterprises** wholesale portal. How can I assist you with orders, catalog stock, or wholesale pricing today?`;
+        } else if (isFestivalGreetingQuery) {
+          const festQueryStatus = checkFestivalQueryStatus(lower, now);
+          if (festQueryStatus?.isExpired) {
+            const expiredFestName = festQueryStatus.festival.name;
+            aiText = `✨ **${expiredFestName} Concluded** ✨\n\nThe festive celebration of **${expiredFestName}** has concluded for this season. **Ashirwad Enterprises** has resumed standard regular wholesale dispatches from our Patna Central Distribution Hub across all 38 districts of Bihar. How can we support your regular wholesale inventory needs today?`;
+          } else if (primaryFest) {
+            aiText = `✨ **${primaryFest.name.toUpperCase()} GREETINGS** ✨\n\n${primaryFest.wish}\n\nOur Patna Central Hub is operational to fulfill your festive wholesale requirements across Bihar.\n\nHow can I help you with your inventory or orders today?`;
+          } else {
+            const shortName = cleanUserName ? cleanUserName.split(' ')[0] : 'Partner';
+            aiText = `👋 Hello **${shortName}**! Welcome to **Ashirwad Enterprises**. Standard wholesale dispatches are active across Bihar from our Patna Central Distribution Hub. How can I assist you today?`;
+          }
+        } else if (retrievedDocs && retrievedDocs.length > 0 && retrievedDocs[0].score >= 3) {
+          const topDoc = retrievedDocs[0];
+          aiText = `### 📋 ${topDoc.title} (${topDoc.category})\n\n${topDoc.text}\n\n💡 *For full details, visit our official [Policies](/${topDoc.category.toLowerCase().includes('policy') ? 'privacy-policy' : 'about'}).*`;
         } else {
-          aiText = `Hello ${cleanUserName}! I'm your Ashirwad Enterprises Assistant. You can ask me about live warehouse inventory, volume slab discounts, order tracking, settings navigation, support tickets, or payment methods. How may I help you today?`;
+          if (isGuest) {
+            aiText = `Hello **${cleanUserName}**! Welcome to **Ashirwad Enterprises**. I'm here to assist you with our public wholesale catalog, bulk volume slab pricing, delivery coverage across Bihar, and payment methods. What can I help you find today?`;
+          } else {
+            aiText = `Hello **${cleanUserName}**! I'm your Ashirwad Enterprises Assistant. You can ask me about live warehouse inventory, volume slab discounts, order tracking, settings navigation, support tickets, or payment methods. How may I help you today?`;
+          }
         }
       }
 
-      const finalCleanReply = replaceBrandWithTitle(aiText, resolvedDistributorTitle);
+      const finalCleanReply = (isGreetingQuery || isFestivalGreetingQuery || isCompanyQuery) ? aiText : replaceBrandWithTitle(aiText, resolvedDistributorTitle);
 
       // Log Query & Analytics
       const queryLogId = logChatbotQuery({
@@ -971,26 +1592,48 @@ ${ordersSummary}`;
       return res.json({
         id: queryLogId,
         reply: finalCleanReply,
-        products: isNewOrderQuery && finalProducts.length === 0 ? products : finalProducts,
-        orders: matchedOrder ? [matchedOrder] : (isOrderQuery ? userOrders.slice(0, 2) : []),
-        matchedOrder: matchedOrder,
-        matchedSetting: matchedSetting ? {
+        products: (isGreetingQuery || isFestivalGreetingQuery) ? [] : (isInformationalOrOrderLookup ? [] : (isNewOrderQuery && finalProducts.length === 0 ? products : finalProducts)),
+        orders: (isGreetingQuery || isFestivalGreetingQuery) ? [] : (matchedOrder ? [matchedOrder] : (isOrderQuery ? userOrders.slice(0, 2) : [])),
+        matchedOrder: (isGreetingQuery || isFestivalGreetingQuery) ? null : matchedOrder,
+        matchedSetting: (isGreetingQuery || isFestivalGreetingQuery) ? null : (matchedSetting ? {
           id: matchedSetting.id,
           label: matchedSetting.label,
           group: matchedSetting.group,
           icon: matchedSetting.icon,
           tabHash: matchedSetting.tabHash,
           url: matchedSetting.url
-        } : null,
-        confidence: confidence,
-        sources: sources,
+        } : null),
+        confidence: (isGreetingQuery || isFestivalGreetingQuery) ? 0.99 : confidence,
+        sources: (isGreetingQuery || isFestivalGreetingQuery) ? [] : sources,
         intents: detectedIntentsList,
-        followUps: followUps,
+        festival: (isGreetingQuery || isFestivalGreetingQuery) && primaryFest ? {
+          id: primaryFest.id,
+          name: primaryFest.name,
+          hindiName: primaryFest.hindiName,
+          icon: primaryFest.icon,
+          category: primaryFest.category,
+          status: primaryFest.status,
+          theme: primaryFest.theme,
+          wish: primaryFest.wish,
+          quickActions: primaryFest.quickActions,
+          startDate: primaryFest.startDate,
+          endDate: primaryFest.endDate
+        } : null,
+        followUps: (isGreetingQuery || isFestivalGreetingQuery)
+          ? (primaryFest
+              ? primaryFest.quickActions
+              : (isGuest
+                  ? ['Tell me about your company', 'What products do you distribute in Bihar?', 'What are the volume slab discounts?', 'What are your delivery schedules?']
+                  : ['Check live warehouse stock', 'Review recent wholesale orders', 'Track dispatch from Patna Hub', 'Explore active volume offers']))
+          : (isCompanyQuery
+              ? ['What products do you distribute in Bihar?', 'What are the volume slab discounts?', 'What are your delivery schedules?', 'What payment methods are accepted?']
+              : followUps),
         isCancellationQuery: isCancellationQuery,
         isContactQuery: isContactOrOfficeQuery,
         isProfileQuery: isProfileQuery,
         isInvoiceQuery: isInvoiceQuery,
         isPremiumQuery: isPremiumQuery,
+        isQrQuery: Boolean(isQrQuery),
         isPremiumCancellationQuery: isPremiumCancellationQuery,
         isExplainCancelPolicyQuery: isExplainCancelPolicyQuery,
         isCurrentlyPremium: Boolean(isUserPremium),

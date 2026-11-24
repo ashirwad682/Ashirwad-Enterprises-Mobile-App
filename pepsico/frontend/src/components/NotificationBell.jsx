@@ -1,12 +1,24 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { supabase } from '../lib/supabaseClient'
 import { fetchNotifications, markNotificationRead, markAllNotificationsRead } from '../api/client'
 import { useMediaQuery } from '../lib/useMediaQuery'
-import PromotionCardModal, { extractPromotionSlug } from './PromotionCardModal'
 import { useLiquidGlass } from '../context/LiquidGlassContext'
+
+const PromotionCardModal = lazy(() => import('./PromotionCardModal'))
+
+function extractPromotionSlug(url) {
+  if (!url || typeof url !== 'string') return null
+  const clean = url.trim()
+  const match = clean.match(/\/promotions?\/([a-zA-Z0-9_-]+)/)
+  if (match) return match[1]
+  if (/^[a-zA-Z0-9_-]+$/.test(clean) && !clean.startsWith('http') && !clean.startsWith('/')) {
+    return clean
+  }
+  return null
+}
 
 // Clean unicode emojis & redundant prefixes from notification titles and bodies
 function cleanNotificationText(text) {
@@ -276,10 +288,14 @@ function formatRelativeTime(dateString) {
   }
 }
 
-export default function NotificationBell({ userId }) {
+export default function NotificationBell({ userId, onOpenChange }) {
   const { settings: lgSettings } = useLiquidGlass()
   const isLiquidGlass = Boolean(lgSettings?.enabled && lgSettings?.applyTo?.notifications !== false)
   const [isOpen, setIsOpen] = useState(false)
+
+  useEffect(() => {
+    onOpenChange?.(isOpen)
+  }, [isOpen, onOpenChange])
   const [notifications, setNotifications] = useState([])
   const [loading, setLoading] = useState(false)
   const [markingAll, setMarkingAll] = useState(false)
@@ -452,61 +468,61 @@ export default function NotificationBell({ userId }) {
 
   return (
     <div ref={dropdownRef} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-      {/* Bell Trigger Button - iOS Liquid Glass */}
+      {/* Bell Trigger Button - Unified Apple Glass */}
       <button
         type="button"
         id="header-notification-bell-btn"
-        className="notification-bell-btn btn-glass glass-surface"
+        className="notification-bell-btn"
         aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
         aria-expanded={isOpen}
         onClick={() => setIsOpen(prev => !prev)}
         style={{
           position: 'relative',
-          width: isMobile ? 36 : 40,
-          height: isMobile ? 36 : 40,
+          width: isMobile ? 32 : 38,
+          height: isMobile ? 32 : 38,
+          minWidth: isMobile ? 32 : 38,
+          minHeight: isMobile ? 32 : 38,
           borderRadius: '50%',
-          border: isLiquidGlass
-            ? (isOpen ? '1.5px solid var(--lg-tint-color, #0284c7)' : 'var(--lg-border)')
-            : (isOpen ? '1.5px solid #004b93' : '1px solid rgba(255, 255, 255, 0.75)'),
-          background: isLiquidGlass
-            ? 'var(--lg-bg)'
-            : (isOpen ? 'rgba(240, 249, 255, 0.85)' : 'rgba(255, 255, 255, 0.55)'),
-          backdropFilter: isLiquidGlass ? 'var(--lg-backdrop-filter)' : 'blur(16px)',
-          WebkitBackdropFilter: isLiquidGlass ? 'var(--lg-backdrop-filter)' : 'blur(16px)',
-          boxShadow: isLiquidGlass
-            ? 'var(--lg-shadow)'
-            : (isOpen
-              ? '0 4px 18px rgba(0, 75, 147, 0.22), 0 0 0 3px rgba(0, 75, 147, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
-              : '0 2px 10px rgba(10, 29, 83, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85)'),
+          border: isOpen
+            ? '1.5px solid rgba(0, 75, 147, 0.45)'
+            : '1px solid rgba(255, 255, 255, 0.75)',
+          background: isOpen
+            ? 'rgba(255, 255, 255, 0.95)'
+            : 'rgba(255, 255, 255, 0.65)',
+          backdropFilter: 'blur(20px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+          boxShadow: isOpen
+            ? '0 6px 18px rgba(0, 75, 147, 0.12), inset 0 1px 1px #ffffff'
+            : '0 2px 8px rgba(15, 23, 42, 0.04), inset 0 1px 1px rgba(255, 255, 255, 0.9)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           cursor: 'pointer',
           padding: 0,
           color: isOpen ? '#004b93' : '#1e293b',
-          transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
+          transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
         }}
         onMouseEnter={(e) => {
           if (!isOpen) {
-            e.currentTarget.style.borderColor = 'rgba(0, 75, 147, 0.35)'
-            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.85)'
-            e.currentTarget.style.boxShadow = '0 6px 16px rgba(10, 29, 83, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.95)'
+            e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.95)'
+            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.88)'
+            e.currentTarget.style.boxShadow = '0 4px 14px rgba(15, 23, 42, 0.08), inset 0 1px 1px #ffffff'
             e.currentTarget.style.transform = 'translateY(-1px)'
           }
         }}
         onMouseLeave={(e) => {
           if (!isOpen) {
             e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.75)'
-            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.55)'
-            e.currentTarget.style.boxShadow = '0 2px 10px rgba(10, 29, 83, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85)'
+            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.65)'
+            e.currentTarget.style.boxShadow = '0 2px 8px rgba(15, 23, 42, 0.04), inset 0 1px 1px rgba(255, 255, 255, 0.9)'
             e.currentTarget.style.transform = 'none'
           }
         }}
       >
         {/* Modern Crisp Bell SVG */}
         <svg
-          width={isMobile ? 18 : 20}
-          height={isMobile ? 18 : 20}
+          width={isMobile ? 15 : 20}
+          height={isMobile ? 15 : 20}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -524,20 +540,20 @@ export default function NotificationBell({ userId }) {
           <span
             style={{
               position: 'absolute',
-              top: -2,
-              right: -2,
-              minWidth: 19,
-              height: 19,
-              padding: '0 5px',
+              top: isMobile ? -3 : -2,
+              right: isMobile ? -3 : -2,
+              minWidth: isMobile ? 16 : 19,
+              height: isMobile ? 16 : 19,
+              padding: isMobile ? '0 3px' : '0 5px',
               borderRadius: 10,
               background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
               color: '#ffffff',
-              fontSize: 11,
+              fontSize: isMobile ? 9.5 : 11,
               fontWeight: 800,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              border: '2px solid #ffffff',
+              border: isMobile ? '1.5px solid #ffffff' : '2px solid #ffffff',
               boxShadow: '0 2px 6px rgba(220, 38, 38, 0.45)',
               lineHeight: 1
             }}
@@ -611,7 +627,7 @@ export default function NotificationBell({ userId }) {
                 <motion.div
                   key="header-notification-dropdown-panel"
                   id="header-notification-dropdown-panel"
-                  className="notification-dropdown glass-surface"
+                  className="notification-dropdown notification-dropdown-solid"
                   data-notification-panel="true"
                   ref={panelRef}
                   initial={isMobile ? { opacity: 0, y: -10, scale: 0.96 } : { opacity: 0, y: 12, scale: 0.95, filter: 'blur(10px)' }}
@@ -626,22 +642,11 @@ export default function NotificationBell({ userId }) {
                     width: isMobile ? 'auto' : 410,
                     maxWidth: isMobile ? 420 : '94vw',
                     margin: isMobile ? '0 auto' : undefined,
-                    background: isLiquidGlass
-                      ? 'var(--lg-bg)'
-                      : (isMobile
-                        ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0.42) 100%)'
-                        : 'linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 100%)'),
-                    backdropFilter: isLiquidGlass ? 'var(--lg-backdrop-filter)' : 'blur(50px) saturate(220%) contrast(104%)',
-                    WebkitBackdropFilter: isLiquidGlass ? 'var(--lg-backdrop-filter)' : 'blur(50px) saturate(220%) contrast(104%)',
+                    background: '#ffffff',
+                    backgroundColor: '#ffffff',
                     borderRadius: 24,
-                    border: isLiquidGlass
-                      ? 'var(--lg-border)'
-                      : (isMobile ? '1px solid rgba(255, 255, 255, 0.65)' : '1px solid rgba(255, 255, 255, 0.45)'),
-                    boxShadow: isLiquidGlass
-                      ? 'var(--lg-shadow)'
-                      : (isMobile
-                        ? '0 25px 70px -15px rgba(0, 0, 0, 0.4), inset 0 1.5px 0.5px rgba(255, 255, 255, 0.95), inset 0 -1px 1px rgba(255, 255, 255, 0.25)'
-                        : '0 30px 80px -15px rgba(10, 29, 83, 0.22), inset 0 1.5px 0.5px rgba(255, 255, 255, 0.85), inset 0 -1px 1px rgba(255, 255, 255, 0.15)'),
+                    border: '1px solid #e2e8f0',
+                    boxShadow: '0 25px 60px -12px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(0, 0, 0, 0.06)',
                     overflow: 'hidden',
                     zIndex: 999999,
                     display: 'flex',
@@ -652,12 +657,8 @@ export default function NotificationBell({ userId }) {
                   <div
                     style={{
                       padding: isMobile ? '14px 16px' : '16px 20px',
-                      borderBottom: isLiquidGlass
-                        ? '1px solid rgba(255, 255, 255, 0.2)'
-                        : '1px solid rgba(255, 255, 255, 0.25)',
-                      background: isLiquidGlass
-                        ? 'rgba(255, 255, 255, 0.08)'
-                        : (isMobile ? 'rgba(255, 255, 255, 0.25)' : 'rgba(255, 255, 255, 0.08)'),
+                      borderBottom: '1px solid #f1f5f9',
+                      background: '#ffffff',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
@@ -841,7 +842,7 @@ export default function NotificationBell({ userId }) {
                         return (
                           <motion.div
                             key={item.id}
-                            className="notification-item glass-surface"
+                            className={`notification-item notification-item-solid ${item.isUnread ? 'unread' : ''}`}
                             whileHover={{ scale: 1.01, y: -1 }}
                             transition={{ duration: 0.15 }}
                             onClick={() => handleItemClick(item)}
@@ -852,51 +853,26 @@ export default function NotificationBell({ userId }) {
                               alignItems: 'flex-start',
                               gap: 12,
                               cursor: 'pointer',
-                              background: isLiquidGlass
-                                ? (item.isUnread ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.14)')
-                                : (item.isUnread
-                                  ? (isMobile
-                                    ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.65) 0%, rgba(240, 248, 255, 0.38) 100%)'
-                                    : 'linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0%, rgba(240, 248, 255, 0.12) 100%)')
-                                  : (isMobile
-                                    ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.25) 100%)'
-                                    : 'linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 100%)')),
-                              backdropFilter: isLiquidGlass ? 'blur(10px)' : undefined,
-                              WebkitBackdropFilter: isLiquidGlass ? 'blur(10px)' : undefined,
-                              border: isLiquidGlass
-                                ? (item.isUnread ? '1px solid rgba(255, 255, 255, 0.55)' : '1px solid rgba(255, 255, 255, 0.35)')
-                                : (item.isUnread
-                                  ? '1px solid rgba(2, 132, 199, 0.35)'
-                                  : '1px solid rgba(255, 255, 255, 0.55)'),
-                              boxShadow: isLiquidGlass
-                                ? '0 4px 16px -2px rgba(0, 0, 0, 0.08), inset 0 1px 1px rgba(255, 255, 255, 0.7)'
-                                : (item.isUnread
-                                  ? '0 4px 16px -2px rgba(2, 132, 199, 0.1), inset 0 1px 1px rgba(255, 255, 255, 0.85), inset 0 -1px 0 rgba(255, 255, 255, 0.15)'
-                                  : '0 4px 12px -2px rgba(10, 29, 83, 0.03), inset 0 1px 1px rgba(255, 255, 255, 0.7), inset 0 -1px 0 rgba(255, 255, 255, 0.1)'),
+                              background: item.isUnread ? '#f0f9ff' : '#ffffff',
+                              backgroundColor: item.isUnread ? '#f0f9ff' : '#ffffff',
+                              border: item.isUnread ? '1px solid #bae6fd' : '1px solid #f1f5f9',
+                              boxShadow: item.isUnread
+                                ? '0 4px 14px -2px rgba(2, 132, 199, 0.12)'
+                                : '0 2px 8px -2px rgba(15, 23, 42, 0.04)',
                               position: 'relative',
                               transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
                             }}
                             onMouseEnter={(e) => {
-                              e.currentTarget.style.background = item.isUnread
-                                ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.5) 0%, rgba(224, 242, 254, 0.28) 100%)'
-                                : 'linear-gradient(135deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0.15) 100%)'
-                              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.7)'
-                              e.currentTarget.style.boxShadow = '0 8px 24px -4px rgba(10, 29, 83, 0.1), inset 0 1px 1.5px rgba(255, 255, 255, 0.95)'
+                              e.currentTarget.style.background = item.isUnread ? '#e0f2fe' : '#f8fafc'
+                              e.currentTarget.style.borderColor = item.isUnread ? '#7dd3fc' : '#e2e8f0'
+                              e.currentTarget.style.boxShadow = '0 6px 18px -4px rgba(10, 29, 83, 0.08)'
                             }}
                             onMouseLeave={(e) => {
-                              e.currentTarget.style.background = item.isUnread
-                                ? isMobile
-                                  ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.65) 0%, rgba(240, 248, 255, 0.38) 100%)'
-                                  : 'linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0%, rgba(240, 248, 255, 0.12) 100%)'
-                                : isMobile
-                                  ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.25) 100%)'
-                                  : 'linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 100%)'
-                              e.currentTarget.style.borderColor = item.isUnread
-                                ? 'rgba(2, 132, 199, 0.35)'
-                                : '1px solid rgba(255, 255, 255, 0.55)'
+                              e.currentTarget.style.background = item.isUnread ? '#f0f9ff' : '#ffffff'
+                              e.currentTarget.style.borderColor = item.isUnread ? '#bae6fd' : '#f1f5f9'
                               e.currentTarget.style.boxShadow = item.isUnread
-                                ? '0 4px 16px -2px rgba(2, 132, 199, 0.1), inset 0 1px 1px rgba(255, 255, 255, 0.85), inset 0 -1px 0 rgba(255, 255, 255, 0.15)'
-                                : '0 4px 12px -2px rgba(10, 29, 83, 0.03), inset 0 1px 1px rgba(255, 255, 255, 0.7), inset 0 -1px 0 rgba(255, 255, 255, 0.1)'
+                                ? '0 4px 14px -2px rgba(2, 132, 199, 0.12)'
+                                : '0 2px 8px -2px rgba(15, 23, 42, 0.04)'
                             }}
                           >
                             {/* Category Frosted Glass Capsule Icon */}
@@ -1036,8 +1012,8 @@ export default function NotificationBell({ userId }) {
                   <div
                     style={{
                       padding: '12px 18px',
-                      borderTop: isLiquidGlass ? '1px solid rgba(255, 255, 255, 0.18)' : '1px solid rgba(255, 255, 255, 0.2)',
-                      background: isLiquidGlass ? 'rgba(255, 255, 255, 0.05)' : (isMobile ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.06)'),
+                      borderTop: '1px solid #f1f5f9',
+                      background: '#ffffff',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center'
@@ -1047,14 +1023,8 @@ export default function NotificationBell({ userId }) {
                       type="button"
                       onClick={handleViewAll}
                       style={{
-                        background: isLiquidGlass
-                          ? 'rgba(255, 255, 255, 0.22)'
-                          : (isMobile
-                            ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.35) 100%)'
-                            : 'linear-gradient(135deg, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.08) 100%)'),
-                        backdropFilter: isLiquidGlass ? 'blur(10px)' : undefined,
-                        WebkitBackdropFilter: isLiquidGlass ? 'blur(10px)' : undefined,
-                        border: isLiquidGlass ? '1px solid rgba(255, 255, 255, 0.55)' : '1px solid rgba(255, 255, 255, 0.65)',
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
                         color: '#004b93',
                         fontSize: 12.5,
                         fontWeight: 800,
@@ -1062,26 +1032,18 @@ export default function NotificationBell({ userId }) {
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: 8,
-                        padding: '7px 16px',
-                        borderRadius: 14,
-                        boxShadow: isLiquidGlass
-                          ? '0 4px 16px rgba(0, 0, 0, 0.06), inset 0 1px 1.5px rgba(255, 255, 255, 0.85)'
-                          : '0 4px 16px rgba(10, 29, 83, 0.05), inset 0 1px 1.5px rgba(255, 255, 255, 0.95)',
+                        padding: '8px 18px',
+                        borderRadius: 12,
+                        boxShadow: '0 2px 6px rgba(10, 29, 83, 0.04)',
                         transition: 'all 0.2s ease'
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.background = 'linear-gradient(135deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0.35) 100%)'
-                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.85)'
-                        e.currentTarget.style.transform = 'translateY(-1px)'
-                        e.currentTarget.style.boxShadow = '0 6px 22px rgba(2, 132, 199, 0.15), inset 0 1px 1.5px #fff'
+                        e.currentTarget.style.background = '#f1f5f9'
+                        e.currentTarget.style.borderColor = '#cbd5e1'
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.background = isMobile
-                          ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.35) 100%)'
-                          : 'linear-gradient(135deg, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.08) 100%)'
-                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.65)'
-                        e.currentTarget.style.transform = 'none'
-                        e.currentTarget.style.boxShadow = '0 4px 16px rgba(10, 29, 83, 0.05), inset 0 1px 1.5px rgba(255, 255, 255, 0.85)'
+                        e.currentTarget.style.background = '#f8fafc'
+                        e.currentTarget.style.borderColor = '#e2e8f0'
                       }}
                     >
                       <span>View all notifications in Dashboard</span>
@@ -1099,13 +1061,17 @@ export default function NotificationBell({ userId }) {
           : dropdownPanel
       })()}
 
-      {/* Global In-Page Promotion Card Modal View */}
-      <PromotionCardModal
-        isOpen={Boolean(selectedPromo)}
-        onClose={() => setSelectedPromo(null)}
-        slug={selectedPromo?.slug}
-        actionLink={selectedPromo?.actionLink}
-      />
+      {/* Global In-Page Promotion Card Modal View (Lazy Loaded) */}
+      {selectedPromo && (
+        <Suspense fallback={null}>
+          <PromotionCardModal
+            isOpen={Boolean(selectedPromo)}
+            onClose={() => setSelectedPromo(null)}
+            slug={selectedPromo?.slug}
+            actionLink={selectedPromo?.actionLink}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

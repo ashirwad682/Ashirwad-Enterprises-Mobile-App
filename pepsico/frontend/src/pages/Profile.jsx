@@ -3043,31 +3043,56 @@ function DocumentVerificationSection({
   const [hoveredDocumentType, setHoveredDocumentType] = useState('')
 
   return (
-    <section style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 20, padding: 28, display: 'grid', gap: 18, boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-      <style>{`@keyframes docLinkPulse { 0% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.03); opacity: 0.82; } 100% { transform: scale(1); opacity: 1; } } @keyframes docFullLineFlow { 0% { background-position: 0% 50%; transform: scaleX(0.94); } 50% { background-position: 100% 50%; transform: scaleX(1); } 100% { background-position: 200% 50%; transform: scaleX(0.94); } }`}</style>
+    <section style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 20, padding: isMobile ? '20px 18px' : 28, display: 'grid', gap: 18, boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
       <div style={{ display: 'grid', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#0f172a', letterSpacing: '-0.02em' }}>Document verification</h2>
-          <span
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>Document verification</h2>
+            <span
+              style={{
+                padding: '5px 12px',
+                borderRadius: 999,
+                fontSize: 11,
+                fontWeight: 700,
+                background: statusStyle.background,
+                color: statusStyle.color,
+                border: `1px solid ${statusStyle.border}`,
+                letterSpacing: 0.3,
+                textTransform: 'uppercase'
+              }}
+            >
+              {statusStyle.icon} {statusStyle.label}
+            </span>
+          </div>
+
+          <Link
+            to="/dashboard/settings#documents"
             style={{
-              padding: '6px 12px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '8px 16px',
               borderRadius: 999,
-              fontSize: 11,
+              background: '#faf6f0',
+              border: '1px solid #ecdcc4',
+              color: '#ea580c',
+              fontSize: 12.5,
               fontWeight: 700,
-              background: statusStyle.background,
-              color: statusStyle.color,
-              border: `1px solid ${statusStyle.border}`,
-              letterSpacing: 0.3,
-              textTransform: 'uppercase'
+              textDecoration: 'none',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+              transition: 'all 0.15s ease'
             }}
           >
-            {statusStyle.icon} {statusStyle.label}
-          </span>
+            <span>Upload & Manage Documents</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M7 17L17 7"/>
+              <path d="M7 7h10v10"/>
+            </svg>
+          </Link>
         </div>
         <p style={{ margin: 0, fontSize: 13, color: '#6b7280', lineHeight: 1.6 }}>
-          Upload Aadhaar Card, PAN Card, and GST Certificate. Once uploaded, a document is locked until admin rejection.
+          Review submitted statutory partner verification records. To upload new documents or update verification details, visit <strong>Settings → Documents & KYC</strong>.
         </p>
-        <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>Allowed formats: PDF/JPG/PNG. Maximum size: 5MB per file.</p>
       </div>
 
       {loading ? (
@@ -3077,89 +3102,99 @@ function DocumentVerificationSection({
       ) : (
         <div style={{ border: isMobile ? 'none' : '1px solid #e5e7eb', borderRadius: 14, overflow: isMobile ? 'visible' : 'auto', display: 'grid', gap: isMobile ? 16 : 0 }}>
           {!isMobile && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.2fr 1fr 1fr', background: '#f8fafc', borderBottom: '1px solid #e5e7eb', minWidth: 760 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr 1.2fr 1fr', background: '#f8fafc', borderBottom: '1px solid #e5e7eb', minWidth: 760 }}>
               <HeaderCell>Document Name</HeaderCell>
-              <HeaderCell>Upload File</HeaderCell>
-              <HeaderCell>Upload Date</HeaderCell>
               <HeaderCell>Status</HeaderCell>
+              <HeaderCell>Upload Date & Size</HeaderCell>
+              <HeaderCell>Actions</HeaderCell>
             </div>
           )}
 
           {REQUIRED_DOCUMENTS.map((requiredDocument) => {
             const record = documents?.get?.(requiredDocument.documentType)
-            const status = record?.status || 'Pending'
-            const canUpload = !record || status === 'Rejected'
-            const isUploading = uploadingDocumentType === requiredDocument.documentType
+            const status = record?.status || (record ? 'Pending' : 'Not Uploaded')
             const isViewing = viewingDocumentType === requiredDocument.documentType
-            const isHovered = hoveredDocumentType === requiredDocument.documentType
-            const shouldAnimateLine = isViewing || isHovered
-            const uploadInputId = `upload-${requiredDocument.documentType}`
 
             const statusTone = status === 'Approved'
-              ? { bg: '#dcfce7', color: '#166534' }
+              ? { bg: '#dcfce7', color: '#166534', border: '#bbf7d0' }
               : status === 'Rejected'
-                ? { bg: '#fee2e2', color: '#991b1b' }
-                : { bg: '#fef3c7', color: '#854d0e' }
+                ? { bg: '#fee2e2', color: '#991b1b', border: '#fecaca' }
+                : status === 'Not Uploaded'
+                  ? { bg: '#f1f5f9', color: '#64748b', border: '#e2e8f0' }
+                  : { bg: '#fef3c7', color: '#854d0e', border: '#fde68a' }
 
             if (isMobile) {
               return (
-                <div key={requiredDocument.documentType} style={{ background: '#f8fafc', border: '1px solid #e5e7eb', borderRadius: 14, padding: 16, display: 'grid', gap: 14, boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+                <div key={requiredDocument.documentType} style={{ background: '#f8fafc', border: '1px solid #e5e7eb', borderRadius: 14, padding: 16, display: 'grid', gap: 12, boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 15 }}>{requiredDocument.documentName}</div>
-                    <span style={{ padding: '4px 10px', borderRadius: 999, fontSize: 10, fontWeight: 700, background: statusTone.bg, color: statusTone.color, textTransform: 'uppercase' }}>
+                    <div>
+                      <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 15 }}>{requiredDocument.documentName}</div>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                        {record?.uploaded_at ? FORMAT_DATETIME.format(new Date(record.uploaded_at)) : 'No file uploaded yet'}
+                      </div>
+                    </div>
+                    <span style={{ padding: '4px 10px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, background: statusTone.bg, color: statusTone.color, border: `1px solid ${statusTone.border}`, textTransform: 'uppercase' }}>
                       {status}
                     </span>
                   </div>
-                  
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                    <div>
-                      <label
-                        htmlFor={uploadInputId}
-                        style={{
-                          display: 'inline-block',
-                          padding: '8px 14px',
-                          borderRadius: 8,
-                          border: '1px solid #d1d5db',
-                          background: canUpload && !isUploading ? '#fff' : '#f1f5f9',
-                          color: canUpload && !isUploading ? '#1f2937' : '#94a3b8',
-                          fontSize: 13,
-                          fontWeight: 600,
-                          cursor: canUpload && !isUploading ? 'pointer' : 'not-allowed',
-                          boxShadow: canUpload && !isUploading ? '0 1px 2px rgba(0,0,0,0.05)' : 'none'
-                        }}
-                      >
-                        {isUploading ? 'Uploading...' : canUpload ? 'Upload file' : 'Locked'}
-                      </label>
-                      <input
-                        id={uploadInputId}
-                        type="file"
-                        accept=".pdf,.jpg,.jpeg,.png"
-                        style={{ display: 'none' }}
-                        disabled={!canUpload || isUploading}
-                        onChange={(event) => onUpload(event, requiredDocument.documentType)}
-                      />
-                    </div>
-                    
-                    {record && (
-                      <div
-                        onClick={() => { if (!isViewing) onViewDocument(record) }}
-                        style={{ color: PROFILE_BRAND_COLORS.saffron, fontSize: 14, fontWeight: 600, cursor: isViewing ? 'not-allowed' : 'pointer' }}
-                      >
-                        {isViewing ? 'Opening...' : 'View File ↗'}
-                      </div>
-                    )}
-                  </div>
-                  
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: '#64748b', borderTop: '1px dashed #e2e8f0', paddingTop: 12 }}>
-                    <span>{record?.uploaded_at ? FORMAT_DATETIME.format(new Date(record.uploaded_at)) : 'No file uploaded'}</span>
-                    {record?.file_size_bytes && <span>{formatFileSize(record.file_size_bytes)}</span>}
-                  </div>
 
                   {record?.rejection_reason && (
-                    <div style={{ fontSize: 13, color: '#b91c1c', background: '#fef2f2', padding: '10px 12px', borderRadius: 8, marginTop: 4 }}>
-                      <strong>Reason:</strong> {record.rejection_reason}
+                    <div style={{ fontSize: 12.5, color: '#b91c1c', background: '#fef2f2', border: '1px solid #fee2e2', padding: '8px 12px', borderRadius: 8 }}>
+                      <strong>Rejection reason:</strong> {record.rejection_reason}
                     </div>
                   )}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingTop: 8, borderTop: '1px dashed #e2e8f0' }}>
+                    <div style={{ fontSize: 12, color: '#64748b' }}>
+                      {record?.file_size_bytes ? formatFileSize(record.file_size_bytes) : (record ? 'Uploaded' : 'Pending Upload')}
+                    </div>
+
+                    {record ? (
+                      <button
+                        type="button"
+                        onClick={() => { if (!isViewing) onViewDocument(record) }}
+                        disabled={isViewing}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '7px 14px',
+                          borderRadius: 8,
+                          background: '#faf6f0',
+                          border: '1px solid #ecdcc4',
+                          color: '#ea580c',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          cursor: isViewing ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                          <circle cx="12" cy="12" r="3"/>
+                        </svg>
+                        <span>{isViewing ? 'Opening Preview...' : 'View Document ↗'}</span>
+                      </button>
+                    ) : (
+                      <Link
+                        to="/dashboard/settings#documents"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '7px 14px',
+                          borderRadius: 8,
+                          background: '#ffffff',
+                          border: '1px solid #ea580c',
+                          color: '#ea580c',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          textDecoration: 'none'
+                        }}
+                      >
+                        <span>Upload in Settings ↗</span>
+                      </Link>
+                    )}
+                  </div>
                 </div>
               )
             }
@@ -3169,114 +3204,30 @@ function DocumentVerificationSection({
                 key={requiredDocument.documentType}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '1.2fr 1.2fr 1fr 1fr',
+                  gridTemplateColumns: '1.4fr 1fr 1.2fr 1fr',
                   borderBottom: '1px solid #f1f5f9',
-                  alignItems: 'start',
+                  alignItems: 'center',
                   minWidth: 760
                 }}
               >
                 <BodyCell>
                   <div style={{ fontWeight: 600, color: '#0f172a' }}>{requiredDocument.documentName}</div>
-                  {record && (
-                    <div
-                      onClick={() => {
-                        if (!isViewing) onViewDocument(record)
-                      }}
-                      onMouseEnter={() => setHoveredDocumentType(requiredDocument.documentType)}
-                      onMouseLeave={() => setHoveredDocumentType('')}
-                      style={{
-                        marginTop: 6,
-                        color: PROFILE_BRAND_COLORS.saffron,
-                        fontSize: 12,
-                        fontWeight: 600,
-                        cursor: isViewing ? 'not-allowed' : 'pointer',
-                        width: 'fit-content',
-                        display: 'inline-flex',
-                        flexDirection: 'column',
-                        overflow: 'hidden',
-                        opacity: isViewing ? 0.7 : 1,
-                        animation: isViewing ? 'docLinkPulse 0.8s ease-in-out infinite' : 'none',
-                        userSelect: 'none'
-                      }}
-                      role="button"
-                      aria-disabled={isViewing}
-                      tabIndex={0}
-                      onKeyDown={(event) => {
-                        if (isViewing) return
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
-                          onViewDocument(record)
-                        }
-                      }}
-                    >
-                      {isViewing ? 'Opening...' : 'View uploaded file'}
-                      <div
-                        style={{
-                          marginTop: 4,
-                          height: 2,
-                          borderRadius: 999,
-                          width: '100%',
-                          background: `linear-gradient(90deg, ${PROFILE_BRAND_COLORS.amber}, ${PROFILE_BRAND_COLORS.saffron}, ${PROFILE_BRAND_COLORS.navy})`,
-                          backgroundSize: '220% 100%',
-                          animation: shouldAnimateLine ? 'docFullLineFlow 1.5s linear infinite' : 'none',
-                          transformOrigin: 'center',
-                          opacity: shouldAnimateLine ? 1 : 0,
-                          transition: 'opacity 0.2s ease'
-                        }}
-                      />
-                    </div>
-                  )}
-                </BodyCell>
-
-                <BodyCell>
-                  <label
-                    htmlFor={uploadInputId}
-                    style={{
-                      display: 'inline-block',
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      border: '1px solid #d1d5db',
-                      background: canUpload && !isUploading ? '#fff' : '#f1f5f9',
-                      color: canUpload && !isUploading ? '#1f2937' : '#94a3b8',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: canUpload && !isUploading ? 'pointer' : 'not-allowed'
-                    }}
-                  >
-                    {isUploading ? 'Uploading...' : canUpload ? 'Upload file' : 'Locked'}
-                  </label>
-                  <input
-                    id={uploadInputId}
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    style={{ display: 'none' }}
-                    disabled={!canUpload || isUploading}
-                    onChange={(event) => onUpload(event, requiredDocument.documentType)}
-                  />
-                  {record && !canUpload && status !== 'Rejected' && (
-                    <div style={{ marginTop: 6, fontSize: 11, color: '#64748b' }}>Locked until admin review.</div>
-                  )}
-                </BodyCell>
-
-                <BodyCell>
-                  <div style={{ color: '#334155', fontSize: 12 }}>
-                    {record?.uploaded_at ? FORMAT_DATETIME.format(new Date(record.uploaded_at)) : '—'}
+                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                    {requiredDocument.documentType === 'aadhaar' ? 'UIDAI National Identity' : requiredDocument.documentType === 'pan' ? 'Commercial Tax Account' : 'GSTIN Registration Certificate'}
                   </div>
-                  {record?.file_size_bytes ? (
-                    <div style={{ marginTop: 4, fontSize: 11, color: '#94a3b8' }}>{formatFileSize(record.file_size_bytes)}</div>
-                  ) : null}
                 </BodyCell>
 
                 <BodyCell>
                   <span
                     style={{
                       display: 'inline-block',
-                      padding: '5px 10px',
+                      padding: '5px 11px',
                       borderRadius: 999,
                       fontSize: 11,
                       fontWeight: 700,
                       background: statusTone.bg,
                       color: statusTone.color,
+                      border: `1px solid ${statusTone.border}`,
                       textTransform: 'uppercase',
                       letterSpacing: 0.2
                     }}
@@ -3289,11 +3240,120 @@ function DocumentVerificationSection({
                     </div>
                   ) : null}
                 </BodyCell>
+
+                <BodyCell>
+                  <div style={{ color: '#334155', fontSize: 12 }}>
+                    {record?.uploaded_at ? FORMAT_DATETIME.format(new Date(record.uploaded_at)) : 'No record on file'}
+                  </div>
+                  {record?.file_size_bytes ? (
+                    <div style={{ marginTop: 3, fontSize: 11, color: '#94a3b8' }}>{formatFileSize(record.file_size_bytes)}</div>
+                  ) : null}
+                </BodyCell>
+
+                <BodyCell>
+                  {record ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isViewing) onViewDocument(record)
+                      }}
+                      onMouseEnter={() => setHoveredDocumentType(requiredDocument.documentType)}
+                      onMouseLeave={() => setHoveredDocumentType('')}
+                      disabled={isViewing}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '6px 14px',
+                        borderRadius: 8,
+                        background: '#faf6f0',
+                        border: '1px solid #ecdcc4',
+                        color: '#ea580c',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: isViewing ? 'not-allowed' : 'pointer',
+                        transition: 'all 0.15s ease'
+                      }}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                        <circle cx="12" cy="12" r="3"/>
+                      </svg>
+                      <span>{isViewing ? 'Opening...' : 'View Document ↗'}</span>
+                    </button>
+                  ) : (
+                    <Link
+                      to="/dashboard/settings#documents"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '6px 14px',
+                        borderRadius: 8,
+                        background: '#f8fafc',
+                        border: '1px solid #cbd5e1',
+                        color: '#475569',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        textDecoration: 'none',
+                        transition: 'all 0.15s ease'
+                      }}
+                    >
+                      <span>Upload in Settings ↗</span>
+                    </Link>
+                  )}
+                </BodyCell>
               </div>
             )
           })}
         </div>
       )}
+
+      {/* Enterprise KYC Hub Gateway Banner */}
+      <div style={{
+        marginTop: 6,
+        padding: '14px 18px',
+        borderRadius: 14,
+        background: '#f8fafc',
+        border: '1px solid #e2e8f0',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: 12
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, color: '#475569', minWidth: 240 }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ea580c" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <circle cx="12" cy="12" r="10"/>
+            <line x1="12" y1="16" x2="12" y2="12"/>
+            <line x1="12" y1="8" x2="12.01" y2="8"/>
+          </svg>
+          <span>
+            Document uploads, UIDAI Aadhaar verification, PAN, and GST validations are managed in the <strong>Settings KYC Hub</strong>.
+          </span>
+        </div>
+
+        <Link
+          to="/dashboard/settings#documents"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            background: '#ea580c',
+            color: '#ffffff',
+            border: 'none',
+            padding: '8px 16px',
+            borderRadius: 8,
+            fontSize: 12.5,
+            fontWeight: 700,
+            textDecoration: 'none',
+            whiteSpace: 'nowrap',
+            boxShadow: '0 2px 6px rgba(234, 88, 12, 0.25)'
+          }}
+        >
+          <span>Go to Documents & KYC Hub →</span>
+        </Link>
+      </div>
 
       {error && (
         <div

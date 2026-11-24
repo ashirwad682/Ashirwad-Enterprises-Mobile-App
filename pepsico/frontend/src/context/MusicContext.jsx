@@ -104,6 +104,12 @@ export const MusicProvider = ({ children }) => {
 
     const switchTrack = async () => {
       if (!audio.paused) await fadeOut(audio);
+      audio.onerror = () => {
+        if (!audio.src.endsWith('/welcome.mp3')) {
+          audio.src = '/welcome.mp3';
+          fadeIn(audio).catch(() => {});
+        }
+      };
       audio.src = desired.src;
       audio.preload = 'none'; // ensure it stays non-preloading until play is called
       audio.loop = desired.loop;

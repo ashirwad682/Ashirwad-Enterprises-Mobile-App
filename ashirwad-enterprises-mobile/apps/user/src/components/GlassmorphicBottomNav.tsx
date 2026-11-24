@@ -9,6 +9,9 @@ import {
   Image,
   Animated,
 } from 'react-native';
+
+const useWindowDimensions: () => { width: number; height: number } =
+  (require('react-native') as any).useWindowDimensions || (() => Dimensions.get('window'));
 import { useTheme } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
 
@@ -409,14 +412,21 @@ export const GlassmorphicBottomNav: React.FC<GlassmorphicBottomNavProps> = ({
   const { isDark } = useTheme();
   const { user } = useAuth();
   const effectivePhoto = profilePhotoUrl || user?.profile_photo_url;
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isLandscape = windowWidth > windowHeight;
+  const bottomOffset = isLandscape
+    ? (Platform.OS === 'ios' ? 10 : 16)
+    : (Platform.OS === 'ios' ? 24 : 56);
+  const pillWidth = Math.min(windowWidth - 24, 430);
 
   return (
-    <View style={styles.floatingWrapper} pointerEvents="box-none">
+    <View style={[styles.floatingWrapper, { bottom: bottomOffset }]} pointerEvents="box-none">
       {/* ─── Ultra-Sleek White Frosted Glass Capsule Pill ─── */}
       <View
         style={[
           styles.pillContainer,
           {
+            width: pillWidth,
             backgroundColor: isDark ? 'rgba(30, 41, 59, 0.85)' : 'rgba(255, 255, 255, 0.84)',
             borderColor: isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.95)',
           },
@@ -761,7 +771,7 @@ const styles = StyleSheet.create({
     zIndex: 100,
   },
   pillContainer: {
-    width: Math.min(SCREEN_WIDTH - 24, 430),
+    maxWidth: 430,
     height: 64,
     borderRadius: 32,
     borderWidth: 1.5,

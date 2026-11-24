@@ -477,7 +477,7 @@ export default function DeliveryAttendanceCard({ deliveryPartnerId, modalView = 
             {historyRows.length === 0 ? (
               <div style={{ color: '#94a3b8', fontSize: 12 }}>No attendance entries yet.</div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
+              <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 520 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b', fontSize: 12 }}>
@@ -530,6 +530,9 @@ export default function DeliveryAttendanceCard({ deliveryPartnerId, modalView = 
               style={{
                 width: '100%',
                 maxWidth: 760,
+                maxHeight: '92vh',
+                overflowY: 'auto',
+                WebkitOverflowScrolling: 'touch',
                 background: '#fff',
                 borderRadius: 16,
                 border: '1px solid #e2e8f0',

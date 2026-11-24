@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 
 const rawBase = (import.meta.env.VITE_API_BASE || '').trim();
-const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : 'http://localhost:5001';
+const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : (import.meta.env.PROD ? '' : 'http://localhost:5001');
 const INITIAL_OTP_SEND_THROTTLE_MS = 2500
 const initialOtpSendTracker = new Map()
 

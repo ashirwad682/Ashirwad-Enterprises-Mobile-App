@@ -328,7 +328,7 @@ export async function generateBillPdf(orderId, supabase) {
 
         // Colors
         const primaryColor   = '#f0641c' // Saffron Orange
-        const secondaryColor = '#0a1d53' // Navy Blue
+        const secondaryColor = '#c2410c' // Deep Saffron Terracotta
         const goldColor      = '#fbbf24' // Premium Gold
         const textColor      = '#0f172a' // Slate 900
         const mutedColor      = '#64748b' // Slate 500

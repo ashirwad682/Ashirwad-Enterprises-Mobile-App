@@ -678,37 +678,7 @@ export const FAQS = [
   },
   {
     q: 'How can I download an official GST Tax Invoice?',
-    a: 'In the Ashirwad mobile app, tap the [Orders](/dashboard/orders) tab at the bottom, find your order card, and tap the "📄 Invoice" button. This opens the official GST Tax Invoice with view, PDF download, print, and share options. Invoices include full HSN codes and CGST/SGST tax breakdowns for claiming Input Tax Credit (ITC).',
+    a: 'Go to [Orders Dashboard](/dashboard/orders), find your approved order, and click the "Download GST Invoice" button. Invoices include full HSN codes and CGST/SGST tax breakdowns for claiming Input Tax Credit (ITC).',
     category: 'Invoicing'
-  },
-  {
-    q: 'How do I view invoice in the mobile app?',
-    a: 'To view your invoice in the mobile app, tap the "Orders" tab in the bottom navigation bar. Locate the order you want the bill for, and tap the "📄 Invoice" button on the order card. You can also tap the "📄 Invoice" button on the order card directly in this chatbot.',
-    category: 'Invoicing'
-  },
-  {
-    q: 'How do I track my order and get delivery OTP in the mobile app?',
-    a: 'In the mobile app, tap the "Orders" tab at the bottom and tap "🚚 Track Live" on your order card, or open the "Track Order" screen. You will see the live delivery route, assigned driver name with a 1-tap call button, and your 4-digit doorstep delivery OTP required at stock handover.',
-    category: 'Logistics'
-  },
-  {
-    q: 'How does the Wholesale Wallet work in the mobile app?',
-    a: 'In the mobile app, tap the "Wallet" tab at the bottom. You can view your real-time pre-funded balance, top up instantly using Razorpay UPI or Net Banking, view your transaction ledger history, and download an official Account Statement PDF. Wallet funds provide instant 1-click checkout for crate purchases.',
-    category: 'Wallet'
-  },
-  {
-    q: 'How do volume slab discounts work in the mobile app?',
-    a: 'In the mobile app, tap the "Products" tab to browse beverages and snacks. Each product displays active volume slab tiers (Tier 1: 5-9 units 5% OFF, Tier 2: 10-24 units 10% OFF, Tier 3: 25+ units 15% OFF). As you increase item quantities in your Cart, the volume discount is calculated and applied automatically in real time.',
-    category: 'Pricing'
-  },
-  {
-    q: 'How do I update KYC documents or add warehouse delivery address in mobile settings?',
-    a: 'In the mobile app, tap "Settings" (or gear icon on Profile). Go to "Addresses & Locations" to add or edit delivery warehouses and godowns with automatic pincode lookup. Go to "Documents & KYC" to upload your GST Certificate, Aadhaar Card, PAN Card, or Trade License.',
-    category: 'Settings'
-  },
-  {
-    q: 'How do I raise a support ticket or report damaged bottles in the mobile app?',
-    a: 'In the mobile app, open "Support Ticket" from the menu or tap the support button on an order card. Select your issue category (e.g. Broken Crate, Bottle Leakage, Shortage), attach photo proof directly from your camera, and submit. Our Patna warehouse manager will review and approve replacement or wallet refund.',
-    category: 'Support'
   }
 ];

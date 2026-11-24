@@ -3,8 +3,11 @@ import { supabase } from '../lib/supabaseClient'
 import { fetchUserOrders, getCachedDataSync } from '../api/client'
 import { motion } from 'framer-motion'
 import { useMediaQuery } from '../lib/useMediaQuery'
+import { useTheme } from '../theme/ThemeContext'
 
-export default function Analytics({ userId }) {
+export default function Analytics({ userId, embedded = false }) {
+  const themeContext = typeof useTheme === 'function' ? useTheme() : null
+  const isDark = themeContext?.isDark || false
   const cachedOrders = userId ? getCachedDataSync(`orders_${userId}`) : getCachedDataSync('orders_current_user')
   const [orders, setOrders] = useState(cachedOrders || [])
   const [loading, setLoading] = useState(!cachedOrders)
@@ -151,13 +154,13 @@ export default function Analytics({ userId }) {
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
-          <div style={{ color: '#6b7280', fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
+          <div style={{ color: isDark ? '#cbd5e1' : '#6b7280', fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
             {title}
           </div>
           <div style={{ fontSize: 32, fontWeight: 800, color: color, marginBottom: 4 }}>
             {value}
           </div>
-          <div style={{ fontSize: 12, color: '#9ca3af' }}>{subtitle}</div>
+          <div style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#9ca3af' }}>{subtitle}</div>
         </div>
         <div style={{ fontSize: 32, opacity: 0.8 }}>{icon}</div>
       </div>
@@ -166,42 +169,44 @@ export default function Analytics({ userId }) {
 
   return (
     <div>
-      {/* Header */}
-      <motion.div
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        style={{
-          padding: isMobile ? '20px' : '32px',
-          background: 'linear-gradient(135deg, #FF8C00 0%, #FFB347 100%)',
-          borderRadius: 16,
-          color: '#fff',
-          marginBottom: 32,
-          position: 'relative',
-          overflow: 'hidden'
-        }}
-      >
-        <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 20% 50%, rgba(255,255,255,0.1), transparent 40%)', pointerEvents: 'none' }} />
-        <div style={{ position: 'relative', zIndex: 1 }}>
-          <h2 style={{ margin: '0 0 8px 0', fontSize: isMobile ? 24 : 32, fontWeight: 800 }}>📊 Business Analytics</h2>
-          <p style={{ margin: 0, opacity: 0.95, fontSize: isMobile ? 13 : 15 }}>Track your order trends and spending patterns</p>
-        </div>
-      </motion.div>
+      {/* Header - shown when not embedded */}
+      {!embedded && (
+        <motion.div
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          style={{
+            padding: isMobile ? '20px' : '32px',
+            background: 'linear-gradient(135deg, #FF8C00 0%, #FFB347 100%)',
+            borderRadius: 16,
+            color: '#fff',
+            marginBottom: 32,
+            position: 'relative',
+            overflow: 'hidden'
+          }}
+        >
+          <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 20% 50%, rgba(255,255,255,0.1), transparent 40%)', pointerEvents: 'none' }} />
+          <div style={{ position: 'relative', zIndex: 1 }}>
+            <h2 style={{ margin: '0 0 8px 0', fontSize: isMobile ? 24 : 32, fontWeight: 800 }}>📊 Business Analytics</h2>
+            <p style={{ margin: 0, opacity: 0.95, fontSize: isMobile ? 13 : 15 }}>Track your order trends and spending patterns</p>
+          </div>
+        </motion.div>
+      )}
 
       {/* Month Selector Filter Bar */}
       <div style={{
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        background: '#ffffff',
-        border: '1px solid #ebdcc4',
+        background: isDark ? '#131b2e' : '#ffffff',
+        border: isDark ? '1px solid #26334d' : '1px solid #ebdcc4',
         borderRadius: 16,
         padding: '16px 24px',
         marginBottom: 24,
-        boxShadow: '0 8px 24px rgba(53, 36, 20, 0.03)',
+        boxShadow: isDark ? '0 8px 24px rgba(0,0,0,0.2)' : '0 8px 24px rgba(53, 36, 20, 0.03)',
         flexWrap: 'wrap',
         gap: 12
       }}>
-        <div style={{ fontSize: 15, fontWeight: 800, color: '#111827' }}>
+        <div style={{ fontSize: 15, fontWeight: 800, color: isDark ? '#f8fafc' : '#111827' }}>
           📅 Filter Analytics by Month
         </div>
         <select
@@ -209,12 +214,12 @@ export default function Analytics({ userId }) {
           onChange={(e) => setSelectedMonth(e.target.value)}
           style={{
             padding: '10px 16px',
-            border: '1px solid #ebdcc4',
+            border: isDark ? '1px solid #334155' : '1px solid #ebdcc4',
             borderRadius: 12,
             fontSize: 14,
             fontWeight: 700,
-            color: '#475569',
-            background: '#ffffff',
+            color: isDark ? '#f1f5f9' : '#475569',
+            background: isDark ? '#1e293b' : '#ffffff',
             cursor: 'pointer',
             minWidth: 220
           }}
@@ -268,27 +273,27 @@ export default function Analytics({ userId }) {
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.3 }}
         style={{
-          background: 'white',
-          border: '1px solid #e5e7eb',
+          background: isDark ? '#131b2e' : 'white',
+          border: isDark ? '1px solid #26334d' : '1px solid #e5e7eb',
           borderRadius: 16,
           padding: 28,
           marginBottom: 32,
-          boxShadow: '0 2px 8px rgba(0,0,0,0.05)'
+          boxShadow: isDark ? '0 4px 16px rgba(0,0,0,0.25)' : '0 2px 8px rgba(0,0,0,0.05)'
         }}
       >
-        <h3 style={{ margin: '0 0 24px 0', fontSize: 20, fontWeight: 700, color: '#1f2937' }}>
+        <h3 style={{ margin: '0 0 24px 0', fontSize: 20, fontWeight: 700, color: isDark ? '#f8fafc' : '#1f2937' }}>
           📋 Orders by Status
         </h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
           {Object.entries(stats.ordersByStatus).map(([status, count], idx) => {
             const statusColors = {
-              'Pending': { color: '#f59e0b', bg: '#fffbeb' },
-              'Approved': { color: '#3b82f6', bg: '#eff6ff' },
-              'Dispatched': { color: '#4CAF50', bg: '#E8F5E9' },
-              'Delivered': { color: '#10b981', bg: '#f0fdf4' },
-              'Cancelled': { color: '#ef4444', bg: '#fef2f2' }
+              'Pending': { color: '#f59e0b', bg: isDark ? 'rgba(245, 158, 11, 0.15)' : '#fffbeb' },
+              'Approved': { color: '#3b82f6', bg: isDark ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff' },
+              'Dispatched': { color: '#4CAF50', bg: isDark ? 'rgba(76, 175, 80, 0.15)' : '#E8F5E9' },
+              'Delivered': { color: '#10b981', bg: isDark ? 'rgba(16, 185, 129, 0.15)' : '#f0fdf4' },
+              'Cancelled': { color: '#ef4444', bg: isDark ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2' }
             }
-            const config = statusColors[status] || { color: '#6b7280', bg: '#f3f4f6' }
+            const config = statusColors[status] || { color: '#6b7280', bg: isDark ? '#1e293b' : '#f3f4f6' }
             const percentage = ((count / stats.totalOrders) * 100).toFixed(1)
 
             return (
@@ -306,12 +311,12 @@ export default function Analytics({ userId }) {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
                   <div style={{ fontWeight: 700, color: config.color }}>{status}</div>
-                  <div style={{ color: '#6b7280', fontWeight: 600 }}>{percentage}%</div>
+                  <div style={{ color: isDark ? '#94a3b8' : '#6b7280', fontWeight: 600 }}>{percentage}%</div>
                 </div>
                 <div style={{ fontSize: 24, fontWeight: 800, color: config.color, marginBottom: 8 }}>
                   {count}
                 </div>
-                <div style={{ width: '100%', height: 6, background: '#e5e7eb', borderRadius: 999, overflow: 'hidden' }}>
+                <div style={{ width: '100%', height: 6, background: isDark ? '#334155' : '#e5e7eb', borderRadius: 999, overflow: 'hidden' }}>
                   <div
                     style={{
                       height: '100%',
@@ -334,14 +339,14 @@ export default function Analytics({ userId }) {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.5 }}
           style={{
-            background: 'white',
-            border: '1px solid #e5e7eb',
+            background: isDark ? '#131b2e' : 'white',
+            border: isDark ? '1px solid #26334d' : '1px solid #e5e7eb',
             borderRadius: 16,
             padding: 28,
-            boxShadow: '0 2px 8px rgba(0,0,0,0.05)'
+            boxShadow: isDark ? '0 4px 16px rgba(0,0,0,0.25)' : '0 2px 8px rgba(0,0,0,0.05)'
           }}
         >
-          <h3 style={{ margin: '0 0 24px 0', fontSize: 20, fontWeight: 700, color: '#1f2937' }}>
+          <h3 style={{ margin: '0 0 24px 0', fontSize: 20, fontWeight: 700, color: isDark ? '#f8fafc' : '#1f2937' }}>
             💳 Monthly Spending Trend
           </h3>
           <div style={{ display: 'grid', gap: 20 }}>
@@ -360,16 +365,16 @@ export default function Analytics({ userId }) {
                     flexDirection: isMobile ? 'column' : 'row',
                     alignItems: isMobile ? 'stretch' : 'center',
                     gap: isMobile ? 6 : 16,
-                    borderBottom: isMobile ? '1px solid #f1f5f9' : 'none',
+                    borderBottom: isMobile ? (isDark ? '1px solid #1e293b' : '1px solid #f1f5f9') : 'none',
                     paddingBottom: isMobile ? 12 : 0
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, color: '#1e293b', fontSize: 14, minWidth: isMobile ? 'auto' : 100 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, color: isDark ? '#f1f5f9' : '#1e293b', fontSize: 14, minWidth: isMobile ? 'auto' : 100 }}>
                     <span>{month}</span>
                     {isMobile && <span style={{ color: '#FF8C00', fontWeight: 800 }}>INR {Number(amount).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>}
                   </div>
                   <div style={{ flex: 1 }}>
-                    <div style={{ width: '100%', height: isMobile ? 24 : 32, background: '#f3f4f6', borderRadius: 8, overflow: 'hidden' }}>
+                    <div style={{ width: '100%', height: isMobile ? 24 : 32, background: isDark ? '#1e293b' : '#f3f4f6', borderRadius: 8, overflow: 'hidden' }}>
                       <div
                         style={{
                           height: '100%',

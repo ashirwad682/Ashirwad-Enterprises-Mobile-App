@@ -19,9 +19,9 @@ export const AdminUsersScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadUsers = async () => {
+  const loadUsers = async (forceRefresh = false) => {
     try {
-      const data = await adminApi.getUsers();
+      const data = await adminApi.getUsers(forceRefresh);
       if (Array.isArray(data) && data.length > 0) {
         setUsers(data as UserProfile[]);
       }
@@ -107,7 +107,7 @@ export const AdminUsersScreen: React.FC = () => {
           keyExtractor={(item) => item.id}
           renderItem={renderUser}
           contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadUsers(); }} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadUsers(true); }} />}
         />
       )}
     </View>
