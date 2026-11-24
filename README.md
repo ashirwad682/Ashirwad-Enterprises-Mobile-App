@@ -25,25 +25,15 @@
 
 ---
 
-## 📸 App Interface & Previews
+## 📸 Mobile Application Showcase
 
-<div align="center">
-  <table>
-    <tr>
-      <th width="50%" align="center"><b>Retailer Login & Live Status</b></th>
-      <th width="50%" align="center"><b>Local Dev Auth Credentials Matrix</b></th>
-    </tr>
-    <tr>
-      <td align="center">
-        <img src="docs/images/app_login_preview.png" alt="Ashirwad Connect Login Screen on iPhone 18 Pro" width="340" />
-      </td>
-    </tr>
-    <tr>
-      <td align="center"><em>Brand welcome interface, floating Dev Auth trigger, and secure OTP verification.</em></td>
-      <td align="center"><em>Instant one-tap credential autofill for all 5 roles with cloud bypass.</em></td>
-    </tr>
-  </table>
-</div>
+<p align="center">
+  <img src="docs/images/app_login_preview.png" alt="Ashirwad Connect Mobile App Interface" width="360" style="border-radius: 20px; box-shadow: 0 12px 30px rgba(0,0,0,0.25);" />
+</p>
+
+<p align="center">
+  <em>Ashirwad Connect v2.8.0 — Retailer Welcome, Dynamic Festive Branding & Secure Verification</em>
+</p>
 
 ---
 
