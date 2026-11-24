@@ -250,16 +250,16 @@ export default function ManagerDashboard() {
   }, [openMenu])
 
   useEffect(() => {
-    if (!isMobile) {
+    if (!isTablet) {
       setMobileMenuOpen(false)
     }
-  }, [isMobile])
+  }, [isTablet])
 
   useEffect(() => {
-    if (isMobile) {
+    if (isTablet) {
       setMobileMenuOpen(false)
     }
-  }, [tab, isMobile])
+  }, [tab, isTablet])
 
   async function loadStats() {
     if (!managerToken) return
@@ -529,14 +529,14 @@ export default function ManagerDashboard() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: 'linear-gradient(180deg, #f6f2e9 0%, #f4efe4 100%)', display: 'flex', flexDirection: 'column' }}>
+    <div style={{ minHeight: '100vh', background: 'transparent', position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column' }}>
       
       {/* Top Header Navigation */}
       <div
         ref={headerNavRef}
         style={{
-          background: 'rgba(255, 250, 242, 0.88)',
-          borderBottom: '1px solid rgba(226, 195, 155, 0.6)',
+          background: 'rgba(253, 251, 247, 0.90)',
+          borderBottom: '1px solid rgba(226, 218, 204, 0.75)',
           padding: isMobile ? '12px 14px' : isTablet ? '12px 18px' : '12px 24px',
           position: 'sticky',
           top: 0,

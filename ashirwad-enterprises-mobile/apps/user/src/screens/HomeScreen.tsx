@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,17 +12,32 @@ import {
   Modal,
   Share,
   ActivityIndicator,
+  TextInput,
+  Animated,
+  BackHandler,
 } from 'react-native';
 import '../polyfills';
 import * as FileSystem from 'expo-file-system';
 import { jsPDF } from 'jspdf';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
-import { formatCurrency, formatDate, cleanCustomerName, isCustomerPremium, isOfferEligibleForUser, isOfferPremiumOnly } from '@ashirwad/utils';
-import { settingsApi, walletApi, ordersApi, offersApi, notificationsApi, dashboardApi } from '@ashirwad/api';
-import { DistributorBranding, Order, AdminOffer } from '@ashirwad/types';
+import {
+  formatCurrency,
+  formatDate,
+  cleanCustomerName,
+  isCustomerPremium,
+  isOfferEligibleForUser,
+  isOfferPremiumOnly,
+  getFestivalContext,
+  deriveBrand,
+} from '@ashirwad/utils';
+import { settingsApi, walletApi, ordersApi, offersApi, notificationsApi, dashboardApi, persistentCache, premiumApi, productsApi } from '@ashirwad/api';
+import { DistributorBranding, Order, AdminOffer, WalletData, Product } from '@ashirwad/types';
 import { OutlineBellIcon } from '../components/OutlineBellIcon';
+
+const ToastAndroid = (require('react-native') as any).ToastAndroid;
 import { pushNotificationService } from '../services/PushNotificationService';
+import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
 import { AshirwadLiquidBackground } from '@ashirwad/ui';
 
 function getOfferValidity(endAtStr?: string): string {
@@ -137,18 +152,165 @@ function getTimeAgo(dateStr?: string): string {
   return `${diffDays}d ago`;
 }
 
-export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void }> = ({
+// 3D Isometric Carton Box Wireframe (Matching stitch prototype screen 97d23893d4bc453a9adc099affc74fcf)
+const IsometricCartonIcon: React.FC<{ size?: number; color?: string }> = ({ size = 42, color = '#b45309' }) => (
+  <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+    <View
+      style={{
+        width: size * 0.52,
+        height: size * 0.52,
+        borderWidth: 2,
+        borderColor: color,
+        transform: [{ rotate: '45deg' }, { scaleY: 0.55 }],
+        position: 'absolute',
+        top: size * 0.12,
+      }}
+    />
+    <View
+      style={{
+        width: size * 0.62,
+        height: size * 0.44,
+        borderLeftWidth: 2,
+        borderRightWidth: 2,
+        borderBottomWidth: 2,
+        borderColor: color,
+        position: 'absolute',
+        bottom: size * 0.14,
+      }}
+    >
+      <View
+        style={{
+          width: 2,
+          height: '100%',
+          backgroundColor: color,
+          alignSelf: 'center',
+        }}
+      />
+    </View>
+  </View>
+);
+
+// Beverage Can / Lifebuoy Ring (Matching stitch prototype screen 97d23893d4bc453a9adc099affc74fcf)
+const CanLifebuoyIcon: React.FC<{ size?: number; color?: string }> = ({ size = 42, color = '#059669' }) => (
+  <View
+    style={{
+      width: size,
+      height: size,
+      borderRadius: size / 2,
+      borderWidth: 2.5,
+      borderColor: color,
+      alignItems: 'center',
+      justifyContent: 'center',
+    }}
+  >
+    <View
+      style={{
+        width: size * 0.48,
+        height: size * 0.48,
+        borderRadius: (size * 0.48) / 2,
+        borderWidth: 2,
+        borderColor: color,
+      }}
+    />
+    <View style={{ position: 'absolute', width: 2, height: size * 0.24, backgroundColor: color, top: 0 }} />
+    <View style={{ position: 'absolute', width: 2, height: size * 0.24, backgroundColor: color, bottom: 0 }} />
+    <View style={{ position: 'absolute', height: 2, width: size * 0.24, backgroundColor: color, left: 0 }} />
+    <View style={{ position: 'absolute', height: 2, width: size * 0.24, backgroundColor: color, right: 0 }} />
+  </View>
+);
+
+// Local brand logos bundled for instant 0ms offline rendering
+const BRAND_LOGOS: Record<string, any> = {
+  pepsi: require('../../assets/brands/pepsi.png'),
+  '7up': require('../../assets/brands/7up.png'),
+  aquafina: require('../../assets/brands/aquafina.png'),
+  lays: require('../../assets/brands/lays.png'),
+  "lay's": require('../../assets/brands/lays.png'),
+  doritos: require('../../assets/brands/doritos.png'),
+  cheetos: require('../../assets/brands/cheetos.png'),
+  kurkure: require('../../assets/brands/kurkure.png'),
+  gatorade: require('../../assets/brands/gatorade.png'),
+  'mountain-dew': require('../../assets/brands/mountain-dew.png'),
+  'mountain dew': require('../../assets/brands/mountain-dew.png'),
+  sting: require('../../assets/brands/sting.png'),
+  mirinda: require('../../assets/brands/mirinda.png'),
+  tropicana: require('../../assets/brands/tropicana.png'),
+  'uncle-chipps': require('../../assets/brands/uncle-chipps.png'),
+  quaker: require('../../assets/brands/quaker.png'),
+};
+
+function getProductBrandLogo(nameOrBrand: string) {
+  const s = (nameOrBrand || '').toLowerCase();
+  if (s.includes('pepsi')) return BRAND_LOGOS.pepsi;
+  if (s.includes('7up') || s.includes('seven')) return BRAND_LOGOS['7up'];
+  if (s.includes('aquafina')) return BRAND_LOGOS.aquafina;
+  if (s.includes('lay')) return BRAND_LOGOS.lays;
+  if (s.includes('dorito')) return BRAND_LOGOS.doritos;
+  if (s.includes('cheeto')) return BRAND_LOGOS.cheetos;
+  if (s.includes('kurkure')) return BRAND_LOGOS.kurkure;
+  if (s.includes('dew')) return BRAND_LOGOS['mountain-dew'];
+  if (s.includes('sting')) return BRAND_LOGOS.sting;
+  if (s.includes('mirinda')) return BRAND_LOGOS.mirinda;
+  if (s.includes('tropicana') || s.includes('slice')) return BRAND_LOGOS.tropicana;
+  if (s.includes('gatorade')) return BRAND_LOGOS.gatorade;
+  if (s.includes('uncle')) return BRAND_LOGOS['uncle-chipps'];
+  if (s.includes('quaker')) return BRAND_LOGOS.quaker;
+  return null;
+}
+
+function getProductFallbackImage(nameOrBrand: string): string {
+  const s = (nameOrBrand || '').toLowerCase();
+  if (s.includes('pepsi')) return 'https://images.unsplash.com/photo-1629203851122-3726ecdf080e?w=500&auto=format&fit=crop&q=60';
+  if (s.includes('7up')) return 'https://images.unsplash.com/photo-1625772299848-391b6a87d7b3?w=500&auto=format&fit=crop&q=60';
+  if (s.includes('aquafina') || s.includes('water')) return 'https://images.unsplash.com/photo-1548839140-29a749e1bc4e?w=500&auto=format&fit=crop&q=60';
+  if (s.includes('lay')) return 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=500&auto=format&fit=crop&q=60';
+  if (s.includes('kurkure')) return 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=500&auto=format&fit=crop&q=60';
+  if (s.includes('sting')) return 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?w=500&auto=format&fit=crop&q=60';
+  if (s.includes('dew')) return 'https://images.unsplash.com/photo-1629203851122-3726ecdf080e?w=500&auto=format&fit=crop&q=60';
+  if (s.includes('dorito')) return 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=500&auto=format&fit=crop&q=60';
+  if (s.includes('cheeto')) return 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=500&auto=format&fit=crop&q=60';
+  return 'https://images.unsplash.com/photo-1629203851122-3726ecdf080e?w=500&auto=format&fit=crop&q=60';
+}
+
+export interface HomeProductCardItem {
+  id: string;
+  name: string;
+  pack: string;
+  category: string;
+  price: number;
+  mrp?: number;
+  brand: string;
+  badge: string;
+  isLastOrdered: boolean;
+  image_url?: string;
+  logo?: any;
+  stock?: number;
+}
+
+export interface HomeScreenProps {
+  navigation: any;
+  onOpenSidebar?: () => void;
+  onAddToCart?: (product: Product, quantity: number) => void;
+}
+
+export const HomeScreen: React.FC<HomeScreenProps> = ({
   navigation,
   onOpenSidebar,
+  onAddToCart,
 }) => {
   const { theme, isDark } = useTheme();
   const { user, refreshUser } = useAuth();
-  
-  // Instant 0ms cached summary initialization
+
+  // Instant 0ms cached summary & wallet initialization
   const initialCached = dashboardApi.getCachedSummary(user?.id);
+  const cachedWallet = persistentCache.getSync<WalletData>(persistentCache.getUserKey(user?.id, 'wallet_metrics'));
 
   const [branding, setBranding] = useState<DistributorBranding | null>(() => initialCached?.branding || null);
-  const [walletBalance, setWalletBalance] = useState<number>(() => initialCached?.wallet?.balance ?? 0);
+  const [walletBalance, setWalletBalance] = useState<number>(() => {
+    if (cachedWallet && cachedWallet.balance !== undefined) return Number(cachedWallet.balance);
+    if (initialCached?.wallet?.balance !== undefined) return Number(initialCached.wallet.balance);
+    return 0;
+  });
   const [allOrders, setAllOrders] = useState<Order[]>(() => initialCached?.orders || []);
   const [recentOrders, setRecentOrders] = useState<Order[]>(() => (initialCached?.orders || []).slice(0, 5));
   const [offers, setOffers] = useState<AdminOffer[]>(() => {
@@ -158,13 +320,35 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
     return cached.filter((off: any) => isOfferEligibleForUser(off, effUser));
   });
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(() => initialCached?.unreadNotificationsCount ?? 0);
-  const [loading, setLoading] = useState<boolean>(() => !initialCached);
+  const [loading, setLoading] = useState<boolean>(() => !initialCached && !cachedWallet);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+
+  const [homeSearchQuery, setHomeSearchQuery] = useState<string>('');
+  const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(false);
+  const [remainingFreight, setRemainingFreight] = useState<number>(5);
+  const [activeOfferIndex, setActiveOfferIndex] = useState<number>(0);
+  const [showSlabRulesModal, setShowSlabRulesModal] = useState<boolean>(false);
+
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>(() => {
+    const cached = persistentCache.getSync<Product[]>('products:all');
+    return Array.isArray(cached) ? cached : [];
+  });
+  const [productFilterTab, setProductFilterTab] = useState<'all' | 'reorder' | 'bestsellers'>('all');
 
   const [showMonthPickerModal, setShowMonthPickerModal] = useState<boolean>(false);
   const [showStatementModal, setShowStatementModal] = useState<boolean>(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const statementScrollRef = useRef<ScrollView>(null);
+
+  // Sync wallet balance if cached metrics changed (e.g. returning from WalletScreen top-up)
+  useEffect(() => {
+    if (user?.id) {
+      const liveWallet = persistentCache.getSync<WalletData>(persistentCache.getUserKey(user.id, 'wallet_metrics'));
+      if (liveWallet && liveWallet.balance !== undefined) {
+        setWalletBalance(Number(liveWallet.balance));
+      }
+    }
+  }, [user?.id]);
 
   useEffect(() => {
     if (showStatementModal) {
@@ -175,6 +359,35 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
     }
   }, [showStatementModal]);
 
+  // Hardware and navigation back press handling for open modal dialogs
+  useEffect(() => {
+    const onBackPress = () => {
+      if (showStatementModal) {
+        setShowStatementModal(false);
+        return true;
+      }
+      if (showMonthPickerModal) {
+        setShowMonthPickerModal(false);
+        return true;
+      }
+      if (showSlabRulesModal) {
+        setShowSlabRulesModal(false);
+        return true;
+      }
+      return false;
+    };
+
+    let unregisterNav: (() => void) | undefined;
+    if (navigation?.registerBackHandler) {
+      unregisterNav = navigation.registerBackHandler(onBackPress);
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => {
+      unregisterNav?.();
+      sub.remove();
+    };
+  }, [navigation, showStatementModal, showMonthPickerModal, showSlabRulesModal]);
+
   const loadData = async (forceRefresh = false) => {
     try {
       if (!user?.id) {
@@ -184,28 +397,61 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
         setUnreadNotificationsCount(0);
         return;
       }
-      const [summary, fullOrders, directOffers] = await Promise.all([
-        dashboardApi.getSummary(user.id, forceRefresh),
-        ordersApi.getUserOrders(user.id, forceRefresh).catch(() => []),
-        offersApi.getAll(user.id, forceRefresh).catch(() => []),
+      const prem = isCustomerPremium(user);
+      // Parallel fetch: Dashboard summary + authoritative live wallet metrics
+      const [summary, walletMetrics] = await Promise.all([
+        dashboardApi.getSummary(user.id, forceRefresh).catch(() => null),
+        walletApi.getWallet(user.id, forceRefresh).catch(() => null),
       ]);
-      const effectiveUser = { ...user, is_premium: isPremium, ...(summary?.user || {}) };
+
+      const effectiveWalletBalance = walletMetrics?.balance !== undefined
+        ? Number(walletMetrics.balance)
+        : summary?.wallet?.balance !== undefined
+          ? Number(summary.wallet.balance)
+          : 0;
+
+      setWalletBalance(effectiveWalletBalance);
+
+      const effectiveUser = { ...user, is_premium: prem, ...(summary?.user || {}) };
+      if (prem && user?.id) {
+        premiumApi.getPremiumDetails(user.id).then((pData: any) => {
+          if (pData?.remainingExpressDeliveries !== undefined) {
+            setRemainingFreight(Number(pData.remainingExpressDeliveries));
+          }
+        }).catch(() => { });
+      }
       if (summary) {
         if (summary.branding) setBranding(summary.branding);
-        setWalletBalance(summary.wallet?.balance ?? 0);
-        const ordersList = Array.isArray(fullOrders) && fullOrders.length > 0
-          ? fullOrders
-          : (Array.isArray(summary.orders) ? summary.orders : []);
+        const ordersList = Array.isArray(summary.orders) ? summary.orders : [];
         setAllOrders(ordersList);
         setRecentOrders(ordersList.slice(0, 5));
-        const allOffers = Array.isArray(directOffers) && directOffers.length > 0
-          ? directOffers
-          : (Array.isArray(summary.activeOffers) ? summary.activeOffers : []);
-        setOffers(allOffers.filter((off) => isOfferEligibleForUser(off, effectiveUser)));
+        const activeOffers = Array.isArray(summary.activeOffers) && summary.activeOffers.length > 0
+          ? summary.activeOffers
+          : await offersApi.getAll(user.id, forceRefresh).catch(() => []);
+        const eligibleOffers = activeOffers.filter((off: any) => isOfferEligibleForUser(off, effectiveUser));
+        setOffers(eligibleOffers.length > 0 ? eligibleOffers : activeOffers);
         setUnreadNotificationsCount(summary.unreadNotificationsCount ?? 0);
-      } else if (Array.isArray(directOffers) && directOffers.length > 0) {
-        setOffers(directOffers.filter((off) => isOfferEligibleForUser(off, effectiveUser)));
+      } else {
+        // Fallback only if backend summary is completely unreachable
+        const [fullOrders, directOffers] = await Promise.all([
+          ordersApi.getUserOrders(user.id, forceRefresh).catch(() => []),
+          offersApi.getAll(user.id, forceRefresh).catch(() => []),
+        ]);
+        setAllOrders(fullOrders);
+        setRecentOrders(fullOrders.slice(0, 5));
+        const directEligible = directOffers.filter((off: any) => isOfferEligibleForUser(off, effectiveUser));
+        setOffers(directEligible.length > 0 ? directEligible : directOffers);
       }
+
+      // Fetch catalog products in parallel for up-to-date bestsellers
+      productsApi
+        .getAll(forceRefresh)
+        .then((prods) => {
+          if (Array.isArray(prods) && prods.length > 0) {
+            setCatalogProducts(prods);
+          }
+        })
+        .catch(() => {});
     } catch (err) {
       console.error('Failed to load home data:', err);
     } finally {
@@ -235,6 +481,198 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
   const canOrder = user?.can_order ?? isVerified;
   const isPremium = isCustomerPremium(user);
   const cleanName = cleanCustomerName(user?.full_name);
+
+  // Filter and sort active admin offers according to the logged-in user standing
+  const eligibleOffersList = useMemo(() => {
+    if (!offers || offers.length === 0) return [];
+    const effUser = { ...user, is_premium: isPremium };
+    const filtered = offers.filter((off: any) => isOfferEligibleForUser(off, effUser));
+    const sorted = (filtered.length > 0 ? filtered : offers).slice().sort((a: any, b: any) => {
+      // Prioritize VIP offers if user is VIP Gold
+      if (isPremium) {
+        if (a.is_premium_only && !b.is_premium_only) return -1;
+        if (!a.is_premium_only && b.is_premium_only) return 1;
+      }
+      return Number(b.discount_value || b.discountValue || 0) - Number(a.discount_value || a.discountValue || 0);
+    });
+    return sorted;
+  }, [offers, user, isPremium]);
+
+  const currentOffer = useMemo(() => {
+    if (eligibleOffersList.length === 0) return null;
+    const safeIndex = ((activeOfferIndex % eligibleOffersList.length) + eligibleOffersList.length) % eligibleOffersList.length;
+    return eligibleOffersList[safeIndex];
+  }, [eligibleOffersList, activeOfferIndex]);
+
+  const getOfferValidity = useCallback((endAt?: string | null) => {
+    if (!endAt) return 'Permanent';
+    const diffMs = new Date(endAt).getTime() - new Date().getTime();
+    if (diffMs <= 0) return 'Expired';
+    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    if (diffDays > 0) return `${diffDays}d remaining`;
+    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+    if (diffHours > 0) return `${diffHours}h remaining`;
+    const diffMins = Math.floor(diffMs / (1000 * 60));
+    return `${diffMins}m remaining`;
+  }, []);
+
+  const discountBadgeFullLabel = useMemo(() => {
+    if (!currentOffer) return '';
+    const val = Number(currentOffer.discount_value ?? (currentOffer as any).discountValue ?? 0);
+    const type = currentOffer.discount_type || (currentOffer as any).discountType || 'percent';
+    if (val > 0) {
+      if (type === 'percent') return `${val}% OFF`;
+      return `₹${val.toLocaleString('en-IN')} OFF`;
+    }
+    return 'OFFER';
+  }, [currentOffer]);
+
+  const discountBadgeLabel = useMemo(() => {
+    if (!currentOffer) return '%';
+    const val = Number(currentOffer.discount_value ?? (currentOffer as any).discountValue ?? 0);
+    const type = currentOffer.discount_type || (currentOffer as any).discountType || 'percent';
+    if (val > 0) {
+      if (type === 'percent') return `${val}%`;
+      return `₹${val}`;
+    }
+    return '%';
+  }, [currentOffer]);
+
+  // Derived Last Ordered products extracted from allOrders
+  const lastOrderedProducts = useMemo<HomeProductCardItem[]>(() => {
+    const items: HomeProductCardItem[] = [];
+    const seen = new Set<string>();
+
+    if (Array.isArray(allOrders) && allOrders.length > 0) {
+      for (const ord of allOrders) {
+        if (Array.isArray(ord.items)) {
+          for (const it of ord.items) {
+            const id = String(it.product_id || it.id || it.product_name);
+            if (!seen.has(id)) {
+              seen.add(id);
+              const brand = deriveBrand(it.product_name);
+              const logo = getProductBrandLogo(it.product_name || brand);
+              const fallbackImg = getProductFallbackImage(it.product_name || brand);
+              const price = Number(it.unit_price || it.base_price || 0) || 850;
+              const mrp = Number(it.mrp || 0) || Math.round(price * 1.15);
+
+              items.push({
+                id,
+                name: it.product_name,
+                pack: (it as any).unit || 'Wholesale Carton',
+                category: it.category || 'Beverages',
+                price,
+                mrp,
+                brand,
+                badge: 'Last Ordered',
+                isLastOrdered: true,
+                image_url: it.image_url || fallbackImg,
+                logo,
+                stock: 100,
+              });
+            }
+          }
+        }
+      }
+    }
+    return items;
+  }, [allOrders]);
+
+  // Derived Best Seller products strictly from live database catalogProducts
+  const bestSellerProducts = useMemo<HomeProductCardItem[]>(() => {
+    const items: HomeProductCardItem[] = [];
+    const seen = new Set<string>();
+
+    if (catalogProducts.length > 0) {
+      // Prioritize best sellers or in-stock catalog products directly from database
+      const topProds = [...catalogProducts].sort((a, b) => {
+        if (a.is_best_seller && !b.is_best_seller) return -1;
+        if (!a.is_best_seller && b.is_best_seller) return 1;
+        return (b.stock || 0) - (a.stock || 0);
+      });
+      for (const p of topProds) {
+        const id = String(p.id);
+        if (!seen.has(id)) {
+          seen.add(id);
+          const brand = deriveBrand(p.name);
+          const logo = getProductBrandLogo(p.name || brand);
+          const fallbackImg = getProductFallbackImage(p.name || brand);
+          const price = Number(p.price || 0);
+          const mrp = Number(p.mrp || 0) || Math.round(price * 1.15);
+
+          items.push({
+            id,
+            name: p.name,
+            pack: p.unit || 'Wholesale Carton',
+            category: p.category || 'Beverages',
+            price,
+            mrp,
+            brand,
+            badge: p.is_best_seller ? 'Best Seller' : 'In Stock',
+            isLastOrdered: false,
+            image_url: p.image_url || fallbackImg,
+            logo,
+            stock: p.stock,
+          });
+        }
+        if (items.length >= 6) break;
+      }
+    }
+
+    return items;
+  }, [catalogProducts]);
+
+  // Effective home displayed products based on selected tab
+  const homeDisplayProducts = useMemo<HomeProductCardItem[]>(() => {
+    if (productFilterTab === 'reorder') {
+      return lastOrderedProducts.length > 0 ? lastOrderedProducts.slice(0, 6) : bestSellerProducts.slice(0, 6);
+    }
+    if (productFilterTab === 'bestsellers') {
+      return bestSellerProducts.slice(0, 6);
+    }
+    // 'all': Show last ordered first, followed by best sellers
+    const combined: HomeProductCardItem[] = [...lastOrderedProducts];
+    const seen = new Set(combined.map((c) => c.id));
+    for (const bs of bestSellerProducts) {
+      if (!seen.has(bs.id)) {
+        seen.add(bs.id);
+        combined.push(bs);
+      }
+      if (combined.length >= 6) break;
+    }
+    return combined.slice(0, 6);
+  }, [productFilterTab, lastOrderedProducts, bestSellerProducts]);
+
+  const handleQuickAdd = useCallback(
+    (prod: HomeProductCardItem) => {
+      if (onAddToCart) {
+        const cartProduct: Product = {
+          id: prod.id,
+          name: prod.name,
+          price: prod.price,
+          mrp: prod.mrp || Math.round(prod.price * 1.15),
+          stock: prod.stock || 100,
+          category: prod.category,
+          is_active: true,
+          image_url: prod.image_url,
+          unit: prod.pack,
+        };
+        onAddToCart(cartProduct, 1);
+        if (Platform.OS === 'android' && ToastAndroid) {
+          ToastAndroid.show(`Added 1 carton of ${prod.name} to cart`, ToastAndroid.SHORT);
+        } else {
+          Alert.alert('Cart Updated', `1 carton of ${prod.name} has been added to your wholesale cart.`);
+        }
+      } else {
+        navigation.navigate('Products', { search: prod.name, brand: prod.brand });
+      }
+    },
+    [onAddToCart, navigation]
+  );
+
+  // Dynamic Festival Engine Context (multi-year lunisolar & regional celebrations)
+  const festivalContext = useMemo(() => getFestivalContext(), []);
+  const activeFestival = festivalContext.primaryFestival || festivalContext.primaryUpcomingFestival;
 
   // Available statement months computed dynamically from user's order history matching website DashboardHome
   const availableMonths = useMemo(() => {
@@ -333,6 +771,18 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
       reportId: `REP-${activeObj.year}${String(activeObj.month).padStart(2, '0')}-${Math.floor(1000 + Math.random() * 9000)}`,
     };
   }, [allOrders, availableMonths, selectedMonthKey]);
+
+  // Overall B2B Telemetry metrics matching DashboardHome Bento KPIs
+  const totalPurchasingVolume = useMemo(() => {
+    return allOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+  }, [allOrders]);
+
+  const activeOrdersCount = useMemo(() => {
+    return allOrders.filter((o) => {
+      const s = (o.status || '').toLowerCase();
+      return s === 'pending' || s === 'approved' || s === 'dispatched' || s === 'processing' || s === 'confirmed';
+    }).length;
+  }, [allOrders]);
 
   // Statement interactive filter state
   const [statementFilter, setStatementFilter] = useState<'ALL' | 'DELIVERED' | 'DISPATCHED' | 'APPROVED' | 'PENDING'>('ALL');
@@ -655,13 +1105,13 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
       await Share.share(
         Platform.OS === 'ios'
           ? {
-              url: fileUri,
-              title: `Ashirwad Enterprises B2B Statement - ${selectedMonthData.label}`,
-            }
+            url: fileUri,
+            title: `Ashirwad Enterprises B2B Statement - ${selectedMonthData.label}`,
+          }
           : {
-              title: `Ashirwad Enterprises B2B Statement - ${selectedMonthData.label}`,
-              message: `Official B2B Monthly Statement for ${selectedMonthData.label} (${formatCurrency(selectedMonthData.totalSpent)}). Download PDF: ${fileUri}`,
-            }
+            title: `Ashirwad Enterprises B2B Statement - ${selectedMonthData.label}`,
+            message: `Official B2B Monthly Statement for ${selectedMonthData.label} (${formatCurrency(selectedMonthData.totalSpent)}). Download PDF: ${fileUri}`,
+          }
       );
     } catch (err) {
       console.warn('PDF export error:', err);
@@ -681,7 +1131,10 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
   };
 
   return (
-    <AshirwadLiquidBackground>
+    <View style={[styles.screenContainer, { backgroundColor: 'transparent' }]}>
+      {/* ✦ Truly Blurred Ambient Liquid Glass Background Blooms */}
+      <BlurredAmbientBackground />
+
       <ScrollView
         style={styles.container}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
@@ -693,353 +1146,983 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
         keyboardShouldPersistTaps="handled"
         overScrollMode="always"
       >
-        {/* 1. User Welcome & Partner Status Card (Liquid Glass) */}
+        {/* =================================================================
+            1. EXECUTIVE DISTRIBUTOR CONSOLE (Frosted Liquid Glass Card)
+           ================================================================= */}
         <View
           style={[
-            styles.welcomeCard,
+            styles.card1Container,
             {
-              backgroundColor: theme.glassStandard,
-              borderColor: theme.glassBorder,
-              shadowColor: theme.glassShadowColor,
+              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.82)',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.95)',
             },
           ]}
         >
-          {/* Specular top light streak */}
-          <View style={[styles.specularStreak, { backgroundColor: theme.glassSpecular }]} />
+          {/* Top Specular Glare Highlight */}
+          <View
+            style={[
+              styles.topSpecularStreak,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(255, 255, 255, 0.20)'
+                  : 'rgba(255, 255, 255, 0.95)',
+              },
+            ]}
+          />
 
-          <View style={styles.welcomeTopRow}>
-            {/* Avatar with Verified checkmark badge */}
-            <View style={styles.avatarContainer}>
+          {/* Inset Sub-surface Frosted Light Rim */}
+          <View
+            style={[
+              styles.innerGlassBevel,
+              {
+                borderColor: isDark
+                  ? 'rgba(255, 255, 255, 0.08)'
+                  : 'rgba(255, 255, 255, 0.70)',
+              },
+            ]}
+          />
+
+          {/* Top Retailer Profile Row */}
+          <View style={styles.userRow}>
+            {/* Frosted Glass Avatar Squircle with Holographic Rim */}
+            <View style={styles.avatarSquircle}>
               {user?.profile_photo_url ? (
-                <Image source={{ uri: user.profile_photo_url }} style={styles.avatarImg} />
+                <Image source={{ uri: user.profile_photo_url }} style={styles.avatarPhoto} />
               ) : (
-                <View style={[styles.avatarPlaceholder, { backgroundColor: BrandColors.navy }]}>
-                  <Text style={styles.avatarInitial}>{(cleanName || 'U').charAt(0).toUpperCase()}</Text>
-                </View>
+                <Text style={styles.avatarLetter}>
+                  {(cleanName || 'A').charAt(0).toUpperCase()}
+                </Text>
               )}
               {canOrder && (
-                <View style={styles.verifiedCheckmark}>
-                  <Text style={styles.verifiedCheckmarkText}>✓</Text>
+                <View style={styles.avatarCheckBadge}>
+                  <Text style={styles.avatarCheckText}>✓</Text>
                 </View>
               )}
             </View>
 
-            {/* User Details */}
-            <View style={styles.welcomeUserDetails}>
-              <Text style={[styles.welcomeHeading, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                Welcome back, <Text style={{ color: '#f0641c' }}>{cleanName || 'Partner'}</Text>
-              </Text>
-              {Boolean(user?.email) && (
-                <View style={styles.emailRow}>
-                  <Text style={styles.emailIcon}>✉️</Text>
-                  <Text style={[styles.emailText, { color: isDark ? '#94a3b8' : '#64748b' }]} numberOfLines={1}>
-                    {user?.email}
-                  </Text>
-                </View>
-              )}
-
-              {/* Badges */}
-              <View style={styles.welcomeBadgesRow}>
-                {canOrder ? (
-                  <View style={styles.verifiedAccountPill}>
-                    <View style={styles.greenDot} />
-                    <Text style={styles.verifiedAccountText}>Verified Account</Text>
+            {/* Retailer Meta */}
+            <View style={styles.userMeta}>
+              <View style={styles.userNameRow}>
+                <Text style={[styles.userName, { color: isDark ? '#f8fafc' : '#0f172a' }]} numberOfLines={1}>
+                  {cleanName || 'Ashirwad Test Retailer'}
+                </Text>
+                {isPremium ? (
+                  <View style={styles.vipGoldChip}>
+                    <Text style={styles.vipGoldChipCrown}>👑</Text>
+                    <Text style={styles.vipGoldChipText}>VIP GOLD</Text>
                   </View>
                 ) : (
-                  <View style={styles.pendingAccountPill}>
-                    <View style={styles.amberDot} />
-                    <Text style={styles.pendingAccountText}>Pending Verification</Text>
+                  <View style={styles.verifiedAccountPill}>
+                    <Text style={styles.verifiedAccountText}>● Verified Partner</Text>
                   </View>
                 )}
-                <View style={styles.partnerSinceRow}>
-                  <Text style={styles.calendarIcon}>📅</Text>
-                  <Text style={[styles.partnerSinceText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                    {user?.created_at ? `Partner Since ${formatDate(user.created_at)}` : 'Active Commercial Partner'}
+              </View>
+
+              <Text style={[styles.userEmail, { color: isDark ? '#94a3b8' : '#64748b' }]} numberOfLines={1}>
+                {user?.email || 'user.test@ashirwad.local'}
+              </Text>
+
+              <View style={styles.userBadgeRow}>
+                <View style={[styles.networkTierPill, { backgroundColor: isDark ? 'rgba(30, 41, 59, 0.60)' : 'rgba(241, 245, 249, 0.85)' }]}>
+                  <Text style={[styles.networkTierText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                    🏢 Authorized FMCG Distributor
                   </Text>
                 </View>
+                <Text style={styles.partnerSinceText} numberOfLines={1}>
+                  Since {user?.created_at ? new Date(user.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'Jan 2026'}
+                </Text>
               </View>
             </View>
           </View>
 
-          {/* Action Row: Wallet Card & Profile Button */}
-          <View style={styles.welcomeActionsRow}>
-            {/* Gold Wallet Card */}
-            <TouchableOpacity
-              style={styles.walletCard}
-              activeOpacity={0.8}
-              onPress={() => navigation.navigate('Wallet')}
-            >
-              <Text style={styles.walletIcon}>🪙</Text>
-              <View>
-                <Text style={styles.walletLabel}>WALLET</Text>
-                <Text style={styles.walletAmount}>₹{walletBalance.toFixed(2)}</Text>
+          {/* Integrated Commercial Wallet Glass Pod */}
+          <View
+            style={[
+              styles.walletGlassPod,
+              {
+                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.70)',
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(226, 218, 204, 0.70)',
+              },
+            ]}
+          >
+            {/* Wallet Header Row */}
+            <View style={styles.payCreditHeaderRow}>
+              <View style={styles.payCreditLabelRow}>
+                <Text style={{ fontSize: 13 }}>💳</Text>
+                <Text
+                  style={[styles.payCreditLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  WALLET & CREDIT
+                </Text>
               </View>
-            </TouchableOpacity>
+              <View style={styles.settlementPill}>
+                <Text style={styles.settlementPillText} numberOfLines={1}>● Instant Settlement</Text>
+              </View>
+            </View>
 
-            {/* Profile & Business Button */}
-            <TouchableOpacity
-              style={[styles.profileBusinessBtn, { borderColor: isDark ? '#475569' : '#e2e8f0' }]}
-              activeOpacity={0.8}
-              onPress={() => navigation.navigate('Profile')}
-            >
-              <Text style={[styles.profileBusinessBtnText, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
-                Profile & Business
+            {/* Balance & Actions Row */}
+            <View style={styles.balanceRow}>
+              <TouchableOpacity
+                style={styles.balanceLeft}
+                activeOpacity={0.85}
+                onPress={() => navigation.navigate('Wallet')}
+              >
+                <Text style={[styles.balanceText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  {isBalanceHidden
+                    ? '₹••••••'
+                    : `₹${Number(walletBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                </Text>
+                <TouchableOpacity
+                  style={[
+                    styles.eyeBtn,
+                    { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)' },
+                  ]}
+                  onPress={() => setIsBalanceHidden(!isBalanceHidden)}
+                  activeOpacity={0.7}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.eyeIcon}>{isBalanceHidden ? '🙈' : '👁'}</Text>
+                </TouchableOpacity>
+              </TouchableOpacity>
+
+              {/* Action Button */}
+              <View style={styles.walletBtnGroup}>
+                <TouchableOpacity
+                  style={styles.walletPrimaryBtn}
+                  activeOpacity={0.8}
+                  onPress={() => navigation.navigate('Wallet')}
+                >
+                  <Text style={styles.walletPrimaryBtnText}>Wallet →</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* Express Freight Active Banner - Shown strictly for active Premium / VIP account holders */}
+            {Boolean(isPremium) && (
+              <TouchableOpacity
+                style={[
+                  styles.expressFreightBanner,
+                  {
+                    backgroundColor: isDark ? 'rgba(245, 158, 11, 0.15)' : 'rgba(254, 243, 199, 0.75)',
+                    borderColor: isDark ? 'rgba(245, 158, 11, 0.35)' : '#fde68a',
+                  },
+                ]}
+                activeOpacity={0.8}
+                onPress={() => navigation.navigate('PremiumDashboard')}
+              >
+                <View style={styles.expressFreightLeft}>
+                  <Text style={{ fontSize: 14 }}>🚚</Text>
+                  <Text
+                    style={[styles.expressFreightText, { color: isDark ? '#fbbf24' : '#92400e' }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    <Text style={{ fontWeight: '800' }}>{remainingFreight} Free Express</Text> Active
+                  </Text>
+                </View>
+                <View style={[styles.vipPortalPill, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.25)' : '#fef3c7' }]}>
+                  <Text style={styles.expressFreightViewText}>VIP PORTAL →</Text>
+                </View>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+
+        {/* =================================================================
+            2. ADMIN OFFERS (Card 2 - Frosted Liquid Glass)
+           ================================================================= */}
+        <View
+          style={[
+            styles.card2Container,
+            {
+              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.82)',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.95)',
+            },
+          ]}
+        >
+          {/* Top Specular Glare Highlight */}
+          <View
+            style={[
+              styles.topSpecularStreak,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(255, 255, 255, 0.20)'
+                  : 'rgba(255, 255, 255, 0.95)',
+              },
+            ]}
+          />
+
+          {/* Inset Sub-surface Frosted Light Rim */}
+          <View
+            style={[
+              styles.innerGlassBevel,
+              {
+                borderColor: isDark
+                  ? 'rgba(255, 255, 255, 0.08)'
+                  : 'rgba(255, 255, 255, 0.70)',
+              },
+            ]}
+          />
+
+          <View style={styles.slabsSectionHeader}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={[styles.slabsTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                Admin Offers
               </Text>
-            </TouchableOpacity>
+              <Text style={[styles.slabsSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                Curated centrally — refreshed by the admin team
+              </Text>
+            </View>
+            {eligibleOffersList.length > 0 && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {eligibleOffersList.length > 1 && (
+                  <View style={[styles.slabPagerRow, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#fef3c7' }]}>
+                    <TouchableOpacity
+                      onPress={() =>
+                        setActiveOfferIndex((prev) =>
+                          prev > 0 ? prev - 1 : eligibleOffersList.length - 1
+                        )
+                      }
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={[styles.slabArrowBtn, { color: isDark ? '#cbd5e1' : '#b45309' }]}>‹</Text>
+                    </TouchableOpacity>
+                    <Text style={[styles.slabPagerText, { color: isDark ? '#cbd5e1' : '#92400e' }]}>
+                      {((activeOfferIndex % eligibleOffersList.length) + eligibleOffersList.length) % eligibleOffersList.length + 1}/{eligibleOffersList.length}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() =>
+                        setActiveOfferIndex((prev) => (prev + 1) % eligibleOffersList.length)
+                      }
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={[styles.slabArrowBtn, { color: isDark ? '#cbd5e1' : '#b45309' }]}>›</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+                <View style={styles.wholesaleSlabsPill}>
+                  <Text style={styles.wholesaleSlabsText}>Wholesale Slabs</Text>
+                </View>
+              </View>
+            )}
           </View>
 
-          {/* VIP Premium Dashboard link banner (strictly for premium customers!) */}
-          {isPremium && (
-            <TouchableOpacity
-              style={styles.vipBanner}
-              activeOpacity={0.85}
-              onPress={() => navigation.navigate('PremiumDashboard')}
+          {eligibleOffersList.length === 0 ? (
+            /* Festive Empty State Card matching media_1795446906443_6acf8e08.jpg */
+            <View
+              style={[
+                styles.festiveEmptyCard,
+                {
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.55)' : '#ffffff',
+                  borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#fed7aa',
+                },
+              ]}
             >
-              <Text style={styles.vipBannerText}>
-                👑 VIP Partner Dashboard: 5 Free Express Deliveries Active • View Benefits →
+              <View style={styles.festiveIconsRow}>
+                <Text style={styles.festiveEmptyEmojiText}>🪔  🎁</Text>
+              </View>
+              <Text style={[styles.festiveEmptyTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                No active festive offers right now
               </Text>
-            </TouchableOpacity>
+              <Text style={[styles.festiveEmptyDesc, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                We're currently curating some exciting deals from Ashirwad Enterprises. Check back soon for exclusive distributor discounts!
+              </Text>
+            </View>
+          ) : (
+            /* Active Admin Offer Card (Direct match with website Admin Offers in DashboardHome.jsx) */
+            <View
+              style={[
+                styles.offerCard,
+                {
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.70)' : '#ffffff',
+                  borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#eedecc',
+                },
+              ]}
+            >
+              {/* Decorative radial accent aura in top-right */}
+              <View style={styles.offerCardAccentAura} pointerEvents="none" />
+
+              {/* Title & Top-Right Discount Pill Badge */}
+              <View style={styles.offerTopRow}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <Text style={[styles.offerTitle, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                      {currentOffer?.title || currentOffer?.product_name || 'Exclusive Wholesale Deal'}
+                    </Text>
+                    {currentOffer?.is_premium_only && (
+                      <View style={styles.vipOfferTag}>
+                        <Text style={styles.vipOfferTagText}>👑 VIP ONLY</Text>
+                      </View>
+                    )}
+                  </View>
+                </View>
+
+                {Boolean(discountBadgeFullLabel) && (
+                  <View style={styles.offerDiscountBadge}>
+                    <Text style={styles.offerDiscountText}>{discountBadgeFullLabel}</Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Offer Message / Description */}
+              <Text style={[styles.offerMessage, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                {currentOffer?.message || 'Unlocked flat rebate on wholesale carton dispatches exceeding minimum spend threshold.'}
+              </Text>
+
+              {/* Specs Box (Matches website specs grid with discount type, min spend, validity, usage limit) */}
+              <View
+                style={[
+                  styles.offerSpecsBox,
+                  {
+                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.60)' : '#fffdf9',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#fbeed7',
+                  },
+                ]}
+              >
+                <View style={styles.offerSpecsGrid}>
+                  {/* Discount Type */}
+                  <View style={styles.offerSpecCol}>
+                    <Text style={styles.offerSpecLabel}>DISCOUNT TYPE</Text>
+                    <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                      {currentOffer?.discount_type === 'percent' ? 'Percentage' : 'Flat'}
+                    </Text>
+                  </View>
+
+                  {/* Value (if flat) or Min Spend */}
+                  {currentOffer?.discount_type !== 'percent' ? (
+                    <View style={styles.offerSpecCol}>
+                      <Text style={styles.offerSpecLabel}>VALUE</Text>
+                      <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                        ₹{Number(currentOffer?.discount_value || 0).toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.offerSpecCol}>
+                      <Text style={styles.offerSpecLabel}>MIN. SPEND</Text>
+                      <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                        ₹{Number(currentOffer?.minimum_amount || 0).toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                  )}
+
+                  {/* Min Spend (when flat, so both appear) */}
+                  {currentOffer?.discount_type !== 'percent' ? (
+                    <View style={styles.offerSpecCol}>
+                      <Text style={styles.offerSpecLabel}>MIN. SPEND</Text>
+                      <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                        ₹{Number(currentOffer?.minimum_amount || 0).toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {/* Validity */}
+                  <View style={styles.offerSpecCol}>
+                    <Text style={styles.offerSpecLabel}>VALIDITY</Text>
+                    <Text style={[styles.offerSpecVal, { color: '#b25e00' }]}>
+                      ⌛ {getOfferValidity(currentOffer?.end_at)}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Offer Usage Limit */}
+                <View
+                  style={[
+                    styles.offerUsageRow,
+                    { borderTopColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#fbeed7' },
+                  ]}
+                >
+                  <Text style={styles.offerSpecLabel}>OFFER USAGE LIMIT</Text>
+                  <Text
+                    style={[
+                      styles.offerUsageVal,
+                      {
+                        color:
+                          currentOffer?.usage_type === 'multiple'
+                            ? (isDark ? '#38bdf8' : '#0369a1')
+                            : (isDark ? '#94a3b8' : '#475569'),
+                      },
+                    ]}
+                  >
+                    {currentOffer?.usage_type === 'multiple'
+                      ? '🔄 Reusable (Multiple Use)'
+                      : '🔒 One-Time Use Only'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Applied to Product Badge (Matches website) */}
+              <View
+                style={[
+                  styles.offerAppliedBadge,
+                  {
+                    backgroundColor: isDark ? 'rgba(99, 102, 241, 0.15)' : '#eef2ff',
+                    borderColor: isDark ? 'rgba(99, 102, 241, 0.30)' : '#c7d2fe',
+                  },
+                ]}
+              >
+                <Text style={{ fontSize: 13 }}>🏷️</Text>
+                <Text
+                  style={[
+                    styles.offerAppliedText,
+                    { color: isDark ? '#c7d2fe' : '#3730a3' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  Applied to:{' '}
+                  <Text style={{ fontWeight: '800' }}>
+                    {currentOffer?.product_name || 'All Eligible Catalog Products'}
+                  </Text>
+                </Text>
+              </View>
+
+              {/* Actions Row (Shop Product + Slab Rules) */}
+              <View style={styles.slabBtnRow}>
+                <TouchableOpacity
+                  style={[styles.claimSlabsBtn, { flex: 1.5, backgroundColor: '#2563eb' }]}
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    if (currentOffer?.product_id) {
+                      navigation.navigate('Products', { search: currentOffer.product_name || currentOffer.title });
+                    } else {
+                      navigation.navigate('Products');
+                    }
+                  }}
+                >
+                  <Text style={styles.claimSlabsText}>🛒 Shop Product</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.slabRulesBtn,
+                    {
+                      backgroundColor: isDark ? 'rgba(30, 41, 59, 0.8)' : 'rgba(255, 255, 255, 0.9)',
+                      borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#e2e8f0',
+                    },
+                  ]}
+                  activeOpacity={0.7}
+                  onPress={() => setShowSlabRulesModal(true)}
+                >
+                  <Text style={[styles.slabRulesText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                    Slab Rules
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           )}
         </View>
 
-        {/* ✦ Unverified Account Warning Banner */}
-        {!isVerified && (
-          <View style={[styles.unverifiedBanner, { backgroundColor: isDark ? '#451a03' : '#fffbeb', borderColor: isDark ? '#78350f' : '#fde68a' }]}>
-            <View style={styles.unverifiedBannerIcon}>
-              <Text style={{ fontSize: 22 }}>⚠️</Text>
+        {/* =================================================================
+            4. PRODUCTS: RECENT ORDERS & BEST SELLERS (Frosted Liquid Glass)
+           ================================================================= */}
+        <View style={styles.section3Container}>
+          <View style={styles.frequentHeaderRow}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={[styles.frequentTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                {lastOrderedProducts.length > 0 ? 'Reorder & Best Sellers' : 'Best Seller Products'}
+              </Text>
+              <Text style={[styles.frequentSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                {lastOrderedProducts.length > 0
+                  ? 'Reorder your previous cartons or explore top FMCG picks'
+                  : 'Direct distributor carton pricing & wholesale rates'}
+              </Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.unverifiedBannerTitle, { color: isDark ? '#fbbf24' : '#92400e' }]}>
-                Account Awaiting Verification
-              </Text>
-              <Text style={[styles.unverifiedBannerDesc, { color: isDark ? '#fcd34d' : '#a16207' }]}>
-                Your account is under review by our team. You can browse products, but ordering is restricted until your account is verified. Contact support for assistance.
-              </Text>
+            <TouchableOpacity onPress={() => navigation.navigate('Products')} activeOpacity={0.7}>
+              <Text style={styles.seeAllText}>See All</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Quick Segment Filter (Visible when user has order history) */}
+          {lastOrderedProducts.length > 0 && (
+            <View style={styles.filterPillsRow}>
               <TouchableOpacity
-                style={[styles.unverifiedContactBtn, { backgroundColor: isDark ? '#78350f' : '#fef3c7', borderColor: isDark ? '#92400e' : '#fde68a' }]}
-                onPress={() => Alert.alert('Contact Support', 'Email: ashirwadenterprisesbihar@gmail.com\nPhone: +91 9304909237\n\nPlease share your registered email and shop details for faster verification.')}
+                style={[
+                  styles.filterPill,
+                  productFilterTab === 'all'
+                    ? [styles.filterPillActive, { backgroundColor: '#0284c7' }]
+                    : [
+                        styles.filterPillInactive,
+                        {
+                          backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.85)',
+                          borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0',
+                        },
+                      ],
+                ]}
+                onPress={() => setProductFilterTab('all')}
                 activeOpacity={0.7}
               >
-                <Text style={[styles.unverifiedContactBtnText, { color: isDark ? '#fbbf24' : '#92400e' }]}>📞 Contact Support</Text>
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    { color: productFilterTab === 'all' ? '#ffffff' : isDark ? '#cbd5e1' : '#475569' },
+                  ]}
+                >
+                  All ({lastOrderedProducts.length + bestSellerProducts.length})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.filterPill,
+                  productFilterTab === 'reorder'
+                    ? [styles.filterPillActive, { backgroundColor: '#059669' }]
+                    : [
+                        styles.filterPillInactive,
+                        {
+                          backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.85)',
+                          borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0',
+                        },
+                      ],
+                ]}
+                onPress={() => setProductFilterTab('reorder')}
+                activeOpacity={0.7}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    { color: productFilterTab === 'reorder' ? '#ffffff' : isDark ? '#cbd5e1' : '#475569' },
+                  ]}
+                >
+                  ↻ Last Ordered ({lastOrderedProducts.length})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.filterPill,
+                  productFilterTab === 'bestsellers'
+                    ? [styles.filterPillActive, { backgroundColor: '#ea580c' }]
+                    : [
+                        styles.filterPillInactive,
+                        {
+                          backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.85)',
+                          borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0',
+                        },
+                      ],
+                ]}
+                onPress={() => setProductFilterTab('bestsellers')}
+                activeOpacity={0.7}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    { color: productFilterTab === 'bestsellers' ? '#ffffff' : isDark ? '#cbd5e1' : '#475569' },
+                  ]}
+                >
+                  ★ Best Sellers
+                </Text>
               </TouchableOpacity>
             </View>
-          </View>
-        )}
+          )}
 
-        {/* 2. Admin Offers Section (Liquid Glass) */}
-        <View
-          style={[
-            styles.sectionContainer,
-            {
-              backgroundColor: theme.glassStandard,
-              borderColor: theme.glassBorder,
-              shadowColor: theme.glassShadowColor,
-            },
-          ]}
-        >
-          {/* Specular top light streak */}
-          <View style={[styles.specularStreak, { backgroundColor: theme.glassSpecular }]} />
+          {/* 2-Column Product Cards Grid */}
+          <View style={styles.catalogGrid}>
+            {homeDisplayProducts.map((prod) => (
+              <TouchableOpacity
+                key={prod.id}
+                style={[
+                  styles.brandCatalogCard,
+                  {
+                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.72)' : 'rgba(255, 255, 255, 0.85)',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.95)',
+                  },
+                ]}
+                activeOpacity={0.88}
+                onPress={() => navigation.navigate('Products', { search: prod.name, brand: prod.brand })}
+              >
+                {/* Inner Graphic Container with Badge and Product Image / Brand Logo */}
+                <View
+                  style={[
+                    styles.brandGraphicBox,
+                    {
+                      backgroundColor: isDark ? 'rgba(15, 23, 42, 0.45)' : 'rgba(255, 255, 255, 0.92)',
+                      borderColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(241, 245, 249, 0.95)',
+                    },
+                  ]}
+                >
+                  {/* Badge: Last Ordered or Best Seller */}
+                  <View
+                    style={[
+                      styles.productBadgeFloating,
+                      prod.isLastOrdered ? styles.productBadgeGreenBox : styles.productBadgeOrangeBox,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.productBadgeFloatingText,
+                        { color: prod.isLastOrdered ? '#065f46' : '#c2410c' },
+                      ]}
+                    >
+                      {prod.isLastOrdered ? '↻ Last Ordered' : '★ Best Seller'}
+                    </Text>
+                  </View>
 
-          <View style={styles.sectionHeaderRow}>
-            <Text style={[styles.sectionHeading, { color: isDark ? '#f8fafc' : '#111827' }]}>
-              Admin Offers
-            </Text>
-            <Text style={styles.sectionSubtext}>
-              Curated centrally — refreshed by the admin team
-            </Text>
-          </View>
+                  {/* Top-Right Brand Mini Chip */}
+                  {prod.logo && (
+                    <View style={styles.productBrandMiniChip}>
+                      <Image source={prod.logo} style={styles.productBrandMiniLogo} resizeMode="contain" />
+                    </View>
+                  )}
 
-          {(() => {
-            const effectiveUser = user ? { ...user, is_premium: isPremium } : user;
-            const displayOffers = offers.filter((off) => isOfferEligibleForUser(off, effectiveUser));
-            if (displayOffers.length > 0) {
-              return (
-                <View style={styles.offersList}>
-                  {displayOffers.map((offer, idx) => {
-                    const discVal = Number(offer.discount_value ?? (offer as any).discountValue ?? 0);
-                    const discType = offer.discount_type || (offer as any).discountType || 'percent';
-                    const discLabel = discType === 'percent' ? `${discVal}% OFF` : `₹${discVal} OFF`;
-                    const isPremOffer = isOfferPremiumOnly(offer);
-                    return (
-                      <View
-                        key={offer.id || idx}
+                  {/* Centered Image (Product photo or brand logo fallback) */}
+                  <Image
+                    source={prod.image_url ? { uri: prod.image_url } : (prod.logo || require('../../assets/brands/pepsi.png'))}
+                    style={styles.brandCardLogoImage}
+                    resizeMode="contain"
+                  />
+                </View>
+
+                {/* Product Name, Pack & Pricing Content */}
+                <View style={styles.brandCardContent}>
+                  <Text
+                    style={[
+                      styles.productPackSubtitle,
+                      { color: isDark ? '#94a3b8' : '#64748b' },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {prod.pack.toUpperCase()}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.brandCardTitle,
+                      { color: isDark ? '#f8fafc' : '#0f172a' },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {prod.name}
+                  </Text>
+
+                  {/* Price & Quick Add Button Row */}
+                  <View style={styles.productPriceActionRow}>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
+                        <Text style={[styles.productWholesalePrice, { color: isDark ? '#38bdf8' : '#0284c7' }]}>
+                          ₹{prod.price}
+                        </Text>
+                        {prod.mrp && prod.mrp > prod.price ? (
+                          <Text style={styles.productMrpStrike}>₹{prod.mrp}</Text>
+                        ) : null}
+                      </View>
+                      <Text style={[styles.productWholesaleTag, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                        wholesale rate
+                      </Text>
+                    </View>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.quickAddCartonBtn,
+                        {
+                          backgroundColor: prod.isLastOrdered
+                            ? isDark
+                              ? 'rgba(5, 150, 105, 0.22)'
+                              : '#d1fae5'
+                            : isDark
+                              ? 'rgba(2, 132, 199, 0.22)'
+                              : '#e0f2fe',
+                          borderColor: prod.isLastOrdered ? '#059669' : '#0284c7',
+                        },
+                      ]}
+                      activeOpacity={0.75}
+                      onPress={() => handleQuickAdd(prod)}
+                    >
+                      <Text
                         style={[
-                          styles.offerCard,
+                          styles.quickAddCartonBtnText,
                           {
-                            backgroundColor: theme.glassElevated,
-                            borderColor: theme.glassBorder,
+                            color: prod.isLastOrdered
+                              ? isDark
+                                ? '#34d399'
+                                : '#047857'
+                              : isDark
+                                ? '#38bdf8'
+                                : '#0284c7',
                           },
                         ]}
                       >
-                        <View style={styles.offerTopRow}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, flex: 1, marginRight: 8 }}>
-                            <Text style={[styles.offerTitle, { color: isDark ? '#f8fafc' : '#1e293b', flex: undefined, marginRight: 0 }]} numberOfLines={1}>
-                              {offer.product_name || (offer as any).productName || offer.title || 'Exclusive Wholesale Deal'}
-                            </Text>
-                            {isPremOffer && (
-                              <View style={styles.vipOfferTag}>
-                                <Text style={styles.vipOfferTagText}>👑 VIP ONLY</Text>
-                              </View>
-                            )}
-                          </View>
-                          <View style={styles.offerDiscountBadge}>
-                            <Text style={styles.offerDiscountText}>{discLabel}</Text>
-                          </View>
-                        </View>
-                        {Boolean(offer.message) && (
-                          <Text style={[styles.offerMessage, { color: isDark ? '#94a3b8' : '#475569' }]}>{offer.message}</Text>
-                        )}
-                        <View style={[styles.offerSpecsBox, { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.60)' : '#fffdf9', borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#fbeed7' }]}>
-                          <View style={styles.offerSpecItem}>
-                            <Text style={styles.offerSpecLabel}>MIN. SPEND</Text>
-                            <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
-                              ₹{Number(offer.minimum_amount ?? (offer as any).minimumAmount ?? 0).toLocaleString('en-IN')}
-                            </Text>
-                          </View>
-                          <View style={styles.offerSpecItem}>
-                            <Text style={styles.offerSpecLabel}>VALIDITY</Text>
-                            <Text style={[styles.offerSpecVal, { color: '#f59e0b' }]}>
-                              ⌛ {getOfferValidity(offer.end_at || (offer as any).endAt)}
-                            </Text>
-                          </View>
-                        </View>
-                        <TouchableOpacity
-                          style={styles.shopOfferBtn}
-                          onPress={() => navigation.navigate('Products')}
-                        >
-                          <Text style={styles.shopOfferBtnText}>🛒 Shop Product</Text>
-                        </TouchableOpacity>
-                      </View>
-                    );
-                  })}
+                        {prod.isLastOrdered ? '↻ Reorder' : '+ Add'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
-              );
-            }
-            return (
-              /* Festive Empty State matching website screenshot */
-              <View style={[styles.emptyFestiveBox, { backgroundColor: isDark ? 'rgba(30, 41, 59, 0.45)' : '#fffdfa', borderColor: isDark ? 'rgba(245, 158, 11, 0.25)' : '#f0cf9f' }]}>
-                <Text style={styles.festiveIcons}>🪔 🎁</Text>
-                <Text style={[styles.emptyFestiveTitle, { color: isDark ? '#f8fafc' : '#111827' }]}>
-                  No active festive offers right now
-                </Text>
-                <Text style={[styles.emptyFestiveSubtitle, { color: isDark ? '#94a3b8' : '#6b7280' }]}>
-                  We're currently curating some exciting deals from Ashirwad Enterprises. Check back soon for exclusive distributor discounts!
-                </Text>
-              </View>
-            );
-          })()}
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
 
-        {/* 3. Recent Activity Section (Liquid Glass) */}
-        <View
-          style={[
-            styles.sectionContainer,
-            {
-              backgroundColor: theme.glassStandard,
-              borderColor: theme.glassBorder,
-              shadowColor: theme.glassShadowColor,
-            },
-          ]}
-        >
-          {/* Specular top light streak */}
-          <View style={[styles.specularStreak, { backgroundColor: theme.glassSpecular }]} />
-
-          <View style={styles.sectionHeaderRow}>
-            <Text style={[styles.sectionHeading, { color: isDark ? '#f8fafc' : '#111827' }]}>
-              Recent Activity
+        {/* =================================================================
+            5. RECENT ACTIVITY (Section 4 - Frosted Liquid Glass)
+           ================================================================= */}
+        <View style={styles.section4Container}>
+          <View style={styles.recentActivityHeaderRow}>
+            <Text style={[styles.recentActivityTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+              RECENT ACTIVITY
             </Text>
-            <TouchableOpacity onPress={() => navigation.navigate('Orders')}>
-              <Text style={styles.viewAllLink}>VIEW ALL</Text>
+            <TouchableOpacity onPress={() => navigation.navigate('Orders')} activeOpacity={0.7}>
+              <Text style={styles.viewAllOrdersText}>VIEW ALL</Text>
             </TouchableOpacity>
           </View>
 
-          {recentOrders.length > 0 ? (
-            <View style={styles.activityList}>
-              {recentOrders.map((order) => {
-                const badge = getStatusBadge(order.status);
-                const timeLabel = getTimeAgo(order.created_at);
-                const details = getOrderDetails(order.status);
-                return (
-                  <TouchableOpacity
-                    key={order.id}
-                    style={[
-                      styles.activityItem,
-                      {
-                        backgroundColor: theme.glassElevated,
-                        borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.05)',
-                      },
-                    ]}
-                    onPress={() => navigation.navigate('TrackOrder', { orderId: order.id })}
-                  >
-                    <View style={[styles.activityIconBox, { backgroundColor: badge.bg }]}>
-                      <Text style={{ fontSize: 18 }}>{badge.icon}</Text>
-                    </View>
-                    <View style={styles.activityContent}>
-                      <View style={styles.activityTitleRow}>
-                        <Text style={[styles.activityOrderTitle, { color: isDark ? '#f8fafc' : '#111827' }]}>
-                          Order #{order.id.slice(0, 8).toUpperCase()}
+          <View
+            style={[
+              styles.recentActivityCard,
+              {
+                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.82)',
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.95)',
+              },
+            ]}
+          >
+            {/* Top Specular Glare Highlight */}
+            <View
+              style={[
+                styles.topSpecularStreak,
+                {
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.20)'
+                    : 'rgba(255, 255, 255, 0.95)',
+                },
+              ]}
+            />
+
+            {/* Inset Sub-surface Frosted Light Rim */}
+            <View
+              style={[
+                styles.innerGlassBevel,
+                {
+                  borderColor: isDark
+                    ? 'rgba(255, 255, 255, 0.08)'
+                    : 'rgba(255, 255, 255, 0.70)',
+                },
+              ]}
+            />
+            {/* If recent orders exist, display them; otherwise show the exact cleared state from prototype */}
+            {recentOrders.length > 0 ? (
+              <View style={{ gap: 10, marginBottom: 12 }}>
+                {recentOrders.slice(0, 3).map((order) => {
+                  const badge = getStatusBadge(order.status);
+                  const timeLabel = getTimeAgo(order.created_at);
+                  const details = getOrderDetails(order.status);
+                  return (
+                    <TouchableOpacity
+                      key={order.id}
+                      style={[
+                        styles.orderRowItem,
+                        {
+                          backgroundColor: isDark ? 'rgba(15, 23, 42, 0.4)' : '#faf8f5',
+                          borderColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1ebe1',
+                        },
+                      ]}
+                      onPress={() => navigation.navigate('TrackOrder', { orderId: order.id })}
+                      activeOpacity={0.7}
+                    >
+                      <View style={[styles.orderIconSquare, { backgroundColor: badge.bg }]}>
+                        <Text style={{ fontSize: 16 }}>{badge.icon}</Text>
+                      </View>
+                      <View style={{ flex: 1, marginLeft: 10 }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={[styles.orderRowId, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                            Order #{order.id.slice(0, 8).toUpperCase()}
+                          </Text>
+                          <Text style={[styles.orderRowAmount, { color: theme.primary }]}>
+                            ₹{Number(order.total_amount || 0).toLocaleString('en-IN')}
+                          </Text>
+                        </View>
+                        <Text style={[styles.orderRowDetails, { color: isDark ? '#94a3b8' : '#64748b' }]} numberOfLines={1}>
+                          {details}
                         </Text>
-                        <View style={[styles.activityStatusPill, { backgroundColor: badge.bg }]}>
-                          <Text style={[styles.activityStatusText, { color: badge.color }]}>{badge.label}</Text>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 3 }}>
+                          <Text style={styles.orderRowTime}>{timeLabel}</Text>
+                          <View style={[styles.orderRowBadge, { backgroundColor: badge.bg }]}>
+                            <Text style={[styles.orderRowBadgeText, { color: badge.color }]}>{badge.label}</Text>
+                          </View>
                         </View>
                       </View>
-                      <Text style={[styles.activityDetails, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                        {details}
-                      </Text>
-                      <View style={styles.activityFooterRow}>
-                        <Text style={[styles.activityTime, { color: isDark ? '#64748b' : '#94a3b8' }]}>{timeLabel}</Text>
-                        <Text style={[styles.activityAmount, { color: theme.primary }]}>₹{Number(order.total_amount || 0).toLocaleString('en-IN')}</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.activityChevron}>›</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          ) : (
-            <View style={styles.emptyActivityBox}>
-              <Text style={[styles.emptyActivityText, { color: isDark ? '#94a3b8' : '#94a3b8' }]}>
-                No recent activity yet
-              </Text>
-            </View>
-          )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : (
+              <View style={styles.clearedOrdersBox}>
+                <View
+                  style={[
+                    styles.clearedClockCircle,
+                    { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9' },
+                  ]}
+                >
+                  <Text style={styles.clearedClockText}>🕒</Text>
+                </View>
+                <Text style={[styles.clearedOrdersMessage, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                  All current orders are cleared
+                </Text>
+              </View>
+            )}
 
-          {/* Month Selector & Download Report Bar */}
-          <View style={styles.reportBarRow}>
-            <TouchableOpacity
+            {/* Bottom Bar: Month Picker & Download PDF */}
+            <View
               style={[
-                styles.monthPill,
-                {
-                  borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#dce4ee',
-                  backgroundColor: isDark ? 'rgba(30, 41, 59, 0.75)' : '#ffffff',
-                },
+                styles.activityBottomBar,
+                { borderTopColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1ebe1' },
               ]}
-              onPress={() => setShowMonthPickerModal(true)}
-              activeOpacity={0.7}
             >
-              <Text style={[styles.monthPillText, { color: isDark ? '#f8fafc' : '#43566d' }]}>
-                {selectedMonthData.label} ∨
-              </Text>
-            </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.monthDropdownBtn,
+                  {
+                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#e2e8f0',
+                  },
+                ]}
+                onPress={() => setShowMonthPickerModal(true)}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.monthDropdownText, { color: isDark ? '#f8fafc' : '#334155' }]}>
+                  {selectedMonthData.label} ∨
+                </Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[
-                styles.downloadReportBtn,
-                {
-                  borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#dce4ee',
-                  backgroundColor: isDark ? 'rgba(30, 41, 59, 0.75)' : '#fefefe',
-                },
-              ]}
-              onPress={() => setShowStatementModal(true)}
-              activeOpacity={0.7}
-            >
-              <Text style={[styles.downloadReportBtnText, { color: isDark ? '#f8fafc' : '#43566d' }]}>
-                📄 Statement
-              </Text>
-            </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.downloadPdfBtn,
+                  {
+                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#e2e8f0',
+                  },
+                ]}
+                onPress={handleShareStatement}
+                activeOpacity={0.7}
+              >
+                <Text style={{ fontSize: 13 }}>📥</Text>
+                <Text style={styles.downloadPdfText}>Download PDF</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </ScrollView>
+
+      {/* 0. Active Admin Slab Rules Modal */}
+      <Modal
+        visible={showSlabRulesModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowSlabRulesModal(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={() => setShowSlabRulesModal(false)}
+        >
+          <View
+            style={[
+              styles.slabRulesModalCard,
+              {
+                backgroundColor: isDark ? '#1e293b' : '#ffffff',
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#eedfca',
+              },
+            ]}
+          >
+            {/* Header Row */}
+            <View style={styles.pickerHeaderRow}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={{ fontSize: 16 }}>🏷️</Text>
+                  <Text style={[styles.pickerTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                    Wholesale Slab Rules
+                  </Text>
+                </View>
+                <Text style={[styles.pickerSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                  Verified volume discount policy & eligibility
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowSlabRulesModal(false)}
+                style={styles.pickerCloseBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text style={[styles.pickerCloseText, { color: isDark ? '#94a3b8' : '#64748b' }]}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Active Offer Details Box */}
+            <View
+              style={[
+                styles.slabRuleOfferBox,
+                {
+                  backgroundColor: isDark ? '#0f172a' : '#fffdfa',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#fef3c7',
+                },
+              ]}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <Text style={[styles.slabRuleOfferHeading, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  {currentOffer?.title || 'Tier-3 Bulk Confectionery & Spices'}
+                </Text>
+                {currentOffer?.is_premium_only && (
+                  <View style={styles.vipSlabTag}>
+                    <Text style={styles.vipSlabTagText}>👑 VIP ONLY</Text>
+                  </View>
+                )}
+              </View>
+              <Text style={[styles.slabRuleOfferDesc, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                {currentOffer?.message || 'Unlocked 4.5% flat rebate on carton dispatches exceeding ₹25,000 gross value.'}
+              </Text>
+            </View>
+
+            {/* Rules Items */}
+            <View style={{ marginBottom: 16 }}>
+              <View style={styles.slabRuleItemRow}>
+                <Text style={styles.slabRuleCheckIcon}>✓</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.slabRuleHeading, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                    Commercial Account Standing
+                  </Text>
+                  <Text style={[styles.slabRuleBody, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                    {currentOffer?.is_premium_only
+                      ? 'Exclusively unlocked for active VIP Gold tier partners with authorized commercial status.'
+                      : 'Applicable to verified retail partners and wholesale commercial distributors.'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.slabRuleItemRow}>
+                <Text style={styles.slabRuleCheckIcon}>✓</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.slabRuleHeading, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                    Discount & Minimum Threshold
+                  </Text>
+                  <Text style={[styles.slabRuleBody, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                    {Number(currentOffer?.minimum_amount || 0) > 0
+                      ? `Rebate unlocks automatically on orders exceeding gross value of ₹${Number(currentOffer?.minimum_amount).toLocaleString('en-IN')}.`
+                      : 'Calculated and deducted automatically during cart and checkout processing.'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.slabRuleItemRow}>
+                <Text style={styles.slabRuleCheckIcon}>✓</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.slabRuleHeading, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                    Priority Logistics & Validity
+                  </Text>
+                  <Text style={[styles.slabRuleBody, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                    Includes direct warehouse loading from Patna Central Depot across regional Bihar corridors.
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Done Button */}
+            <TouchableOpacity
+              style={[styles.slabModalCloseBtn, { backgroundColor: theme.primary }]}
+              onPress={() => setShowSlabRulesModal(false)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.slabModalCloseText}>Got It, Understood</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
 
       {/* 1. Month Picker Modal (Interactive Dropdown Sheet) */}
       <Modal
@@ -1369,10 +2452,10 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
                       {selectedMonthData.fulfillmentRate === 100
                         ? 'Efficiency: Optimal'
                         : selectedMonthData.totalOrders === 0
-                        ? 'No Orders'
-                        : selectedMonthData.deliveredCount > 0
-                        ? 'Efficiency: In Progress'
-                        : 'Awaiting Dispatch'}
+                          ? 'No Orders'
+                          : selectedMonthData.deliveredCount > 0
+                            ? 'Efficiency: In Progress'
+                            : 'Awaiting Dispatch'}
                     </Text>
                   </View>
                 </View>
@@ -1409,9 +2492,9 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
                             isActive
                               ? { backgroundColor: '#004B93', borderColor: '#004B93' }
                               : {
-                                  backgroundColor: isDark ? 'rgba(30, 41, 59, 0.6)' : '#f1f5f9',
-                                  borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#e2e8f0',
-                                },
+                                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.6)' : '#f1f5f9',
+                                borderColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#e2e8f0',
+                              },
                           ]}
                           onPress={() => setStatementFilter(f.key)}
                           activeOpacity={0.7}
@@ -1628,13 +2711,1008 @@ export const HomeScreen: React.FC<{ navigation: any; onOpenSidebar?: () => void 
           </View>
         </View>
       </Modal>
-    </AshirwadLiquidBackground>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { paddingTop: 12, paddingBottom: 170 },
+  container: { flex: 1, backgroundColor: 'transparent' },
+  content: { paddingTop: 3, paddingBottom: 160 },
+  screenContainer: {
+    flex: 1,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  ambientOrb: {
+    position: 'absolute',
+    opacity: 0.85,
+  },
+  searchBarContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 14,
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 10 : 6,
+    borderRadius: 24,
+    borderWidth: 1.2,
+    shadowColor: '#64748b',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  searchLeftGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  searchIcon: {
+    fontSize: 16,
+    marginRight: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '500',
+    paddingVertical: 0,
+  },
+  filterBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterIconText: {
+    fontSize: 16,
+  },
+  topSpecularStreak: {
+    position: 'absolute',
+    top: 0,
+    left: 20,
+    right: 20,
+    height: 1.5,
+    borderRadius: 1,
+    zIndex: 10,
+  },
+  innerGlassBevel: {
+    position: 'absolute',
+    top: 1,
+    left: 1,
+    right: 1,
+    bottom: 1,
+    borderRadius: 23,
+    borderWidth: 1,
+    pointerEvents: 'none',
+    zIndex: 1,
+  },
+  card1Container: {
+    marginHorizontal: 12,
+    marginBottom: 11,
+    borderRadius: 24,
+    borderWidth: 1.2,
+    padding: 16,
+    shadowColor: '#8c7e6c',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.09,
+    shadowRadius: 16,
+    elevation: 4,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  userRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 2,
+  },
+  avatarSquircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: '#853b0e',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.40)',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  avatarPhoto: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+  },
+  avatarLetter: {
+    color: '#ffffff',
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  avatarCheckBadge: {
+    position: 'absolute',
+    bottom: -3,
+    right: -3,
+    width: 19,
+    height: 19,
+    borderRadius: 9.5,
+    backgroundColor: '#10b981',
+    borderWidth: 2,
+    borderColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#10b981',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.3,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  avatarCheckText: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  userMeta: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  userNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  userName: {
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+    flex: 1,
+  },
+  vipGoldChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(254, 243, 199, 0.85)',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    gap: 4,
+  },
+  vipGoldChipCrown: {
+    fontSize: 10,
+  },
+  vipGoldChipText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    color: '#92400e',
+    letterSpacing: 0.3,
+  },
+  verifiedAccountPill: {
+    backgroundColor: 'rgba(220, 252, 231, 0.85)',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  verifiedAccountText: {
+    color: '#15803d',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  userEmail: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  userBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 5,
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  networkTierPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  networkTierText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  partnerSinceText: {
+    fontSize: 10.5,
+    color: '#94a3b8',
+    fontWeight: '500',
+  },
+  walletGlassPod: {
+    marginTop: 14,
+    borderRadius: 18,
+    borderWidth: 1.2,
+    padding: 14,
+    zIndex: 2,
+  },
+  payCreditHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 8,
+  },
+  payCreditLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    marginRight: 6,
+  },
+  payCreditLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    flexShrink: 1,
+  },
+  settlementPill: {
+    backgroundColor: '#dcfce7',
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 10,
+    flexShrink: 0,
+  },
+  settlementPillText: {
+    color: '#15803d',
+    fontSize: 9.5,
+    fontWeight: '700',
+  },
+  balanceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  balanceLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  balanceText: {
+    fontSize: 27,
+    fontWeight: '900',
+    letterSpacing: -0.6,
+  },
+  eyeBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eyeIcon: {
+    fontSize: 15,
+  },
+  walletBtnGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  walletPrimaryBtn: {
+    backgroundColor: '#2563eb',
+    paddingHorizontal: 15,
+    paddingVertical: 8,
+    borderRadius: 12,
+    shadowColor: '#2563eb',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  walletPrimaryBtnText: {
+    color: '#ffffff',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  expressFreightBanner: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    marginTop: 8,
+    gap: 8,
+  },
+  expressFreightLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    overflow: 'hidden',
+  },
+  expressFreightText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  vipPortalPill: {
+    flexShrink: 0,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  expressFreightViewText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: '#b45309',
+    letterSpacing: 0.3,
+  },
+  quickUtilityRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginHorizontal: 12,
+    marginBottom: 16,
+    gap: 8,
+  },
+  quickUtilityCard: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+    borderRadius: 18,
+    borderWidth: 1.2,
+    shadowColor: '#8c7e6c',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  quickUtilityIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  quickUtilityTitle: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  quickUtilitySub: {
+    fontSize: 9,
+    fontWeight: '600',
+    marginTop: 1,
+    textAlign: 'center',
+  },
+  card2Container: {
+    marginHorizontal: 12,
+    marginBottom: 16,
+    borderRadius: 24,
+    borderWidth: 1.2,
+    padding: 16,
+    shadowColor: '#8c7e6c',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.09,
+    shadowRadius: 16,
+    elevation: 4,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  slabsSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  slabsTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  slabsSubtitle: {
+    fontSize: 12,
+    marginTop: 2,
+    fontWeight: '500',
+  },
+  festiveEmptyCard: {
+    borderRadius: 20,
+    borderWidth: 1.5,
+    paddingVertical: 26,
+    paddingHorizontal: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  festiveIconsRow: {
+    marginBottom: 10,
+  },
+  festiveEmptyEmojiText: {
+    fontSize: 36,
+    textAlign: 'center',
+  },
+  festiveEmptyTitle: {
+    fontSize: 16.5,
+    fontWeight: '800',
+    marginBottom: 8,
+    textAlign: 'center',
+    letterSpacing: -0.2,
+  },
+  festiveEmptyDesc: {
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    maxWidth: 300,
+  },
+  wholesaleSlabsPill: {
+    backgroundColor: '#fef3c7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#fde68a',
+  },
+  wholesaleSlabsText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#b45309',
+  },
+  slabCardBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  slabTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  percentBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#f97316',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  percentBadgeText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  slabDetailContent: {
+    flex: 1,
+  },
+  slabHeading: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  slabDescription: {
+    fontSize: 11.5,
+    marginTop: 3,
+    lineHeight: 16,
+  },
+  slabBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  claimSlabsBtn: {
+    backgroundColor: '#f59e0b',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  claimSlabsText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  slabRulesBtn: {
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slabRulesText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  slabPagerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    marginRight: 4,
+  },
+  slabArrowBtn: {
+    fontSize: 14,
+    fontWeight: '900',
+    paddingHorizontal: 4,
+  },
+  slabPagerText: {
+    fontSize: 10,
+    fontWeight: '800',
+    marginHorizontal: 2,
+  },
+  vipSlabTag: {
+    backgroundColor: '#fef3c7',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#fde68a',
+  },
+  vipSlabTagText: {
+    fontSize: 9,
+    fontWeight: '900',
+    color: '#b45309',
+  },
+  slabMinSpendText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#b45309',
+    marginTop: 4,
+  },
+  slabRulesModalCard: {
+    width: '92%',
+    maxWidth: 440,
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 20,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.15,
+    shadowRadius: 20,
+    elevation: 8,
+  },
+  slabRuleOfferBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    marginBottom: 16,
+  },
+  slabRuleOfferHeading: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  slabRuleOfferDesc: {
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  slabRuleItemRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  slabRuleCheckIcon: {
+    fontSize: 14,
+    color: '#16a34a',
+    fontWeight: '900',
+    marginRight: 10,
+    marginTop: 1,
+  },
+  slabRuleHeading: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  slabRuleBody: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  slabModalCloseBtn: {
+    width: '100%',
+    paddingVertical: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  slabModalCloseText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  section3Container: {
+    marginHorizontal: 12,
+    marginBottom: 16,
+  },
+  frequentHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  frequentTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  frequentSubtitle: {
+    fontSize: 11.5,
+    marginTop: 2,
+    fontWeight: '500',
+  },
+  seeAllText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#f0641c',
+  },
+  filterPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  filterPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5.5,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  filterPillActive: {
+    borderColor: 'transparent',
+  },
+  filterPillInactive: {
+  },
+  filterPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  catalogGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
+  brandCatalogCard: {
+    width: '48.5%',
+    borderRadius: 22,
+    borderWidth: 1.2,
+    padding: 10,
+    marginBottom: 12,
+    shadowColor: '#8c7e6c',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 3,
+  },
+  brandGraphicBox: {
+    width: '100%',
+    height: 104,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 8,
+    marginBottom: 8,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  brandCardLogoImage: {
+    width: '85%',
+    height: 64,
+  },
+  productBadgeFloating: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    zIndex: 2,
+  },
+  productBadgeGreenBox: {
+    backgroundColor: '#ecfdf5',
+    borderColor: '#a7f3d0',
+  },
+  productBadgeOrangeBox: {
+    backgroundColor: '#fff7ed',
+    borderColor: '#fed7aa',
+  },
+  productBadgeFloatingText: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+  },
+  productBrandMiniChip: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+    borderWidth: 0.5,
+    borderColor: '#e2e8f0',
+  },
+  productBrandMiniLogo: {
+    width: 15,
+    height: 15,
+  },
+  brandCardContent: {
+    paddingHorizontal: 2,
+    paddingBottom: 2,
+  },
+  productPackSubtitle: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+    marginBottom: 3,
+  },
+  brandCardTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+    lineHeight: 18,
+    minHeight: 36,
+  },
+  productPriceActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+  },
+  productWholesalePrice: {
+    fontSize: 15,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  productMrpStrike: {
+    fontSize: 10.5,
+    color: '#94a3b8',
+    textDecorationLine: 'line-through',
+  },
+  productWholesaleTag: {
+    fontSize: 8.5,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  quickAddCartonBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 5.5,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickAddCartonBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  productsGrid: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  productCard: {
+    flex: 1,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 12,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  productBadgeOrange: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#ea580c',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginBottom: 8,
+  },
+  productBadgeOrangeText: {
+    color: '#ffffff',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  productBadgeGreen: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#059669',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginBottom: 8,
+  },
+  productBadgeGreenText: {
+    color: '#ffffff',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  productGraphicBox: {
+    width: '100%',
+    height: 90,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  productUnitLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#94a3b8',
+    letterSpacing: 0.4,
+    marginBottom: 2,
+  },
+  productNameText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    lineHeight: 16,
+    minHeight: 32,
+    marginBottom: 6,
+  },
+  productPriceRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+    marginBottom: 10,
+  },
+  productPriceMain: {
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  productPriceStrike: {
+    fontSize: 11.5,
+    color: '#94a3b8',
+    textDecorationLine: 'line-through',
+  },
+  addCartonBtn: {
+    width: '100%',
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addCartonText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#c2410c',
+  },
+  section4Container: {
+    marginHorizontal: 12,
+    marginBottom: 20,
+  },
+  recentActivityHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  recentActivityTitle: {
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  viewAllOrdersText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#b45309',
+  },
+  recentActivityCard: {
+    borderRadius: 24,
+    borderWidth: 1.2,
+    padding: 16,
+    shadowColor: '#8c7e6c',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.09,
+    shadowRadius: 16,
+    elevation: 4,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  clearedOrdersBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 24,
+    zIndex: 2,
+  },
+  clearedClockCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  clearedClockText: {
+    fontSize: 20,
+  },
+  clearedOrdersMessage: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  orderRowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1.2,
+    zIndex: 2,
+  },
+  orderIconSquare: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orderRowId: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  orderRowAmount: {
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  orderRowDetails: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  orderRowTime: {
+    fontSize: 10,
+    color: '#94a3b8',
+  },
+  orderRowBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  orderRowBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  activityBottomBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    paddingTop: 12,
+    marginTop: 8,
+  },
+  monthDropdownBtn: {
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  monthDropdownText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  downloadPdfBtn: {
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  downloadPdfText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   headerBanner: {
     paddingTop: Platform.OS === 'ios' ? 14 : 12,
     paddingBottom: 22,
@@ -1797,7 +3875,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 6,
   },
-  verifiedAccountPill: {
+  verifiedAccountPill_legacy: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#d1fae5',
@@ -1812,7 +3890,7 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     backgroundColor: '#059669',
   },
-  verifiedAccountText: {
+  verifiedAccountText_legacy: {
     color: '#065f46',
     fontSize: 11,
     fontWeight: '800',
@@ -1845,7 +3923,7 @@ const styles = StyleSheet.create({
   calendarIcon: {
     fontSize: 11,
   },
-  partnerSinceText: {
+  partnerSinceText_legacy: {
     fontSize: 11.5,
     fontWeight: '500',
   },
@@ -1958,87 +4036,179 @@ const styles = StyleSheet.create({
     top: 0,
   },
 
+  // B2B Commercial Telemetry Bento Grid
+  telemetryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 6,
+  },
+  telemetryCard: {
+    width: '48.5%',
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
+  },
+  telemetryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  telemetryIcon: {
+    fontSize: 20,
+  },
+  telemetryMiniBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  telemetryMiniBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  telemetryLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  telemetryValue: {
+    fontSize: 15.5,
+    fontWeight: '900',
+  },
+
   // Offers
   offersList: {
     gap: 10,
   },
   offerCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
-    borderWidth: 0.5,
-    borderColor: 'rgba(60, 60, 67, 0.12)',
-    padding: 14,
-    gap: 8,
+    borderRadius: 24,
+    borderWidth: 1.2,
+    padding: 18,
+    gap: 14,
+    shadowColor: '#8c7e6c',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.10,
+    shadowRadius: 12,
+    elevation: 3,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  offerCardAccentAura: {
+    position: 'absolute',
+    top: -20,
+    right: -20,
+    width: 70,
+    height: 70,
+    borderRadius: 35,
+    backgroundColor: 'rgba(242, 154, 44, 0.15)',
   },
   offerTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
   },
   offerTitle: {
-    fontSize: 15,
+    fontSize: 16.5,
     fontWeight: '800',
-    color: '#1e293b',
-    flex: 1,
-    marginRight: 8,
+    letterSpacing: -0.2,
   },
   vipOfferTag: {
-    backgroundColor: '#fef3c7',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#fde68a',
+    borderColor: 'rgba(245, 158, 11, 0.35)',
   },
   vipOfferTagText: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
-    color: '#b45309',
+    color: '#d97706',
   },
   offerDiscountBadge: {
     backgroundColor: '#f29a2c',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 4.5,
     borderRadius: 999,
+    shadowColor: '#f29a2c',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 2,
   },
   offerDiscountText: {
     color: '#ffffff',
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '900',
+    letterSpacing: 0.3,
   },
   offerMessage: {
-    fontSize: 13,
-    color: '#475569',
-    lineHeight: 18,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '500',
   },
   offerSpecsBox: {
-    flexDirection: 'row',
-    backgroundColor: '#fffdf9',
     borderWidth: 1,
-    borderColor: '#fbeed7',
-    borderRadius: 12,
-    padding: 10,
-    justifyContent: 'space-around',
+    borderRadius: 18,
+    padding: 14,
+    gap: 10,
+  },
+  offerSpecsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    justifyContent: 'space-between',
+  },
+  offerSpecCol: {
+    width: '46%',
   },
   offerSpecItem: {
     alignItems: 'center',
   },
   offerSpecLabel: {
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: '800',
     color: '#94a3b8',
     letterSpacing: 0.5,
-    marginBottom: 2,
+    marginBottom: 3,
+    textTransform: 'uppercase',
   },
   offerSpecVal: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  offerUsageRow: {
+    borderTopWidth: 1,
+    borderStyle: 'dashed',
+    paddingTop: 8,
+    marginTop: 2,
+  },
+  offerUsageVal: {
     fontSize: 12.5,
     fontWeight: '800',
-    color: '#1e293b',
+    marginTop: 2,
+  },
+  offerAppliedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  offerAppliedText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    flex: 1,
   },
   shopOfferBtn: {
     backgroundColor: '#2563eb',
     borderRadius: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2835,5 +5005,70 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontWeight: '900',
     textAlign: 'center',
+  },
+
+  // ✦ Festive Atmosphere Banner
+  festiveBannerCard: {
+    marginHorizontal: 12,
+    marginBottom: 14,
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    shadowColor: '#f59e0b',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  festiveBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  festiveBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  festiveIconText: {
+    fontSize: 18,
+    marginRight: 6,
+  },
+  festiveBadgeLabel: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  festiveCountdownPill: {
+    backgroundColor: '#ea580c',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+  },
+  festiveCountdownText: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  festiveWishText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '600',
+    marginBottom: 10,
+  },
+  festiveActionsScroll: {
+    marginTop: 2,
+  },
+  festiveActionChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(234, 88, 12, 0.3)',
+  },
+  festiveActionChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });

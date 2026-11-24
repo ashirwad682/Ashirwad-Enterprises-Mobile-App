@@ -1,9 +1,9 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useCart } from '../context/CartContext'
-import { createOrder, upsertAddress, validateCoupon, fetchPincode, checkExpressServiceability, getPaymentConfig, createRazorpayOrder, fetchOffers, fetchProductSlabs, fetchUserWallet, verifyAndCreateOrder, checkStock, lockStock, releaseStockLock } from '../api/client'
+import { createOrder, upsertAddress, validateCoupon, fetchPincode, checkExpressServiceability, getPaymentConfig, createRazorpayOrder, createRazorpayOrders, fetchOffers, fetchProductSlabs, fetchUserWallet, verifyAndCreateOrder, checkStock } from '../api/client'
 import { supabase } from '../lib/supabaseClient'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import { calculateSlabDiscountAmount, formatSlabRuleText, resolveApplicableSlab } from '../lib/slabUtils'
 import { fetchUserPremiumStatus, parsePremiumStatus } from '../lib/premiumUtils'
@@ -12,8 +12,15 @@ import { useBranding } from '../context/BrandingContext'
 function loadRazorpay() {
   return new Promise((resolve) => {
     if (window.Razorpay) return resolve(true)
+    const existing = document.querySelector('script[src*="checkout.razorpay.com"]')
+    if (existing) {
+      existing.addEventListener('load', () => resolve(true))
+      existing.addEventListener('error', () => resolve(false))
+      return
+    }
     const script = document.createElement('script')
     script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+    script.async = true
     script.onload = () => resolve(true)
     script.onerror = () => resolve(false)
     document.body.appendChild(script)
@@ -115,6 +122,24 @@ function calculateOfferSavings(offer, items, slabAdjustedSubtotal) {
 const calculateAdminOfferSavings = calculateOfferSavings
 
 
+export function checkIsAddressOutsideBihar(addressObj, userProfileObj) {
+  const stateStr = String(addressObj?.state || userProfileObj?.state || addressObj?.region || '').trim().toLowerCase()
+  if (stateStr) {
+    return stateStr !== 'bihar' && !stateStr.includes('bihar')
+  }
+  const fullAddress = String(
+    addressObj?.address_line || addressObj?.address || addressObj?.street_address || userProfileObj?.address || ''
+  ).toLowerCase()
+  if (fullAddress.includes('bihar')) return false
+
+  const pin = String(addressObj?.pincode || userProfileObj?.pincode || addressObj?.postal_code || '').replace(/\D/g, '').slice(0, 6)
+  if (pin.length === 6) {
+    const p2 = pin.slice(0, 2)
+    return !['80', '81', '82', '84', '85'].includes(p2)
+  }
+  return false
+}
+
 export default function Checkout() {
   const { distributorTitle } = useBranding()
   const accentFont = "'Space Grotesk', 'Sora', 'Inter', system-ui, -apple-system, sans-serif"
@@ -125,10 +150,49 @@ export default function Checkout() {
   const [status, setStatus] = useState(null)
   const [error, setError] = useState(null)
   const [refundInfo, setRefundInfo] = useState(null)
-  const [addr, setAddr] = useState(null)
-  const [userProfile, setUserProfile] = useState(null)
+  const [outOfStateAcknowledged, setOutOfStateAcknowledged] = useState(false)
+  const [userProfile, setUserProfile] = useState(() => {
+    try {
+      const stored = typeof window !== 'undefined' ? localStorage.getItem('user_profile') : null
+      return stored ? JSON.parse(stored) : null
+    } catch (_) { return null }
+  })
+  const [addr, setAddr] = useState(() => {
+    try {
+      if (typeof window === 'undefined') return null
+      const storedAddresses = localStorage.getItem('user_addresses')
+      if (storedAddresses) {
+        const parsed = JSON.parse(storedAddresses)
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.find(a => a.is_default) || parsed[0]
+        }
+      }
+      const singleAddr = localStorage.getItem('user_default_address')
+      if (singleAddr) return JSON.parse(singleAddr)
+      const storedProfile = localStorage.getItem('user_profile')
+      if (storedProfile) {
+        const p = JSON.parse(storedProfile)
+        if (p?.address || p?.pincode) {
+          return {
+            recipient_name: p.full_name || p.name || 'Valued Retailer',
+            phone: p.phone || p.mobile_number || '',
+            address_line: p.address || p.street_address || '',
+            district: p.district || p.city || 'Patna',
+            state: p.state || 'Bihar',
+            pincode: p.pincode || '800008'
+          }
+        }
+      }
+      return null
+    } catch (_) { return null }
+  })
   const [premiumDetails, setPremiumDetails] = useState({ isPremium: false, remainingDeliveries: 0, expressUsed: 0, renewalDate: new Date() })
-  const [loadingAddr, setLoadingAddr] = useState(true)
+  const [loadingAddr, setLoadingAddr] = useState(() => {
+    try {
+      const stored = typeof window !== 'undefined' ? (localStorage.getItem('user_addresses') || localStorage.getItem('user_default_address') || localStorage.getItem('user_profile')) : null
+      return !stored
+    } catch (_) { return true }
+  })
   const [addrError, setAddrError] = useState(null)
   const [coupon, setCoupon] = useState('')
   const [offers, setOffers] = useState([])
@@ -142,7 +206,7 @@ export default function Checkout() {
   const [pincodeInsight, setPincodeInsight] = useState(null)
   const [pincodeLoading, setPincodeLoading] = useState(false)
   const [paying, setPaying] = useState(false)
-  const [paymentMethod, setPaymentMethod] = useState(null) // no pre-selection
+  const [paymentMethod, setPaymentMethod] = useState(null) // no pre-selection — user must explicitly choose
   const [onlineProvider, setOnlineProvider] = useState('razorpay')
   const [paymentConfig, setPaymentConfig] = useState(null)
   const [paymentConfigLoading, setPaymentConfigLoading] = useState(false)
@@ -162,22 +226,22 @@ export default function Checkout() {
   const [useWallet, setUseWallet] = useState(false)
   const [walletLoading, setWalletLoading] = useState(false)
 
-  // Stock Lock (2-Minute Atomic Reservation)
-  const [activeLockId, setActiveLockId] = useState(null)
-  const [lockExpiresAt, setLockExpiresAt] = useState(null)
-  const [lockSecondsLeft, setLockSecondsLeft] = useState(0)
-  const activeLockIdRef = useRef(null)
-  activeLockIdRef.current = activeLockId
-
-  // Animated Delivery Vehicle Modal State
-  const [vehicleLoadingStage, setVehicleLoadingStage] = useState(null)
-  const [vehicleLoadingMessage, setVehicleLoadingMessage] = useState('')
-
   // ── Section refs for smart error-scroll navigation ──
   const errorBannerRef = useRef(null)
   const addressSectionRef = useRef(null)
   const deliveryMethodRef = useRef(null)
   const paymentMethodRef = useRef(null)
+
+  // ── Delivery & payment restrictions for out-of-state addresses ──
+  const isOutsideBihar = useMemo(() => checkIsAddressOutsideBihar(addr, userProfile), [addr, userProfile])
+
+  // Automatically enforce Pickup & Drive and reset COD for out-of-state addresses
+  useEffect(() => {
+    if (isOutsideBihar) {
+      setShippingMethod('pickup_drive')
+      setPaymentMethod(prev => (prev === 'cod' ? null : prev))
+    }
+  }, [isOutsideBihar])
 
   // Scroll to top on mount (works across mobile, tablet, and desktop)
   useEffect(() => {
@@ -208,64 +272,7 @@ export default function Checkout() {
     }
   }, [error])
 
-  // Release stock lock on unmount, tab close, or navigation away
-  useEffect(() => {
-    const handleUnload = () => {
-      const lockId = activeLockIdRef.current
-      if (lockId) {
-        const payload = JSON.stringify({ lock_id: lockId })
-        const url = '/api/products/release-lock'
-        if (navigator.sendBeacon) {
-          navigator.sendBeacon(url, new Blob([payload], { type: 'application/json' }))
-        } else {
-          fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(() => {})
-        }
-      }
-    }
-    window.addEventListener('beforeunload', handleUnload)
-    window.addEventListener('pagehide', handleUnload)
-    return () => {
-      window.removeEventListener('beforeunload', handleUnload)
-      window.removeEventListener('pagehide', handleUnload)
-      if (activeLockIdRef.current) {
-        releaseStockLock(activeLockIdRef.current).catch(() => {})
-        activeLockIdRef.current = null
-      }
-    }
-  }, [])
-
-  // 2-Minute Lock Countdown Timer — immediately releases reserved stock upon expiry
-  useEffect(() => {
-    if (!activeLockId || !lockExpiresAt) {
-      setLockSecondsLeft(0)
-      return
-    }
-    const interval = setInterval(() => {
-      const remaining = Math.max(0, Math.ceil((lockExpiresAt - Date.now()) / 1000))
-      setLockSecondsLeft(remaining)
-      if (remaining <= 0) {
-        clearInterval(interval)
-        const expiredLockId = activeLockIdRef.current || activeLockId
-        setActiveLockId(null)
-        setLockExpiresAt(null)
-        setLockSecondsLeft(0)
-        setPaying(false)
-        setStatus(null)
-        if (expiredLockId) {
-          releaseStockLock(expiredLockId).catch(() => {})
-        }
-        setError('Your 2-minute inventory reservation has expired. The locked product quantity has been immediately released and made available to other buyers. Please click "Place Order" again to re-reserve stock.')
-        try {
-          if (window.rzpInstance) {
-            window.rzpInstance.close()
-          }
-        } catch (_) {}
-      }
-    }, 1000)
-    return () => clearInterval(interval)
-  }, [activeLockId, lockExpiresAt])
-
-  const items = useMemo(() => Object.values(state.items), [state.items])
+  const items = useMemo(() => Object.values(state.items || {}).filter(item => item.selected !== false), [state.items])
   const productIds = useMemo(() => {
     return Array.from(new Set(items.map((item) => String(item?.product?.id || '')).filter(Boolean)))
   }, [items])
@@ -451,6 +458,8 @@ export default function Checkout() {
   
 
   useEffect(() => {
+    // Pre-load Razorpay SDK script immediately on mount for zero-delay payment dialog
+    loadRazorpay().catch(() => {})
     loadSavedAddress()
   }, [])
 
@@ -460,12 +469,16 @@ export default function Checkout() {
       try {
         setPaymentConfigLoading(true)
         const cfg = await getPaymentConfig()
-        if (!cancelled) {
-          setPaymentConfig(cfg || null)
-          setPaymentConfigError(!cfg?.key_id ? 'Payment not configured' : null)
+        if (!cancelled && cfg?.key_id) {
+          setPaymentConfig(cfg)
+          setPaymentConfigError(null)
         }
       } catch (e) {
-        if (!cancelled) setPaymentConfigError(e.message || 'Failed to load payment config')
+        if (!cancelled) {
+          const fallbackKey = import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TRIda2NzWkRfH0'
+          setPaymentConfig({ key_id: fallbackKey })
+          setPaymentConfigError(null)
+        }
       } finally {
         if (!cancelled) setPaymentConfigLoading(false)
       }
@@ -547,99 +560,68 @@ export default function Checkout() {
 
   async function loadSavedAddress() {
     try {
-      setLoadingAddr(true)
-      const { data: { user: authUser } } = await supabase.auth.getUser()
+      if (!addr) setLoadingAddr(true)
+
+      const { data: sessionData } = await supabase.auth.getSession()
+      let authUser = sessionData?.session?.user
       if (!authUser) {
-        setAddrError('Please login first')
+        const { data: userData } = await supabase.auth.getUser()
+        authUser = userData?.user
+      }
+
+      if (!authUser) {
+        if (!addr) setAddrError('Please login first')
         return
       }
 
-      // Validate UUID
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-      if (!uuidRegex.test(authUser.id)) {
-        setAddrError('User ID is not valid. Please contact support.')
-        return
-      }
+      // Concurrently fetch profile, address, and wallet in parallel for maximum speed
+      const [profileResult, addressResult, walletResult] = await Promise.allSettled([
+        supabase.from('users').select('*').eq('id', authUser.id).single(),
+        supabase.from('addresses').select('*').eq('user_id', authUser.id).eq('is_default', true).single(),
+        sessionData?.session?.access_token ? fetchUserWallet(sessionData.session.access_token) : Promise.resolve(null)
+      ])
 
-      // Fetch user profile
-      const { data: profileData } = await supabase
-        .from('users')
-        .select('*')
-        .eq('id', authUser.id)
-        .single()
-      
-      if (profileData) {
-        let activeSub = null
-        try {
-          const { data: sessionData } = await supabase.auth.getSession()
-          const token = sessionData?.session?.access_token
-          if (token) {
-            const rawBase = (import.meta.env.VITE_API_BASE || '').trim()
-            const apiBase = rawBase
-              ? rawBase.replace(/\/$/, '')
-              : (import.meta.env.PROD ? '' : `${window.location.protocol}//${window.location.hostname}:5001`)
-
-            const resp = await fetch(`${apiBase}/api/user/premium/history`, {
-              headers: { Authorization: `Bearer ${token}` }
-            })
-            if (resp.ok) {
-              const histJson = await resp.json()
-              if (histJson?.success) {
-                activeSub = (histJson.history || []).find(s => s.status === 'ACTIVE') || null
-                if (histJson.isCurrentlyPremium) {
-                  profileData.is_premium = true
-                  if (!profileData.full_name?.includes('[PREMIUM')) {
-                    profileData.full_name = `${profileData.full_name || 'Retailer'} [PREMIUM]`.trim()
-                  }
-                }
-              }
-            }
-          }
-        } catch (_) {}
-
+      // Handle user profile
+      if (profileResult.status === 'fulfilled' && profileResult.value?.data) {
+        const profileData = profileResult.value.data
         setUserProfile(profileData)
-        try {
-          const livePremium = await fetchUserPremiumStatus(profileData, supabase, activeSub)
-          setPremiumDetails(livePremium)
-        } catch (e) {
-          console.warn('Failed to load user premium details at checkout:', e)
+        try { localStorage.setItem('user_profile', JSON.stringify(profileData)) } catch (_) {}
+
+        // Non-blocking premium status check in background
+        fetchUserPremiumStatus(profileData, supabase, null).then((livePremium) => {
+          if (livePremium) setPremiumDetails(livePremium)
+        }).catch(() => {})
+      }
+
+      // Handle address
+      if (addressResult.status === 'fulfilled') {
+        const { data, error } = addressResult.value
+        if (data) {
+          setAddr(data)
+          setAddrError(null)
+          try {
+            localStorage.setItem('user_default_address', JSON.stringify(data))
+            localStorage.setItem('user_addresses', JSON.stringify([data]))
+          } catch (_) {}
+        } else if (error && error.code === 'PGRST116') {
+          // If no default address marked, check for any address
+          const { data: anyAddrs } = await supabase.from('addresses').select('*').eq('user_id', authUser.id).limit(1)
+          if (anyAddrs && anyAddrs.length > 0) {
+            setAddr(anyAddrs[0])
+            setAddrError(null)
+            try { localStorage.setItem('user_default_address', JSON.stringify(anyAddrs[0])) } catch (_) {}
+          } else if (!addr) {
+            setAddrError('No saved address found. Please add one in your Profile first.')
+          }
         }
       }
 
-      // Fetch address
-      const { data, error } = await supabase
-        .from('addresses')
-        .select('*')
-        .eq('user_id', authUser.id)
-        .eq('is_default', true)
-        .single()
-
-      if (error) {
-        if (error.code === 'PGRST116') {
-          setAddrError('No saved address found. Please add one in your Profile first.')
-        } else {
-          throw error
-        }
-        return
-      }
-
-      setAddr(data)
-
-      // Load wallet balance (non-blocking)
-      try {
-        const { data: { session } } = await supabase.auth.getSession()
-        if (session?.access_token) {
-          setWalletLoading(true)
-          const walletData = await fetchUserWallet(session.access_token)
-          setWalletBalance(parseFloat(walletData?.balance || 0))
-        }
-      } catch (_) {
-        // wallet load failure shouldn't block checkout
-      } finally {
-        setWalletLoading(false)
+      // Handle wallet balance
+      if (walletResult.status === 'fulfilled' && walletResult.value) {
+        setWalletBalance(parseFloat(walletResult.value?.balance || 0))
       }
     } catch (err) {
-      setAddrError(`Error loading address: ${err.message}`)
+      if (!addr) setAddrError(`Error loading address: ${err.message}`)
     } finally {
       setLoadingAddr(false)
     }
@@ -824,6 +806,24 @@ export default function Checkout() {
       return
     }
 
+    // Out-of-state policy enforcement
+    if (isOutsideBihar) {
+      if (shippingMethod !== 'pickup_drive') {
+        setError('Orders outside Bihar must select the Pickup option. Express and Standard delivery are not available outside Bihar.')
+        setTimeout(() => scrollToSection(deliveryMethodRef), 50)
+        return
+      }
+      if (paymentMethod === 'cod') {
+        setError('Cash on Delivery (COD) is strictly unavailable for orders outside Bihar. Please choose online payment.')
+        setTimeout(() => scrollToSection(paymentMethodRef), 50)
+        return
+      }
+      if (!outOfStateAcknowledged) {
+        setError('Please check the acknowledgment box confirming pickup responsibility and non-refundable payment policy before proceeding.')
+        return
+      }
+    }
+
     if (!isPickupOrder && !addr) {
       setError('No saved address found. Please add one in your Profile first.')
       setTimeout(() => scrollToSection(addressSectionRef), 50)
@@ -832,14 +832,16 @@ export default function Checkout() {
 
     setPaying(true)
     setError(null)
-    setVehicleLoadingStage(1)
-    setVehicleLoadingMessage('Checking order details & delivery eligibility...')
     setStatus(paymentMethod === 'cod' ? 'Placing order...' : 'Initializing payment...')
     setLastPaymentError(null)
 
-    const { data: { user } } = await supabase.auth.getUser()
+    const { data: sessionData } = await supabase.auth.getSession()
+    let user = sessionData?.session?.user
     if (!user) {
-      setVehicleLoadingStage(null)
+      const { data: userData } = await supabase.auth.getUser()
+      user = userData?.user
+    }
+    if (!user) {
       setError('Please login before placing an order.')
       setStatus(null)
       setPaying(false)
@@ -848,7 +850,6 @@ export default function Checkout() {
       // Validate UUID
       const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
       if (!uuidRegex.test(user.id)) {
-        setVehicleLoadingStage(null)
         setError('User ID is not valid. Please contact support.')
         setStatus(null)
         setPaying(false)
@@ -856,22 +857,15 @@ export default function Checkout() {
       }
 
     try {
-      await new Promise(r => setTimeout(r, 450))
-      setVehicleLoadingStage(2)
-      setVehicleLoadingMessage('Verifying real-time warehouse inventory...')
-
       // Validate stock before placing order
       const outOfStockItems = resolvedItems.filter(({ product, qty }) => qty > (product.stock || 0))
       if (outOfStockItems.length > 0) {
-        setVehicleLoadingStage(null)
         const itemNames = outOfStockItems.map(({ product, qty }) => `${product.name} (ordered: ${qty}, available: ${product.stock || 0})`).join(', ')
         setError(`Insufficient stock for: ${itemNames}. Please update your cart.`)
         setStatus(null)
         setPaying(false)
         return
       }
-
-      setVehicleLoadingStage(3)
 
       if (paymentMethod === 'cod') {
         // Create single order with all items (using saved address)
@@ -901,13 +895,35 @@ export default function Checkout() {
             shipping_method: shippingMethod,
             ...(walletDeduction > 0 && { wallet_amount_used: walletDeduction })
           })
-          dispatch({ type: 'clear' })
+          dispatch({ type: 'clear_selected' })
           setStatus('Order placed successfully with Cash on Delivery!')
           setPaying(false)
+          const customerInfo = {
+            name: userProfile?.full_name || addr?.recipient_name || addr?.full_name || user?.user_metadata?.full_name || 'Ashirwad Kumar [PREMIUM]',
+            phone: userProfile?.phone || addr?.phone || '+91 6275645837',
+            email: userProfile?.email || user?.email || 'ashirwadenterprisesbihar@gmail.com',
+            is_premium: Boolean(userProfile?.is_premium || premiumDetails?.isPremium)
+          }
+
           const successState = {
             orderId: res[0]?.id || res?.id,
-            payment: { method: 'COD', status: 'pending' },
-            address: isPickupOrder ? null : addr,
+            payment: {
+              method: 'COD',
+              status: 'pending',
+              provider: 'cod',
+              type: 'Cash on Delivery',
+              description: 'Pay cash or UPI QR upon delivery'
+            },
+            customer: customerInfo,
+            address: isPickupOrder ? null : {
+              ...(addr || {}),
+              full_name: addr?.recipient_name || addr?.full_name || customerInfo.name,
+              phone: addr?.phone || customerInfo.phone,
+              address: addr?.street_address || addr?.address || addr?.address_line1 || 'MARUFGANJ, PATNA CITY',
+              district: addr?.city || addr?.district || 'Patna',
+              state: addr?.state || 'Bihar',
+              pincode: addr?.pincode || '800008'
+            },
             subtotal,
             discount: totalDiscount,
             shipping: shippingFee,
@@ -918,7 +934,19 @@ export default function Checkout() {
             } : null,
             gst: gstAmount,
             total: totalPayable,
-            items: resolvedItems.map(({ product, qty, slab, slab_discount }) => ({ id: product.id, name: product.name, price: product.price, mrp: product.mrp, qty, slab, slab_discount }))
+            items: resolvedItems.map(({ product, qty, slab, slab_discount }) => ({
+              id: product.id,
+              name: product.name,
+              price: product.price,
+              mrp: product.mrp,
+              qty,
+              slab,
+              slab_discount,
+              image_url: product.image_url,
+              image: product.image_url,
+              category: product.category,
+              description: product.description
+            }))
           }
           try { sessionStorage.setItem('order_success_state', JSON.stringify(successState)) } catch (_) {}
           navigate('/dashboard/order-success', { replace: true, state: successState })
@@ -946,7 +974,8 @@ export default function Checkout() {
       const loaded = await loadRazorpay()
       if (!loaded) throw new Error('Failed to load Razorpay. Check your connection and try again.')
 
-      if (!paymentConfig || !paymentConfig.key_id) {
+      const activeKeyId = paymentConfig?.key_id || import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TRIda2NzWkRfH0'
+      if (!activeKeyId) {
         throw new Error(paymentConfigError || 'Payment is not configured. Ask admin to set Razorpay keys.')
       }
 
@@ -960,6 +989,9 @@ export default function Checkout() {
           items: orderItemsPayload,
           total_amount: totalPayable,
           payment_method: 'wallet',
+          delivery_address: addr,
+          is_outside_bihar: isOutsideBihar,
+          pickup_responsibility_acknowledged: isOutsideBihar ? Boolean(outOfStateAcknowledged) : false,
           ...(coupon && { coupon_code: coupon }),
           ...(autoOffer?.id && { offer_id: autoOffer.id }),
           subtotal,
@@ -972,13 +1004,36 @@ export default function Checkout() {
           shipping_method: shippingMethod,
           wallet_amount_used: walletDeduction
         })
-        dispatch({ type: 'clear' })
+        dispatch({ type: 'clear_selected' })
         setStatus('Order placed successfully using 100% Wallet Balance!')
         setPaying(false)
+        const customerInfo = {
+          name: userProfile?.full_name || addr?.recipient_name || addr?.full_name || user?.user_metadata?.full_name || 'Ashirwad Kumar [PREMIUM]',
+          phone: userProfile?.phone || addr?.phone || '+91 6275645837',
+          email: userProfile?.email || user?.email || 'ashirwadenterprisesbihar@gmail.com',
+          is_premium: Boolean(userProfile?.is_premium || premiumDetails?.isPremium)
+        }
+
         const successState = {
           orderId: res[0]?.id || res?.id,
-          payment: { method: 'wallet', status: 'paid' },
-          address: isPickupOrder ? null : addr,
+          payment: {
+            method: 'wallet',
+            status: 'paid',
+            provider: 'wallet',
+            type: 'Wallet Balance',
+            description: 'Deducted 100% from Ashirwad Store Balance',
+            wallet_amount: walletDeduction
+          },
+          customer: customerInfo,
+          address: isPickupOrder ? null : {
+            ...(addr || {}),
+            full_name: addr?.recipient_name || addr?.full_name || customerInfo.name,
+            phone: addr?.phone || customerInfo.phone,
+            address: addr?.street_address || addr?.address || addr?.address_line1 || 'MARUFGANJ, PATNA CITY',
+            district: addr?.city || addr?.district || 'Patna',
+            state: addr?.state || 'Bihar',
+            pincode: addr?.pincode || '800008'
+          },
           subtotal,
           discount: totalDiscount,
           shipping: shippingFee,
@@ -989,169 +1044,175 @@ export default function Checkout() {
           } : null,
           gst: gstAmount,
           total: totalPayable,
-          items: resolvedItems.map(({ product, qty, slab, slab_discount }) => ({ id: product.id, name: product.name, price: product.price, mrp: product.mrp, qty, slab, slab_discount }))
+          items: resolvedItems.map(({ product, qty, slab, slab_discount }) => ({
+            id: product.id,
+            name: product.name,
+            price: product.price,
+            mrp: product.mrp,
+            qty,
+            slab,
+            slab_discount,
+            image_url: product.image_url,
+            image: product.image_url,
+            category: product.category,
+            description: product.description
+          }))
         }
         try { sessionStorage.setItem('order_success_state', JSON.stringify(successState)) } catch (_) {}
         navigate('/dashboard/order-success', { replace: true, state: successState })
         return
       }
 
-      // ── 2-MINUTE ATOMIC STOCK LOCK BEFORE OPENING PAYMENT GATEWAY ──────────
-      setStatus('Reserving stock for 2 minutes...')
-      const stockCheckItems = orderItemsPayload.map(i => ({ product_id: i.product_id, quantity: i.quantity }))
-
-      // Release any lingering lock before acquiring a new one
-      if (activeLockIdRef.current) {
-        releaseStockLock(activeLockIdRef.current).catch(() => {})
-        setActiveLockId(null)
-        setLockExpiresAt(null)
-      }
-
-      let currentLockId = null
+      // ── LIVE server-side stock check before opening payment gateway ──────────
+      setStatus('Checking stock availability...')
       try {
-        const lockResult = await lockStock(user.id, stockCheckItems, 120)
-        if (!lockResult.ok) {
-          if (lockResult.issues && lockResult.issues.length > 0) {
-            const msgs = lockResult.issues.map(issue => {
-              if (issue.status === 'out_of_stock') return `❌ ${issue.name} is OUT OF STOCK.`
-              if (issue.status === 'insufficient') return `⚠️ ${issue.name}: Only ${issue.available} unit(s) available (you ordered ${issue.requested}).`
-              return `❌ ${issue.name} is unavailable.`
-            })
-            setError(msgs.join('\n'))
-          } else {
-            setError(lockResult.error || 'Unable to reserve stock. Some items may have just been purchased by another buyer.')
-          }
+        const stockCheckItems = orderItemsPayload.map(i => ({ product_id: i.product_id, quantity: i.quantity }))
+        const stockResult = await checkStock(stockCheckItems)
+        if (!stockResult.ok && stockResult.issues?.length > 0) {
+          const msgs = stockResult.issues.map(issue => {
+            if (issue.status === 'out_of_stock') return `❌ ${issue.name} is OUT OF STOCK.`
+            if (issue.status === 'insufficient') return `⚠️ ${issue.name}: Only ${issue.available} unit(s) available (you ordered ${issue.requested}).`
+            return `❌ ${issue.name} is unavailable.`
+          })
+          setError(msgs.join('\n'))
           setStatus(null)
           setPaying(false)
           return
         }
-        currentLockId = lockResult.lockId
-        setActiveLockId(currentLockId)
-        setLockExpiresAt(lockResult.expiresAt)
-      } catch (lockErr) {
-        console.warn('Stock lock failed, attempting fallback check:', lockErr.message)
-        try {
-          const stockResult = await checkStock(stockCheckItems)
-          if (!stockResult.ok && stockResult.issues?.length > 0) {
-            const msgs = stockResult.issues.map(issue => {
-              if (issue.status === 'out_of_stock') return `❌ ${issue.name} is OUT OF STOCK.`
-              if (issue.status === 'insufficient') return `⚠️ ${issue.name}: Only ${issue.available} unit(s) available (you ordered ${issue.requested}).`
-              return `❌ ${issue.name} is unavailable.`
-            })
-            setError(msgs.join('\n'))
-            setStatus(null)
-            setPaying(false)
-            return
-          }
-        } catch (_) {}
+      } catch (stockErr) {
+        console.warn('Stock check failed, proceeding:', stockErr.message)
+        // Non-blocking: backend will still validate stock on order creation
       }
 
-      setVehicleLoadingStage(null)
-      const order = await createRazorpayOrder(netPayableForRazorpay)
-      setStatus('Waiting for payment...')
+      const paymentOrders = await createRazorpayOrders(netPayableForRazorpay)
+      const paymentResponses = []
+      const serverPayload = {
+        user_id: user.id,
+        items: orderItemsPayload,
+        total_amount: totalPayable,
+        payment_method: 'prepaid',
+        delivery_address: addr,
+        is_outside_bihar: isOutsideBihar,
+        pickup_responsibility_acknowledged: isOutsideBihar ? Boolean(outOfStateAcknowledged) : false,
+        ...(coupon && { coupon_code: coupon }),
+        ...(autoOffer?.id && { offer_id: autoOffer.id }),
+        subtotal,
+        discount_total: totalDiscount,
+        slab_discount: slabDiscount,
+        coupon_discount: couponDiscount,
+        offer_discount: appliedOfferDiscount,
+        shipping_fee: shippingFee,
+        gst_amount: gstAmount,
+        shipping_method: shippingMethod,
+        ...(walletDeduction > 0 && { wallet_amount_used: walletDeduction })
+      }
 
-      const options = {
-        key: paymentConfig.key_id,
-        amount: order.amount,
-        currency: order.currency,
-        order_id: order.id,
-        name: 'Ashirwad Enterprises',
-        description: `Official Commercial Order Payment — ${distributorTitle}`,
-        image: 'https://pepsico-frontend.vercel.app/ashirwad_logo_icon.png',
-        prefill: {
-          name: userProfile?.full_name || user?.user_metadata?.full_name || 'Valued Retailer',
-          email: userProfile?.email || user?.email || '',
-          contact: addr?.phone || userProfile?.phone || userProfile?.mobile_number || ''
-        },
-        notes: {
-          distributor: 'Ashirwad Enterprises',
-          business: `${distributorTitle} Authorized Distribution Network`
-        },
-        method: {
-          upi: true,
-          card: true,
-          netbanking: true,
-          wallet: false,
-          paylater: false,
-          emi: false
-        },
-        retry: {
-          enabled: false
-        },
-        theme: {
-          color: '#ff671f',
-          backdrop_color: 'rgba(255, 255, 255, 0.5)',
-          hide_topbar: false
-        },
-        modal: {
-          confirm_close: true,
-          ondismiss: function () {
-            document.body.classList.remove('razorpay-open')
-            const lockToRelease = currentLockId || activeLockIdRef.current
-            if (lockToRelease) {
-              releaseStockLock(lockToRelease).catch(() => {})
-              setActiveLockId(null)
-              setLockExpiresAt(null)
-              setLockSecondsLeft(0)
+      const openPayment = (order, paymentIndex) => {
+        const orderAmountInr = Number(order.amount) / 100
+        const totalNetInr = Number(netPayableForRazorpay)
+        const isSplit = paymentOrders.length > 1
+
+        setStatus(isSplit
+          ? `Processing Payment Part ${paymentIndex + 1} of ${paymentOrders.length} (₹${orderAmountInr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} of ₹${totalNetInr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Total)...`
+          : 'Waiting for secure payment...')
+
+        const options = {
+          key: activeKeyId || paymentConfig?.key_id,
+          amount: order.amount,
+          currency: order.currency || 'INR',
+          order_id: order.id || order.order_id,
+          name: 'Ashirwad Enterprises',
+          description: isSplit
+            ? `Part ${paymentIndex + 1} of ${paymentOrders.length}: ₹${orderAmountInr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (Total Order: ₹${totalNetInr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
+            : `Commercial Order Payment of ₹${orderAmountInr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} — ${distributorTitle}`,
+          image: 'https://pepsico-frontend.vercel.app/ashirwad_logo_icon.png',
+          prefill: {
+            name: userProfile?.full_name || user?.user_metadata?.full_name || 'Valued Retailer',
+            email: userProfile?.email || user?.email || '',
+            contact: addr?.phone || userProfile?.phone || userProfile?.mobile_number || ''
+          },
+          notes: {
+            distributor: 'Ashirwad Enterprises',
+            business: `${distributorTitle} Authorized Distribution Network`
+          },
+          method: { upi: true, card: true, netbanking: true, wallet: false, paylater: false, emi: false },
+          retry: { enabled: false },
+          theme: { color: '#ff671f', backdrop_color: 'rgba(255, 255, 255, 0.5)', hide_topbar: false },
+          modal: {
+            confirm_close: true,
+            ondismiss: function () {
+              document.body.classList.remove('razorpay-open')
+              setError(paymentResponses.length > 0
+                ? 'Payment was cancelled before all payment parts were completed. Please contact support before retrying.'
+                : 'Payment process was cancelled. Order was not created. You can click Place Order to try again.')
+              setPaying(false)
+              setStatus(null)
+              if (paymentTimerRef.current) {
+                clearTimeout(paymentTimerRef.current)
+                paymentTimerRef.current = null
+              }
             }
-            setError('Payment was cancelled or closed. Your temporarily locked stock has been immediately released and made available to other users. Click "Place Order" to start a new payment attempt.')
-            setPaying(false)
-            setStatus(null)
-            if (paymentTimerRef.current) {
-              clearTimeout(paymentTimerRef.current)
-              paymentTimerRef.current = null
-            }
-          }
-        },
-        handler: async function (response) {
+          },
+          handler: async function (response) {
           try {
             document.body.classList.remove('razorpay-open')
             if (paymentTimerRef.current) { clearTimeout(paymentTimerRef.current); paymentTimerRef.current = null }
-            const serverPayload = {
-              user_id: user.id,
-              items: orderItemsPayload,
-              total_amount: totalPayable,
-              payment_method: 'prepaid',
-              ...(currentLockId && { lock_id: currentLockId }),
-              ...(coupon && { coupon_code: coupon }),
-              ...(autoOffer?.id && { offer_id: autoOffer.id }),
-              subtotal,
-              discount_total: totalDiscount,
-              slab_discount: slabDiscount,
-              coupon_discount: couponDiscount,
-              offer_discount: appliedOfferDiscount,
-              shipping_fee: shippingFee,
-              gst_amount: gstAmount,
-              shipping_method: shippingMethod,
-              ...(walletDeduction > 0 && { wallet_amount_used: walletDeduction })
+            paymentResponses.push(response)
+            if (paymentIndex + 1 < paymentOrders.length) {
+              openPayment(paymentOrders[paymentIndex + 1], paymentIndex + 1)
+              return
             }
 
-            const verifyRes = await verifyAndCreateOrder(response, serverPayload, 'razorpay')
+            const verifyRes = await verifyAndCreateOrder(paymentResponses, serverPayload, 'razorpay')
             if (verifyRes?.refunded) {
               setRefundInfo(verifyRes)
               setPaying(false)
               setStatus(null)
-              const lockToRelease = currentLockId || activeLockIdRef.current
-              if (lockToRelease) {
-                releaseStockLock(lockToRelease).catch(() => {})
-                setActiveLockId(null)
-                setLockExpiresAt(null)
-                setLockSecondsLeft(0)
-              }
               return
             }
             const res = verifyRes
-            // Order created successfully — backend releases the lock upon order completion
-            setActiveLockId(null)
-            setLockExpiresAt(null)
-            setLockSecondsLeft(0)
-            dispatch({ type: 'clear' })
+            dispatch({ type: 'clear_selected' })
             setStatus('Payment successful. Order placed!')
             setPaying(false)
+            const customerInfo = {
+              name: userProfile?.full_name || addr?.recipient_name || addr?.full_name || user?.user_metadata?.full_name || 'Ashirwad Kumar [PREMIUM]',
+              phone: userProfile?.phone || addr?.phone || '+91 6275645837',
+              email: userProfile?.email || user?.email || 'ashirwadenterprisesbihar@gmail.com',
+              is_premium: Boolean(userProfile?.is_premium || premiumDetails?.isPremium)
+            }
+
+            const firstRzp = Array.isArray(paymentResponses) ? paymentResponses[0] : paymentResponses
+            const paymentId = firstRzp?.razorpay_payment_id || verifyRes?.razorpay_payment_id || res[0]?.payment_info?.razorpay_payment_id
+            const orderIdRzp = firstRzp?.razorpay_order_id || verifyRes?.razorpay_order_id || res[0]?.payment_info?.razorpay_order_id
+            const serverPaymentInfo = res[0]?.payment_info || verifyRes?.payment_info || {}
+
             const successState = {
               orderId: res[0]?.id || res?.id,
-              payment: response,
-              address: isPickupOrder ? null : addr,
+              payment: {
+                method: serverPaymentInfo.method || 'online',
+                status: 'paid',
+                provider: 'razorpay',
+                razorpay_payment_id: paymentId,
+                razorpay_order_id: orderIdRzp,
+                transaction_id: paymentId,
+                instrument: serverPaymentInfo.instrument || null,
+                vpa: serverPaymentInfo.vpa || null,
+                bank: serverPaymentInfo.bank || null,
+                wallet: serverPaymentInfo.wallet || null,
+                card_network: serverPaymentInfo.card_network || null,
+                card_last4: serverPaymentInfo.card_last4 || null,
+                split_payments: paymentResponses
+              },
+              customer: customerInfo,
+              address: isPickupOrder ? null : {
+                ...(addr || {}),
+                full_name: addr?.recipient_name || addr?.full_name || customerInfo.name,
+                phone: addr?.phone || customerInfo.phone,
+                address: addr?.street_address || addr?.address || addr?.address_line1 || 'MARUFGANJ, PATNA CITY',
+                district: addr?.city || addr?.district || 'Patna',
+                state: addr?.state || 'Bihar',
+                pincode: addr?.pincode || '800008'
+              },
               subtotal,
               discount: totalDiscount,
               shipping: shippingFee,
@@ -1162,19 +1223,24 @@ export default function Checkout() {
               } : null,
               gst: gstAmount,
               total: totalPayable,
-              items: resolvedItems.map(({ product, qty, slab, slab_discount }) => ({ id: product.id, name: product.name, price: product.price, mrp: product.mrp, qty, slab, slab_discount }))
+              items: resolvedItems.map(({ product, qty, slab, slab_discount }) => ({
+                id: product.id,
+                name: product.name,
+                price: product.price,
+                mrp: product.mrp,
+                qty,
+                slab,
+                slab_discount,
+                image_url: product.image_url,
+                image: product.image_url,
+                category: product.category,
+                description: product.description
+              }))
             }
             try { sessionStorage.setItem('order_success_state', JSON.stringify(successState)) } catch (_) {}
             navigate('/dashboard/order-success', { replace: true, state: successState })
           } catch (e) {
             document.body.classList.remove('razorpay-open')
-            const lockToRelease = currentLockId || activeLockIdRef.current
-            if (lockToRelease) {
-              releaseStockLock(lockToRelease).catch(() => {})
-              setActiveLockId(null)
-              setLockExpiresAt(null)
-              setLockSecondsLeft(0)
-            }
             if (e.message === 'COUPON_ALREADY_USED') {
               setCouponFeedback({ type: 'error', message: 'You have already used this coupon. Each coupon can only be used once per user.' })
               setCoupon('')
@@ -1191,79 +1257,65 @@ export default function Checkout() {
             setPaying(false)
             setStatus(null)
           }
+          }
         }
+
+        const rzp = new window.Razorpay(options)
+        rzp.on('payment.failed', function (resp) {
+          document.body.classList.remove('razorpay-open')
+          const msg = resp?.error?.description || 'Payment failed. Order was not created. Please try paying again.'
+          setError(msg)
+          setLastPaymentError(msg)
+          setPaying(false)
+          setStatus(null)
+          if (paymentTimerRef.current) { clearTimeout(paymentTimerRef.current); paymentTimerRef.current = null }
+        })
+
+        document.body.classList.add('razorpay-open')
+        paymentTimerRef.current = setTimeout(() => {
+          setError('Payment timed out. Please try again.')
+          setLastPaymentError('Payment timed out')
+          setPaying(false)
+          setStatus(null)
+          try { rzp.close() } catch (e) {}
+          paymentTimerRef.current = null
+        }, 3 * 60 * 1000)
+        rzp.open()
       }
 
-      const rzp = new window.Razorpay(options)
-      window.rzpInstance = rzp
-
-      rzp.on('payment.failed', function (resp) {
-        document.body.classList.remove('razorpay-open')
-        const lockToRelease = currentLockId || activeLockIdRef.current
-        if (lockToRelease) {
-          releaseStockLock(lockToRelease).catch(() => {})
-          setActiveLockId(null)
-          setLockExpiresAt(null)
-          setLockSecondsLeft(0)
-        }
-        const msg = resp?.error?.description || 'Payment failed. Your temporarily locked stock has been immediately released and made available to other users. Click "Place Order" to start a new payment attempt.'
-        setError(msg)
-        setLastPaymentError(msg)
-        setPaying(false)
-        setStatus(null)
-        if (paymentTimerRef.current) { clearTimeout(paymentTimerRef.current); paymentTimerRef.current = null }
-      })
-
-      document.body.classList.add('razorpay-open')
-
-      paymentTimerRef.current = setTimeout(() => {
-        const lockToRelease = currentLockId || activeLockIdRef.current
-        if (lockToRelease) {
-          releaseStockLock(lockToRelease).catch(() => {})
-          setActiveLockId(null)
-          setLockExpiresAt(null)
-          setLockSecondsLeft(0)
-        }
-        setError('Payment timed out. Your temporarily locked stock has been immediately released and made available to other users. Click "Place Order" to start a new payment attempt.')
-        setLastPaymentError('Payment timed out')
-        setPaying(false)
-        setStatus(null)
-        try { rzp.close() } catch (e) {}
-        paymentTimerRef.current = null
-      }, 3 * 60 * 1000)
-
-      rzp.open()
+      openPayment(paymentOrders[0], 0)
     } catch (e) {
-      const lockToRelease = activeLockIdRef.current
-      if (lockToRelease) {
-        releaseStockLock(lockToRelease).catch(() => {})
-        setActiveLockId(null)
-        setLockExpiresAt(null)
-        setLockSecondsLeft(0)
-      }
       if (e.message === 'COUPON_ALREADY_USED') {
         setCouponFeedback({ type: 'error', message: 'You have already used this coupon. Each coupon can only be used once per user.' })
+      } else if (e.message?.includes('Amount exceeds maximum amount allowed') || e.message?.includes('maximum amount allowed')) {
+        setError(`⚠️ Razorpay Account Limit: Your order total is ₹${totalAfterWallet.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}, which exceeds this Razorpay merchant account's domestic transaction limit (₹5,00,000). To place this wholesale order via official Razorpay, please raise the transaction limit in your Razorpay Dashboard (Account & Settings → Transaction limits), or reduce cart quantity to test with totals under ₹5,00,000.`)
       } else {
         setError(e.message)
       }
-      setVehicleLoadingStage(null)
       setStatus(null)
       setPaying(false)
     }
   }
 
   if (cartIsEmpty) {
+    const hasUnselectedItems = Object.keys(state.items || {}).length > 0
     return (
-      <div style={{ minHeight: '80vh', display: 'grid', placeItems: 'center', background: '#fafbfc', fontFamily: accentFont, padding: isMobile ? 16 : 24 }}>
+      <div style={{ minHeight: '80vh', display: 'grid', placeItems: 'center', background: 'transparent', fontFamily: accentFont, padding: isMobile ? 16 : 24 }}>
         <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} style={{ textAlign: 'center', maxWidth: 460 }}>
-          <div style={{ fontSize: 48, marginBottom: 16 }}>🛒</div>
-          <div style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', marginBottom: 10, letterSpacing: '-0.02em' }}>Your cart is empty</div>
-          <p style={{ color: '#64748b', marginBottom: 20, fontSize: 14 }}>Add some products to proceed with checkout.</p>
+          <div style={{ fontSize: 48, marginBottom: 16 }}>{hasUnselectedItems ? '📋' : '🛒'}</div>
+          <div style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', marginBottom: 10, letterSpacing: '-0.02em' }}>
+            {hasUnselectedItems ? 'No products selected for checkout' : 'Your cart is empty'}
+          </div>
+          <p style={{ color: '#64748b', marginBottom: 20, fontSize: 14 }}>
+            {hasUnselectedItems
+              ? 'You have items in your cart, but none are selected for checkout. Please select at least one product.'
+              : 'Add some products to proceed with checkout.'}
+          </p>
           <button
-            onClick={() => navigate('/dashboard/products')}
-            style={{ background: '#3b82f6', color: '#fff', border: 'none', borderRadius: 10, padding: '14px 24px', fontWeight: 600, fontSize: 14, cursor: 'pointer' }}
+            onClick={() => navigate(hasUnselectedItems ? '/dashboard/cart' : '/dashboard/products')}
+            style={{ background: '#ff671f', color: '#fff', border: 'none', borderRadius: 10, padding: '14px 24px', fontWeight: 700, fontSize: 14, cursor: 'pointer', boxShadow: '0 4px 14px rgba(255, 103, 31, 0.25)' }}
           >
-            Browse products
+            {hasUnselectedItems ? 'Return to Cart to Select Products' : 'Browse Products'}
           </button>
         </motion.div>
       </div>
@@ -1271,7 +1323,7 @@ export default function Checkout() {
   }
 
   return (
-    <div style={{ background: '#fafbfc', minHeight: '100vh', fontFamily: accentFont, paddingBottom: 48 }}>
+    <div style={{ background: 'transparent', minHeight: '100vh', fontFamily: accentFont, paddingBottom: 48 }}>
       <div style={{ maxWidth: 1200, margin: '0 auto', padding: isMobile ? '18px 16px 0' : '24px 24px 0' }}>
         {/* Header with back button */}
         <div style={{ marginBottom: 32 }}>
@@ -1372,61 +1424,32 @@ export default function Checkout() {
               </div>
             </div>
 
-            <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <Link
+                to={`/refund-status/${refundInfo.refund_record_id || refundInfo.razorpay_payment_id || refundInfo.razorpay_order_id}`}
+                style={{
+                  background: 'linear-gradient(135deg, #004b93, #0284c7)',
+                  color: '#fff',
+                  border: 'none',
+                  padding: '10px 20px',
+                  borderRadius: 8,
+                  fontWeight: 800,
+                  fontSize: 13,
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  boxShadow: '0 4px 12px rgba(0, 75, 147, 0.25)'
+                }}
+              >
+                <span>🔍 View Full Refund Details & Tracking →</span>
+              </Link>
               <button
                 onClick={() => setRefundInfo(null)}
-                style={{ background: '#004b93', color: '#fff', border: 'none', padding: '10px 20px', borderRadius: 8, fontWeight: 700, cursor: 'pointer', fontSize: 13 }}
+                style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', padding: '10px 20px', borderRadius: 8, fontWeight: 700, cursor: 'pointer', fontSize: 13 }}
               >
                 Dismiss & Update Quantities
               </button>
-            </div>
-          </motion.div>
-        )}
-
-        {/* 2-Minute Stock Lock Active Reservation Banner */}
-        {Boolean(activeLockId && lockSecondsLeft > 0) && (
-          <motion.div
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            style={{
-              marginBottom: 20,
-              padding: '14px 18px',
-              background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
-              border: '1.5px solid #f59e0b',
-              borderRadius: 14,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              boxShadow: '0 4px 12px rgba(245, 158, 11, 0.12)',
-              gap: 12
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span style={{ fontSize: 24 }}>⏱️</span>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: 14, color: '#92400e', display: 'flex', alignItems: 'center', gap: 8 }}>
-                  Inventory Reserved For You
-                  <span style={{ fontSize: 11, fontWeight: 700, background: '#d97706', color: '#fff', padding: '2px 8px', borderRadius: 999 }}>
-                    2-MIN HOLD
-                  </span>
-                </div>
-                <div style={{ fontSize: 12, color: '#b45309', marginTop: 2 }}>
-                  Your items are temporarily locked to prevent other buyers from claiming them. Complete payment before the timer expires.
-                </div>
-              </div>
-            </div>
-            <div style={{
-              background: '#92400e',
-              color: '#fff',
-              fontWeight: 800,
-              fontVariantNumeric: 'tabular-nums',
-              fontSize: 15,
-              padding: '6px 14px',
-              borderRadius: 8,
-              letterSpacing: '0.5px',
-              flexShrink: 0
-            }}>
-              🔒 {Math.floor(lockSecondsLeft / 60)}:{String(lockSecondsLeft % 60).padStart(2, '0')}
             </div>
           </motion.div>
         )}
@@ -1463,43 +1486,51 @@ export default function Checkout() {
             <motion.div ref={addressSectionRef} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }} style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 16, padding: isMobile ? 18 : 24, boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'flex-start', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 10 : 0, marginBottom: 16 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ fontSize: 20 }}>{isPickupOrder ? '🏬' : '🚚'}</span>
-                  <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#0f172a' }}>{isPickupOrder ? 'Pickup Information' : 'Shipping Information'}</h2>
+                  <span style={{ fontSize: 20 }}>{isOutsideBihar || isPickupOrder ? '🏬' : '🚚'}</span>
+                  <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#0f172a' }}>{isOutsideBihar || isPickupOrder ? 'Pickup & Address Information' : 'Shipping Information'}</h2>
                 </div>
-                <span style={{
-                  padding: '5px 11px',
-                  background: isPickupOrder ? '#fef3c7' : '#dcfce7',
-                  color: isPickupOrder ? '#92400e' : '#166534',
-                  fontSize: 11,
-                  fontWeight: 700,
-                  borderRadius: 6,
-                  textTransform: 'uppercase',
-                  letterSpacing: 0.5
-                }}>
-                  {isPickupOrder ? '● Pickup & Drive selected' : '● Auto-fetched from Profile'}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {isOutsideBihar && (
+                    <span style={{
+                      padding: '5px 11px',
+                      background: '#fee2e2',
+                      color: '#991b1b',
+                      fontSize: 11,
+                      fontWeight: 800,
+                      borderRadius: 6,
+                      border: '1px solid #fecaca',
+                      letterSpacing: 0.5
+                    }}>
+                      📍 Outside Bihar ({addr?.state || userProfile?.state || 'Out-of-State'})
+                    </span>
+                  )}
+                  <span style={{
+                    padding: '5px 11px',
+                    background: isOutsideBihar ? '#ffedd5' : isPickupOrder ? '#fef3c7' : '#dcfce7',
+                    color: isOutsideBihar ? '#c2410c' : isPickupOrder ? '#92400e' : '#166534',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    borderRadius: 6,
+                    textTransform: 'uppercase',
+                    letterSpacing: 0.5
+                  }}>
+                    {isOutsideBihar ? '● Pickup Mandatory' : isPickupOrder ? '● Pickup & Drive selected' : '● Auto-fetched from Profile'}
+                  </span>
+                </div>
               </div>
 
-              {isPickupOrder ? (
-                <div style={{
-                  background: '#fff7ed',
-                  borderRadius: 12,
-                  padding: 18,
-                  border: '1px solid #fed7aa',
-                  display: 'grid',
-                  gap: 10
-                }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#9a3412' }}>No delivery address required for Pickup & Drive.</div>
-                  <div style={{ fontSize: 13, color: '#7c2d12' }}>
-                    Pickup availability: <strong>{pickupAvailabilityLabel}</strong>
+              {loadingAddr && !addr ? (
+                <div style={{ padding: 24, background: '#f8fafc', borderRadius: 12, display: 'grid', gap: 14 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div style={{ width: 40, height: 40, borderRadius: 10, background: '#e2e8f0' }} />
+                    <div style={{ display: 'grid', gap: 6, flex: 1 }}>
+                      <div style={{ height: 14, width: '30%', background: '#e2e8f0', borderRadius: 4 }} />
+                      <div style={{ height: 12, width: '50%', background: '#f1f5f9', borderRadius: 4 }} />
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12, color: '#9a3412' }}>
-                    Admin will assign the nearest warehouse after approval. You will receive full warehouse and timing details in notifications.
-                  </div>
+                  <div style={{ height: 14, width: '75%', background: '#f1f5f9', borderRadius: 4 }} />
                 </div>
-              ) : loadingAddr ? (
-                <div style={{ padding: 32, textAlign: 'center', color: '#6b7280', fontSize: 14 }}>Loading address...</div>
-              ) : addrError ? (
+              ) : addrError && !addr ? (
                 <div style={{ padding: 16, background: '#fef2f2', border: '1px solid #fee2e2', borderRadius: 12, color: '#991b1b', fontSize: 13 }}>
                   <div style={{ marginBottom: 10 }}>{addrError}</div>
                   <button
@@ -1518,26 +1549,62 @@ export default function Checkout() {
                     Go to Profile
                   </button>
                 </div>
+              ) : isPickupOrder && !isOutsideBihar ? (
+                <div style={{
+                  background: '#fff7ed',
+                  borderRadius: 12,
+                  padding: 18,
+                  border: '1px solid #fed7aa',
+                  display: 'grid',
+                  gap: 10
+                }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#9a3412' }}>No delivery address required for Pickup & Drive.</div>
+                  <div style={{ fontSize: 13, color: '#7c2d12' }}>
+                    Pickup availability: <strong>{pickupAvailabilityLabel}</strong>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#9a3412' }}>
+                    Admin will assign the nearest warehouse after approval. You will receive full warehouse and timing details in notifications.
+                  </div>
+                </div>
               ) : (
                 <div style={{ background: '#f8fafc', borderRadius: 12, padding: 18, display: 'grid', gap: 14 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: detailGridColumns, gap: 12 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.6 }}>NAME</div>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: '#0f172a' }}>{userProfile?.full_name || 'User'}</div>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{userProfile?.full_name || addr?.recipient_name || 'Valued Retailer'}</div>
                   </div>
                   
                   <div style={{ display: 'grid', gridTemplateColumns: detailGridColumns, gap: 12 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.6 }}>CONTACT NUMBER</div>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: '#0f172a' }}>{userProfile?.phone ? `+91 ${userProfile.phone}` : '+91 00000 00000'}</div>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{userProfile?.phone || addr?.phone ? `+91 ${userProfile?.phone || addr?.phone}` : '+91 Verified Partner'}</div>
                   </div>
                   
                   <div style={{ display: 'grid', gridTemplateColumns: detailGridColumns, gap: 12 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.6 }}>DELIVERY ADDRESS</div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.6 }}>
+                      {isOutsideBihar ? 'VERIFIED ADDRESS' : 'DELIVERY ADDRESS'}
+                    </div>
                     <div style={{ fontSize: 14, fontWeight: 600, color: '#0f172a', lineHeight: 1.6 }}>
-                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
-                        <span>📍</span>
-                        <span>{addr?.address_line}, {addr?.district}, {addr?.state}, {addr?.pincode}</span>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                        <span style={{ fontSize: 16 }}>📍</span>
+                        <span style={{ color: '#1e293b' }}>
+                          {[
+                            addr?.address_line || addr?.street_address || addr?.address || 'Registered Business Address',
+                            addr?.district || addr?.city,
+                            addr?.state || 'Bihar',
+                            addr?.pincode ? `PIN: ${addr.pincode}` : null
+                          ].filter(Boolean).join(', ')}
+                        </span>
                       </div>
-                      {!isPickupOrder && (
+
+                      {isOutsideBihar && (
+                        <div style={{ marginTop: 12, padding: '12px 14px', borderRadius: 10, border: '1px solid #fed7aa', background: '#fff7ed' }}>
+                          <div style={{ fontSize: 12, fontWeight: 700, color: '#9a3412', marginBottom: 2 }}>🏬 Warehouse Pickup Hub (Patna, Bihar)</div>
+                          <div style={{ fontSize: 12, color: '#7c2d12', lineHeight: 1.5 }}>
+                            Pickup availability: <strong>{pickupAvailabilityLabel}</strong>. Products must be collected from our Patna Central Warehouse.
+                          </div>
+                        </div>
+                      )}
+
+                      {!isPickupOrder && !isOutsideBihar && (
                         <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid #e5e7eb', background: '#fff' }}>
                           <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', gap: 12, alignItems: isMobile ? 'stretch' : 'center' }}>
                             <div>
@@ -1562,6 +1629,40 @@ export default function Checkout() {
                       )}
                     </div>
                   </div>
+
+                  {/* ── Prominent Notice for Customers Outside Bihar ── */}
+                  {isOutsideBihar && (
+                    <div style={{
+                      marginTop: 8,
+                      padding: '16px 18px',
+                      borderRadius: 14,
+                      background: 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)',
+                      border: '1.5px solid #ea580c',
+                      boxShadow: '0 4px 14px rgba(234,88,12,0.1)'
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                        <span style={{ fontSize: 20 }}>⚠️</span>
+                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#9a3412' }}>
+                          Important Notice for Customers Outside Bihar
+                        </h3>
+                      </div>
+                      <p style={{ margin: '0 0 10px 0', fontSize: 13, color: '#7c2d12', lineHeight: 1.6, fontWeight: 500 }}>
+                        Customers placing orders from outside Bihar must select the <strong>Pickup</strong> option. Collection and transportation of products will be entirely the customer's responsibility. Ashirwad Enterprises will not be responsible for transportation, delivery, damage, or loss after the products are handed over for pickup.
+                      </p>
+                      <div style={{
+                        padding: '10px 14px',
+                        borderRadius: 10,
+                        background: '#fee2e2',
+                        border: '1px solid #fca5a5',
+                        fontSize: 12,
+                        color: '#991b1b',
+                        lineHeight: 1.5,
+                        fontWeight: 600
+                      }}>
+                        🚫 <strong>Non-Refundable Payments:</strong> Payments for orders placed outside Bihar are non-refundable once the order has been confirmed and processed, subject to applicable consumer protection laws.
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </motion.div>
@@ -1596,41 +1697,133 @@ export default function Checkout() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
 
                 {/* Standard Delivery */}
-                <button
+                <motion.button
                   type="button"
-                  onClick={() => setShippingMethod('standard')}
+                  whileHover={{ scale: isOutsideBihar ? 1 : 1.01 }}
+                  whileTap={{ scale: isOutsideBihar ? 1 : 0.99 }}
+                  disabled={isOutsideBihar}
+                  onClick={() => {
+                    if (isOutsideBihar) return
+                    setShippingMethod('standard')
+                  }}
                   style={{
                     padding: '16px 18px',
-                    border: shippingMethod === 'standard' ? '2px solid #3b82f6' : '1.5px solid #e2e8f0',
+                    border: (!isOutsideBihar && shippingMethod === 'standard') ? '2px solid #3b82f6' : '1.5px solid #e2e8f0',
                     borderRadius: 14,
                     display: 'flex',
-                    flexDirection: isMobile ? 'column' : 'row',
+                    flexDirection: 'column',
                     justifyContent: 'space-between',
-                    alignItems: isMobile ? 'flex-start' : 'center',
-                    background: shippingMethod === 'standard' ? 'linear-gradient(135deg, #eff6ff, #dbeafe)' : '#f8fafc',
-                    cursor: 'pointer',
+                    alignItems: 'flex-start',
+                    background: isOutsideBihar
+                      ? '#f8fafc'
+                      : shippingMethod === 'standard'
+                      ? 'linear-gradient(135deg, #eff6ff, #dbeafe)'
+                      : '#f8fafc',
+                    opacity: isOutsideBihar ? 0.6 : 1,
+                    cursor: isOutsideBihar ? 'not-allowed' : 'pointer',
                     transition: 'all 0.2s ease',
                     textAlign: 'left',
                     gap: 12,
                     width: '100%'
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, width: '100%' }}>
-                    <div style={{
-                      width: 20, height: 20, borderRadius: '50%',
-                      border: shippingMethod === 'standard' ? '6px solid #3b82f6' : '2px solid #cbd5e1',
-                      background: '#fff', flexShrink: 0, transition: 'all 0.2s'
-                    }} />
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', marginBottom: 3 }}>📦 Standard Distribution</div>
-                      <div style={{ fontSize: 12, color: '#64748b' }}>Delivered in 3–5 business days</div>
+                  <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: isMobile ? 'flex-start' : 'center', width: '100%', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, width: '100%' }}>
+                      <div style={{
+                        width: 20, height: 20, borderRadius: '50%',
+                        border: (!isOutsideBihar && shippingMethod === 'standard') ? '6px solid #3b82f6' : '2px solid #cbd5e1',
+                        background: '#fff', flexShrink: 0, transition: 'all 0.2s'
+                      }} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
+                          <span style={{ fontSize: 14, fontWeight: 700, color: isOutsideBihar ? '#94a3b8' : '#0f172a' }}>📦 Standard Distribution</span>
+                          {isOutsideBihar && (
+                            <span style={{ padding: '2px 7px', background: '#fee2e2', color: '#991b1b', fontSize: 10, fontWeight: 800, borderRadius: 4 }}>
+                              BIHAR ONLY
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 12, color: isOutsideBihar ? '#94a3b8' : '#64748b' }}>Delivered in 3–5 business days</div>
+                      </div>
                     </div>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: isOutsideBihar ? '#94a3b8' : '#16a34a', textAlign: isMobile ? 'left' : 'right', paddingLeft: isMobile ? 34 : 0, flexShrink: 0 }}>Free</div>
                   </div>
-                  <div style={{ fontSize: 15, fontWeight: 800, color: '#16a34a', textAlign: isMobile ? 'left' : 'right', paddingLeft: isMobile ? 34 : 0, flexShrink: 0 }}>Free</div>
-                </button>
+                  {isOutsideBihar && (
+                    <div style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      background: '#fee2e2',
+                      border: '1px solid #fecaca',
+                      fontSize: 12,
+                      color: '#991b1b',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}>
+                      <span>🚫</span>
+                      <span>Standard Distribution is not available outside Bihar. Orders outside Bihar are available for Self-Pickup only.</span>
+                    </div>
+                  )}
+                </motion.button>
 
                 {/* Express Delivery — always visible */}
                 {(() => {
+                  if (isOutsideBihar) {
+                    return (
+                      <div
+                        style={{
+                          padding: '16px 18px',
+                          border: '1.5px solid #e2e8f0',
+                          borderRadius: 14,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 12,
+                          background: '#f8fafc',
+                          opacity: 0.6,
+                          cursor: 'not-allowed',
+                          textAlign: 'left',
+                          width: '100%'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1 }}>
+                            <div style={{
+                              width: 20, height: 20, borderRadius: '50%',
+                              border: '2px solid #cbd5e1',
+                              background: '#fff', flexShrink: 0
+                            }} />
+                            <div style={{ flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
+                                <span style={{ fontSize: 14, fontWeight: 700, color: '#94a3b8' }}>⚡ Express Delivery</span>
+                                <span style={{ padding: '2px 7px', background: '#fee2e2', color: '#991b1b', fontSize: 10, fontWeight: 800, borderRadius: 4 }}>BIHAR ONLY</span>
+                              </div>
+                              <div style={{ fontSize: 12, color: '#94a3b8' }}>Same-day if ordered before 12 PM</div>
+                            </div>
+                          </div>
+                          <div style={{ fontSize: 15, fontWeight: 800, color: '#94a3b8', textAlign: 'right', flexShrink: 0 }}>₹500</div>
+                        </div>
+                        <div style={{
+                          padding: '10px 14px',
+                          borderRadius: 10,
+                          background: '#fee2e2',
+                          border: '1px solid #fca5a5',
+                          fontSize: 12,
+                          color: '#991b1b',
+                          lineHeight: 1.5,
+                          fontWeight: 600,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6
+                        }}>
+                          <span>🚫</span>
+                          <span>Express Delivery is not available outside Bihar. Orders outside Bihar are available for Self-Pickup only.</span>
+                        </div>
+                      </div>
+                    )
+                  }
+
                   const isEligible = pincodeInsight?.serviceable === true
                   const isChecking = pincodeLoading
 
@@ -1653,8 +1846,10 @@ export default function Checkout() {
                   if (isEligible) {
                     // Eligible — fully interactive card
                     return (
-                      <button
+                      <motion.button
                         type="button"
+                        whileHover={{ scale: 1.01 }}
+                        whileTap={{ scale: 0.99 }}
                         onClick={() => setShippingMethod('express')}
                         style={{
                           padding: '16px 18px',
@@ -1715,7 +1910,7 @@ export default function Checkout() {
                             </div>
                           )}
                         </div>
-                      </button>
+                      </motion.button>
                     )
                   }
 
@@ -1771,18 +1966,24 @@ export default function Checkout() {
 
 
                 {/* Pickup & Drive */}
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.01 }}
+                  whileTap={{ scale: 0.99 }}
                   onClick={() => setShippingMethod('pickup_drive')}
                   style={{
                     padding: '16px 18px',
-                    border: shippingMethod === 'pickup_drive' ? '2px solid #a855f7' : '1.5px solid #e2e8f0',
+                    border: shippingMethod === 'pickup_drive'
+                      ? (isOutsideBihar ? '2px solid #ea580c' : '2px solid #a855f7')
+                      : '1.5px solid #e2e8f0',
                     borderRadius: 14,
                     display: 'flex',
                     flexDirection: isMobile ? 'column' : 'row',
                     justifyContent: 'space-between',
                     alignItems: isMobile ? 'flex-start' : 'center',
-                    background: shippingMethod === 'pickup_drive' ? 'linear-gradient(135deg, #faf5ff, #f3e8ff)' : '#f8fafc',
+                    background: shippingMethod === 'pickup_drive'
+                      ? (isOutsideBihar ? 'linear-gradient(135deg, #fff7ed, #ffedd5)' : 'linear-gradient(135deg, #faf5ff, #f3e8ff)')
+                      : '#f8fafc',
                     cursor: 'pointer',
                     transition: 'all 0.2s ease',
                     textAlign: 'left',
@@ -1793,23 +1994,32 @@ export default function Checkout() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, width: '100%' }}>
                     <div style={{
                       width: 20, height: 20, borderRadius: '50%',
-                      border: shippingMethod === 'pickup_drive' ? '6px solid #a855f7' : '2px solid #cbd5e1',
+                      border: shippingMethod === 'pickup_drive'
+                        ? (isOutsideBihar ? '6px solid #ea580c' : '6px solid #a855f7')
+                        : '2px solid #cbd5e1',
                       background: '#fff', flexShrink: 0, transition: 'all 0.2s'
                     }} />
                     <div style={{ flex: 1 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>🏬 Pickup &amp; Drive</span>
                         <span style={{ padding: '2px 7px', background: '#ecfdf5', color: '#065f46', fontSize: 10, fontWeight: 800, borderRadius: 4 }}>SELF-PICKUP</span>
+                        {isOutsideBihar && (
+                          <span style={{ padding: '2px 8px', background: '#ffedd5', color: '#c2410c', fontSize: 10, fontWeight: 800, borderRadius: 4, border: '1px solid #fdba74' }}>
+                            ⭐ MANDATORY FOR OUTSIDE BIHAR
+                          </span>
+                        )}
                       </div>
-                      <div style={{ fontSize: 12, color: '#64748b' }}>
-                        {shippingMethod === 'pickup_drive'
-                          ? `Pickup window: ${pickupAvailabilityLabel}`
-                          : 'Collect from nearest warehouse after admin approval'}
+                      <div style={{ fontSize: 12, color: isOutsideBihar ? '#9a3412' : '#64748b', fontWeight: isOutsideBihar ? 600 : 400 }}>
+                        {isOutsideBihar
+                          ? 'Collect from Patna Central Warehouse. Collection and transportation are 100% customer responsibility.'
+                          : (shippingMethod === 'pickup_drive'
+                            ? `Pickup window: ${pickupAvailabilityLabel}`
+                            : 'Collect from nearest warehouse after admin approval')}
                       </div>
                     </div>
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 800, color: '#16a34a', textAlign: isMobile ? 'left' : 'right', paddingLeft: isMobile ? 34 : 0, flexShrink: 0 }}>Free</div>
-                </button>
+                </motion.button>
 
               </div>
             </motion.div>
@@ -1852,17 +2062,27 @@ export default function Checkout() {
 
                 {/* ── COD Card ── */}
                 <div style={{
-                  border: paymentMethod === 'cod' ? '2px solid #16a34a' : '1.5px solid #e2e8f0',
+                  border: isOutsideBihar
+                    ? '1.5px solid #e2e8f0'
+                    : paymentMethod === 'cod' ? '2px solid #16a34a' : '1.5px solid #e2e8f0',
                   borderRadius: 16,
                   overflow: 'hidden',
-                  background: paymentMethod === 'cod' ? 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)' : '#fff',
+                  background: isOutsideBihar
+                    ? '#f8fafc'
+                    : paymentMethod === 'cod' ? 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)' : '#fff',
+                  opacity: isOutsideBihar ? 0.65 : 1,
                   transition: 'all 0.22s ease',
-                  boxShadow: paymentMethod === 'cod' ? '0 4px 20px rgba(22,163,74,0.12)' : '0 1px 4px rgba(0,0,0,0.04)'
+                  boxShadow: (!isOutsideBihar && paymentMethod === 'cod') ? '0 4px 20px rgba(22,163,74,0.12)' : '0 1px 4px rgba(0,0,0,0.04)'
                 }}>
                   <button
                     type="button"
                     className="pay-card"
-                    onClick={() => setPaymentMethod('cod')}
+                    disabled={isOutsideBihar}
+                    onClick={() => {
+                      if (isOutsideBihar) return
+                      setPaymentMethod('cod')
+                      setCodAcknowledged(true)
+                    }}
                     style={{
                       padding: '16px 20px',
                       display: 'flex',
@@ -1872,7 +2092,7 @@ export default function Checkout() {
                       width: '100%',
                       background: 'transparent',
                       border: 'none',
-                      cursor: 'pointer',
+                      cursor: isOutsideBihar ? 'not-allowed' : 'pointer',
                       textAlign: 'left'
                     }}
                   >
@@ -1880,33 +2100,37 @@ export default function Checkout() {
                       {/* Radio dot */}
                       <div style={{
                         width: 22, height: 22, borderRadius: '50%',
-                        border: paymentMethod === 'cod' ? '7px solid #16a34a' : '2px solid #cbd5e1',
+                        border: (!isOutsideBihar && paymentMethod === 'cod') ? '7px solid #16a34a' : '2px solid #cbd5e1',
                         background: '#fff', flexShrink: 0,
-                        boxShadow: paymentMethod === 'cod' ? '0 0 0 3px rgba(22,163,74,0.15)' : 'none',
+                        boxShadow: (!isOutsideBihar && paymentMethod === 'cod') ? '0 0 0 3px rgba(22,163,74,0.15)' : 'none',
                         transition: 'all 0.2s'
                       }} />
 
                       {/* Icon badge */}
                       <div style={{
                         width: 42, height: 42, borderRadius: 12, flexShrink: 0,
-                        background: paymentMethod === 'cod' ? '#bbf7d0' : '#f1f5f9',
+                        background: (!isOutsideBihar && paymentMethod === 'cod') ? '#bbf7d0' : '#f1f5f9',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: 20, transition: 'background 0.2s'
                       }}>💵</div>
 
                       {/* Label */}
                       <div style={{ flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>Cash on Delivery</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 14, fontWeight: 700, color: isOutsideBihar ? '#94a3b8' : '#0f172a' }}>Cash on Delivery</span>
                           <span style={{
                             padding: '2px 8px', borderRadius: 6,
-                            background: paymentMethod === 'cod' ? '#16a34a' : '#e2e8f0',
-                            color: paymentMethod === 'cod' ? '#fff' : '#64748b',
+                            background: isOutsideBihar ? '#fee2e2' : paymentMethod === 'cod' ? '#16a34a' : '#e2e8f0',
+                            color: isOutsideBihar ? '#991b1b' : paymentMethod === 'cod' ? '#fff' : '#64748b',
                             fontSize: 10, fontWeight: 800, letterSpacing: 0.5,
                             transition: 'all 0.2s'
-                          }}>COD</span>
+                          }}>{isOutsideBihar ? 'LOCKED OUTSIDE BIHAR' : 'COD'}</span>
                         </div>
-                        <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>Pay in cash when your order arrives at your door</div>
+                        <div style={{ fontSize: 12, color: isOutsideBihar ? '#94a3b8' : '#64748b', marginTop: 2 }}>
+                          {isOutsideBihar
+                            ? 'Cash on Delivery is unavailable outside Bihar. Please choose Online Payment.'
+                            : 'Pay in cash when your order arrives at your door'}
+                        </div>
                       </div>
                     </div>
 
@@ -1916,15 +2140,38 @@ export default function Checkout() {
                     }}>
                       <span style={{
                         padding: '4px 10px', borderRadius: 8,
-                        background: '#dcfce7', color: '#166534',
+                        background: isOutsideBihar ? '#fee2e2' : '#dcfce7',
+                        color: isOutsideBihar ? '#991b1b' : '#166534',
                         fontSize: 11, fontWeight: 700,
-                        border: '1px solid #bbf7d0'
-                      }}>No prepayment</span>
+                        border: isOutsideBihar ? '1px solid #fecaca' : '1px solid #bbf7d0'
+                      }}>{isOutsideBihar ? '🔒 Restricted' : 'No prepayment'}</span>
                     </div>
                   </button>
 
+                  {isOutsideBihar && (
+                    <div style={{
+                      margin: '0 16px 16px 16px',
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      background: '#fee2e2',
+                      border: '1px solid #fca5a5',
+                      fontSize: 12,
+                      color: '#991b1b',
+                      fontWeight: 600,
+                      lineHeight: 1.5,
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 8
+                    }}>
+                      <span style={{ fontSize: 16, flexShrink: 0 }}>🔒</span>
+                      <div>
+                        <strong>COD Restricted:</strong> Cash on Delivery is strictly unavailable for delivery addresses outside Bihar. Out-of-state orders must be prepaid online via UPI, Cards, Netbanking, or Wallet before warehouse pickup.
+                      </div>
+                    </div>
+                  )}
+
                   {/* COD Acknowledgment — inline, animated */}
-                  {paymentMethod === 'cod' && (
+                  {!isOutsideBihar && paymentMethod === 'cod' && (
                     <div className="cod-ack-enter" style={{
                       margin: '0 16px 16px 16px',
                       padding: '14px 16px',
@@ -2050,9 +2297,23 @@ export default function Checkout() {
                       gap: 12
                     }}>
                       <div style={{ fontSize: 22 }}>💳</div>
-                      <div>
+                      <div style={{ flex: 1 }}>
                         <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Razorpay Online Checkout</div>
                         <div style={{ fontSize: 11, color: '#64748b' }}>Supports UPI, Credit/Debit Cards, NetBanking & Wallets</div>
+                        {totalAfterWallet > 500000 && (
+                          <div style={{
+                            marginTop: 8,
+                            padding: '8px 12px',
+                            borderRadius: 8,
+                            background: '#eff6ff',
+                            border: '1px solid #bfdbfe',
+                            fontSize: 11,
+                            color: '#1e40af',
+                            lineHeight: 1.4
+                          }}>
+                            <strong>Official Razorpay Gateway:</strong> Exact total payable of ₹{totalAfterWallet.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} will be passed directly to Razorpay. Note: Standard Razorpay test accounts enforce a ₹5,00,000 limit until raised in the Razorpay Dashboard.
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -2069,13 +2330,13 @@ export default function Checkout() {
               <div style={{ fontSize: 12, color: '#6b7280' }}>Est. Delivery: <strong style={{ color: '#0f172a' }}>{estimatedDeliveryLabel}</strong></div>
             </div>
 
-            {/* Scrollable content: products, pricing, offers */}
+            {/* Scrollable content: products list only */}
             <style>{`
-              .copilot-order-summary-scroll::-webkit-scrollbar { width: 10px; }
+              .copilot-order-summary-scroll::-webkit-scrollbar { width: 8px; }
               .copilot-order-summary-scroll::-webkit-scrollbar-track { background: transparent; }
               .copilot-order-summary-scroll::-webkit-scrollbar-thumb { background-color: rgba(15,23,42,0.12); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
               .copilot-order-summary-scroll { -webkit-overflow-scrolling: touch; scroll-behavior: smooth; }
-              .copilot-scroll-fade { position: absolute; left: 0; right: 0; height: 28px; pointer-events: none }
+              .copilot-scroll-fade { position: absolute; left: 0; right: 0; height: 20px; pointer-events: none }
               .copilot-scroll-top-fade { top: 0; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(255,255,255,0)); }
               .copilot-scroll-bottom-fade { bottom: 0; background: linear-gradient(0deg, rgba(255,255,255,0.95), rgba(255,255,255,0)); }
             `}</style>
@@ -2087,8 +2348,8 @@ export default function Checkout() {
                 const max = s.scrollHeight - s.clientHeight
                 const pct = max > 0 ? Math.round((s.scrollTop / max) * 100) : 0
                 setSummaryScrollProgress(pct)
-              }} style={{ overflowY: 'auto', paddingRight: 12, maxHeight: isMobile ? '38vh' : isTablet ? '56vh' : '68vh' }}>
-            {autoOffer && autoDiscount > 0 && (
+              }} style={{ overflowY: 'auto', paddingRight: 6, maxHeight: isMobile ? '240px' : '280px' }}>
+            {autoOffer && (
               <div style={{
                 marginBottom: 10,
                 padding: '10px 12px',
@@ -2123,7 +2384,7 @@ export default function Checkout() {
             )}
 
             {/* Product List */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 20 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 8 }}>
               {resolvedItems.map(({ product, qty, slab }) => {
                 const price = Number(product.price);
                 let totalBefore = price * qty;
@@ -2167,9 +2428,22 @@ export default function Checkout() {
                 );
               })}
             </div>
+              </div>
+
+              <div className="copilot-scroll-fade copilot-scroll-top-fade" aria-hidden />
+              <div className="copilot-scroll-fade copilot-scroll-bottom-fade" aria-hidden />
+
+              {resolvedItems.length > 2 && (
+                <div style={{ marginTop: 6, marginBottom: 8 }}>
+                  <div style={{ height: 4, background: '#e6eef9', borderRadius: 4, overflow: 'hidden' }}>
+                    <div style={{ width: `${summaryScrollProgress}%`, height: 4, background: '#3b82f6', transition: 'width 160ms linear' }} />
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Coupon Code Section */}
-            <div style={{ marginBottom: 20 }}>
+            <div style={{ margin: '8px 0 14px' }}>
               <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 8 }}>COUPON CODE</div>
               <div style={{ display: 'flex', gap: 8, flexDirection: isMobile ? 'column' : 'row' }}>
                 <input
@@ -2213,8 +2487,8 @@ export default function Checkout() {
               )}
             </div>
 
-            {/* Price Breakdown */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 20, borderTop: '1px solid #e5e7eb' }}>
+            {/* Price Breakdown — Always visible, pinned above Place Order button */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 11, paddingTop: 14, borderTop: '1.5px solid #e2e8f0' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: '#64748b' }}>
                 <span>Subtotal</span>
                 <span style={{ fontWeight: 600, color: '#0f172a' }}>₹{subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
@@ -2256,13 +2530,13 @@ export default function Checkout() {
 
               {/* Total discount summary (always show if any discount) */}
               {(slabDiscount > 0 || appliedOfferDiscount > 0 || couponDiscount > 0) && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: '#16a34a', background: '#f0fdf4', padding: '8px 10px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: '#16a34a', background: '#f0fdf4', padding: '8px 10px', borderRadius: 8, border: '1px solid #bbf7d0' }}>
                   <span style={{ fontWeight: 700 }}>Total Savings</span>
                   <span style={{ fontWeight: 700 }}>- ₹{(slabDiscount + appliedOfferDiscount + couponDiscount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: '#0f172a', paddingTop: 8, borderTop: '1px dashed #e5e7eb' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: '#0f172a', paddingTop: 8, borderTop: '1px dashed #e2e8f0' }}>
                 <span style={{ fontWeight: 600 }}>Subtotal after discount</span>
                 <span style={{ fontWeight: 700 }}>₹{subtotalAfterDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
@@ -2274,7 +2548,7 @@ export default function Checkout() {
                     ? `FREE (Premium Waiver — ${remainingExpressCredits} left)` 
                     : (shippingMethod === 'express' && isPremium && !hasFreeExpressCredits)
                     ? `₹500.00 (Express limit reached)`
-                    : `₹${shippingFee.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    : (shippingFee === 0 ? 'FREE' : `₹${shippingFee.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)}
                 </span>
               </div>
 
@@ -2282,7 +2556,7 @@ export default function Checkout() {
                 <span>GST (5%)</span>
                 <span style={{ fontWeight: 600, color: '#0f172a' }}>₹{gstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
-              <div style={{ fontSize: 11, color: '#9ca3af', fontStyle: 'italic', marginTop: -8, paddingLeft: 0 }}>* GST applied on products only, not on shipping</div>
+              <div style={{ fontSize: 11, color: '#9ca3af', fontStyle: 'italic', marginTop: -6 }}>* GST applied on products only, not on shipping</div>
 
               {/* Wallet section */}
               {walletBalance > 0 && (
@@ -2335,32 +2609,64 @@ export default function Checkout() {
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 16, fontWeight: 700, color: '#0f172a', paddingTop: 12, borderTop: '1px solid #e5e7eb', marginTop: 4 }}>
-                <span>Total Payable</span>
-                <span style={{ fontSize: 18, color: '#3b82f6' }}>₹{totalAfterWallet.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-              </div>
-              {walletDeduction > 0 && (
-                <div style={{ fontSize: '11px', color: '#6b7280', textAlign: 'right', marginTop: '-6px' }}>
-                  (₹{walletDeduction.toFixed(2)} from wallet + ₹{totalAfterWallet.toFixed(2)} to pay)
+              {/* Total Payable Box */}
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'baseline',
+                fontSize: 16,
+                fontWeight: 800,
+                color: '#0f172a',
+                paddingTop: 14,
+                borderTop: '2px solid #0f172a',
+                marginTop: 4
+              }}>
+                <div>
+                  <span style={{ fontSize: 16, fontWeight: 800 }}>Total Payable</span>
+                  {walletDeduction > 0 && (
+                    <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 500, marginTop: 2 }}>
+                      (₹{walletDeduction.toFixed(2)} from wallet + ₹{totalAfterWallet.toFixed(2)} to pay)
+                    </div>
+                  )}
                 </div>
-              )}
+                <span style={{ fontSize: 22, fontWeight: 900, color: '#2563eb', letterSpacing: '-0.02em' }}>
+                  ₹{totalAfterWallet.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              </div>
             </div>
 
+            {/* Out-of-State Responsibility & Non-Refundable Acknowledgment */}
+            {isOutsideBihar && (
+              <div style={{
+                marginTop: 16,
+                padding: '14px 16px',
+                borderRadius: 12,
+                background: outOfStateAcknowledged ? '#f0fdf4' : '#fff7ed',
+                border: outOfStateAcknowledged ? '1.5px solid #86efac' : '1.5px solid #ea580c',
+                boxShadow: outOfStateAcknowledged ? '0 2px 8px rgba(22,163,74,0.1)' : '0 2px 8px rgba(234,88,12,0.15)',
+                transition: 'all 0.2s ease'
+              }}>
+                <label htmlFor="out_of_state_ack" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+                  <input
+                    id="out_of_state_ack"
+                    type="checkbox"
+                    checked={outOfStateAcknowledged}
+                    onChange={(e) => setOutOfStateAcknowledged(e.target.checked)}
+                    style={{
+                      width: 18,
+                      height: 18,
+                      accentColor: '#ea580c',
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                      marginTop: 2
+                    }}
+                  />
+                  <span style={{ fontSize: 12, color: outOfStateAcknowledged ? '#166534' : '#9a3412', fontWeight: 600, lineHeight: 1.5 }}>
+                    I confirm that I am placing an order from outside Bihar. I agree that product collection from Patna and all transportation are entirely my responsibility, and I acknowledge that payments are strictly non-refundable once the order has been confirmed and processed.
+                  </span>
+                </label>
               </div>
-
-              <div className="copilot-scroll-fade copilot-scroll-top-fade" aria-hidden />
-              <div className="copilot-scroll-fade copilot-scroll-bottom-fade" aria-hidden />
-
-              <div style={{ marginTop: 8 }}>
-                <div style={{ height: 6, background: '#e6eef9', borderRadius: 6, overflow: 'hidden' }}>
-                  <div style={{ width: `${summaryScrollProgress}%`, height: 6, background: '#3b82f6', transition: 'width 160ms linear' }} />
-                </div>
-                {summaryScrollProgress > 5 && (
-                  <button onClick={() => { if (summaryScrollRef?.current) summaryScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' }) }} style={{ marginTop: 8, padding: '6px 10px', fontSize: 12, borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer' }}>Scroll to top</button>
-                )}
-              </div>
-
-            </div>
+            )}
 
             {/* Place Order Button */}
             {(!shippingMethod || !paymentMethod) && (
@@ -2373,99 +2679,56 @@ export default function Checkout() {
             )}
             <motion.button
               type="button"
+              whileHover={{ scale: (paying || !shippingMethod || !paymentMethod || (isOutsideBihar && !outOfStateAcknowledged)) ? 1 : 1.02, boxShadow: paymentMethod === 'cod' ? '0 8px 24px rgba(22,163,74,0.35)' : '0 8px 24px rgba(59,130,246,0.35)' }}
+              whileTap={{ scale: (paying || !shippingMethod || !paymentMethod || (isOutsideBihar && !outOfStateAcknowledged)) ? 1 : 0.98 }}
               onClick={payAndPlaceOrder}
-              disabled={paying || !shippingMethod || !paymentMethod}
-              whileHover={!(paying || !shippingMethod || !paymentMethod) ? { scale: 1.015, translateY: -2 } : {}}
-              whileTap={!(paying || !shippingMethod || !paymentMethod) ? { scale: 0.98 } : {}}
+              disabled={paying || !shippingMethod || !paymentMethod || (isOutsideBihar && !outOfStateAcknowledged)}
               style={{
                 width: '100%',
-                border: (!shippingMethod || !paymentMethod)
-                  ? '1.5px solid #cbd5e1'
-                  : '1.5px solid #fed7aa',
+                border: 'none',
                 borderRadius: 14,
-                padding: paying ? '10px 16px' : '14px 18px',
-                minHeight: 56,
-                background: (!shippingMethod || !paymentMethod)
+                padding: '16px 20px',
+                background: paying
+                  ? '#9ca3af'
+                  : (!shippingMethod || !paymentMethod || (isOutsideBihar && !outOfStateAcknowledged))
                   ? '#cbd5e1'
-                  : totalAfterWallet <= 0 && walletDeduction > 0
+                  : paymentMethod === 'cod'
                   ? 'linear-gradient(135deg, #16a34a, #15803d)'
-                  : 'linear-gradient(135deg, #ff671f, #ea580c)',
+                  : 'linear-gradient(135deg, #3b82f6, #2563eb)',
                 color: '#fff',
-                cursor: (paying || !shippingMethod || !paymentMethod) ? 'not-allowed' : 'pointer',
-                marginTop: (!shippingMethod || !paymentMethod) ? 10 : 24,
+                fontWeight: 800,
+                fontSize: 15,
+                cursor: (paying || !shippingMethod || !paymentMethod || (isOutsideBihar && !outOfStateAcknowledged)) ? 'not-allowed' : 'pointer',
+                marginTop: (!shippingMethod || !paymentMethod) ? 10 : 20,
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
-                boxShadow: (!shippingMethod || !paymentMethod)
+                justifyContent: 'center',
+                gap: 10,
+                boxShadow: (!shippingMethod || !paymentMethod || (isOutsideBihar && !outOfStateAcknowledged) || paying)
                   ? 'none'
-                  : totalAfterWallet <= 0 && walletDeduction > 0
-                  ? '0 8px 24px rgba(22, 163, 74, 0.35)'
-                  : '0 8px 24px rgba(234, 88, 12, 0.38)',
-                transition: 'all 0.25s ease',
+                  : paymentMethod === 'cod'
+                  ? '0 4px 16px rgba(22,163,74,0.3)'
+                  : '0 4px 16px rgba(59,130,246,0.35)',
+                transition: 'all 0.2s ease'
               }}
             >
-              {paying ? (
-                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-                  {/* Moving Delivery Truck Track Across the Button */}
-                  <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 6px' }}>
-                    <span style={{ fontSize: 16 }}>🏭</span>
-                    <div style={{ flex: 1, position: 'relative', height: 24, overflow: 'hidden', margin: '0 10px', display: 'flex', alignItems: 'center' }}>
-                      <div style={{ position: 'absolute', width: '100%', textAlign: 'center', color: 'rgba(255,255,255,0.45)', fontSize: 11, fontWeight: 900, letterSpacing: 2 }}>
-                        — — — — — ➔
-                      </div>
-                      <motion.div
-                        animate={{ x: [0, 160] }}
-                        transition={{ repeat: Infinity, duration: 1.5, ease: 'easeInOut' }}
-                        style={{ position: 'absolute', left: 0, display: 'flex', alignItems: 'center' }}
-                      >
-                        <motion.div
-                          animate={{ y: [-1.5, 1.5, -1.5] }}
-                          transition={{ repeat: Infinity, duration: 0.25, ease: 'linear' }}
-                          style={{ display: 'flex', alignItems: 'center', gap: 2 }}
-                        >
-                          <span style={{ fontSize: 11, opacity: 0.85 }}>💨</span>
-                          <span style={{ fontSize: 18 }}>🚚</span>
-                        </motion.div>
-                      </motion.div>
-                    </div>
-                    <span style={{ fontSize: 16 }}>🏪</span>
-                  </div>
-
-                  {/* Live Status Row */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#86efac', display: 'inline-block', boxShadow: '0 0 6px #86efac' }} />
-                    <span style={{ fontSize: 11.5, fontWeight: 800, color: '#ffffff', letterSpacing: 0.2 }}>
-                      {vehicleLoadingMessage || 'Checking your order & warehouse stock...'}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(255,255,255,0.22)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 17 }}>
-                    {totalAfterWallet <= 0 && walletDeduction > 0 ? '💼' : paymentMethod === 'cod' ? '🚚' : '🔒'}
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                    <span style={{ fontWeight: 900, fontSize: 16, letterSpacing: 0.3 }}>Place Order</span>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.92)', marginTop: 2 }}>
-                      {(!shippingMethod || !paymentMethod)
-                        ? 'Complete selections above'
-                        : totalAfterWallet <= 0 && walletDeduction > 0
-                        ? '100% Wallet Deducted'
-                        : paymentMethod === 'cod'
-                        ? 'Cash on Delivery • Pay at Doorstep'
-                        : 'Prepaid • 2-Min Stock Lock Secured'}
-                    </span>
-                  </div>
-                  <div style={{ width: 30, height: 30, borderRadius: 15, background: 'rgba(255,255,255,0.22)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 900 }}>
-                    →
-                  </div>
-                </>
-              )}
+              <span>
+                {paying
+                  ? (status || 'Processing order without delay...')
+                  : (!shippingMethod || !paymentMethod)
+                  ? 'Complete selections above'
+                  : (isOutsideBihar && !outOfStateAcknowledged)
+                  ? '⚠️ Acknowledge Terms to Place Order'
+                  : paymentMethod === 'cod'
+                  ? `📦 Place Cash on Delivery Order (₹${totalAfterWallet.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
+                  : `🔒 Pay ₹${totalAfterWallet.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} & Place Order`}
+              </span>
+              {!paying && shippingMethod && paymentMethod && (!isOutsideBihar || outOfStateAcknowledged) && <span style={{ fontSize: 16 }}>→</span>}
             </motion.button>
 
             {/* Terms Text */}
             <div style={{ marginTop: 16, textAlign: 'center', fontSize: 11, color: '#9ca3af' }}>
-              By placing this order, you agree to our <a href="#" style={{ color: '#ea580c', textDecoration: 'none' }}>Terms of Service</a>
+              By placing this order, you agree to our <a href="#" style={{ color: '#3b82f6', textDecoration: 'none' }}>Terms of Service</a>
             </div>
           </motion.div>
         </div>

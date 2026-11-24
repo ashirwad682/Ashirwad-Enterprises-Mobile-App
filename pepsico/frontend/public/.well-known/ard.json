@@ -1,0 +1,40 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "Ashirwad Enterprises Central Distribution",
+    "url": "https://ashirwadenterprises.com",
+    "description": "Authorized Central FMCG & Beverage Wholesale Distributor in Bihar, India"
+  },
+  "entries": [
+    {
+      "identifier": "urn:ard:ashirwadenterprises.com:api:v1:public",
+      "displayName": "Ashirwad Wholesale Public Catalog API",
+      "type": "application/json",
+      "url": "https://ashirwadenterprises.com/api/v1/public/products",
+      "description": "Real-time wholesale product catalog, bulk inventory, and pricing for Bihar retailers.",
+      "representativeQueries": [
+        "check wholesale beverage stock in Patna",
+        "Pepsi wholesale distributor Bihar price list"
+      ]
+    },
+    {
+      "identifier": "urn:ard:ashirwadenterprises.com:mcp:tools",
+      "displayName": "Ashirwad Enterprise MCP Tools",
+      "type": "application/json",
+      "url": "https://ashirwadenterprises.com/api/mcp/schema",
+      "description": "Model Context Protocol tools for order tracking, stock lookup, and catalog querying.",
+      "representativeQueries": [
+        "track order delivery status",
+        "query stock availability"
+      ]
+    },
+    {
+      "identifier": "urn:ard:ashirwadenterprises.com:doc:llms",
+      "displayName": "Ashirwad LLM Knowledge Manifest",
+      "type": "text/plain",
+      "url": "https://ashirwadenterprises.com/llms.txt",
+      "description": "Structured operational knowledge, delivery policies, and wholesale FAQ for LLM agents."
+    }
+  ]
+}
+

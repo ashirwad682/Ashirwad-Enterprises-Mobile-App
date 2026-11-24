@@ -18,7 +18,10 @@ function calculateItemTotal(item) {
 }
 
 function calculateCartTotal(items) {
-  return Object.values(items).reduce((sum, item) => sum + calculateItemTotal(item), 0)
+  return Object.values(items).reduce((sum, item) => {
+    if (item.selected === false) return sum
+    return sum + calculateItemTotal(item)
+  }, 0)
 }
 
 function cartReducer(state, action) {
@@ -33,7 +36,16 @@ function cartReducer(state, action) {
       }
       const candidateSlabs = slabs || existing?.slabs || (Array.isArray(product?.slabs) ? product.slabs : []) || (slab ? [slab] : []);
       const itemSlab = resolveApplicableSlab(candidateSlabs, newQty) || (slab && newQty >= Number(slab.min_quantity || 0) ? slab : null);
-      const items = { ...state.items, [product.id]: { product, qty: newQty, slab: itemSlab, slabs: candidateSlabs } };
+      const items = {
+        ...state.items,
+        [product.id]: {
+          product,
+          qty: newQty,
+          slab: itemSlab,
+          slabs: candidateSlabs,
+          selected: existing?.selected !== undefined ? existing.selected : true
+        }
+      };
       const total = calculateCartTotal(items);
       return { items, total };
     }
@@ -45,7 +57,13 @@ function cartReducer(state, action) {
       if (newQty > 0) {
         const candidateSlabs = items[id].slabs || (Array.isArray(items[id].product?.slabs) ? items[id].product.slabs : []) || (items[id].slab ? [items[id].slab] : []);
         const itemSlab = resolveApplicableSlab(candidateSlabs, newQty);
-        items[id] = { ...items[id], qty: newQty, slab: itemSlab, slabs: candidateSlabs };
+        items[id] = {
+          ...items[id],
+          qty: newQty,
+          slab: itemSlab,
+          slabs: candidateSlabs,
+          selected: items[id].selected !== undefined ? items[id].selected : true
+        };
       } else {
         delete items[id];
       }
@@ -79,10 +97,48 @@ function cartReducer(state, action) {
           product: setProduct || existing?.product,
           qty: setQty,
           slab: resolvedSlab,
-          slabs: candidateSlabs
+          slabs: candidateSlabs,
+          selected: existing?.selected !== undefined ? existing.selected : true
         };
       }
 
+      const total = calculateCartTotal(items);
+      return { items, total };
+    }
+    case 'toggle_select': {
+      const { id } = action;
+      if (!state.items[id]) return state;
+      const currentSelected = state.items[id].selected !== false;
+      const items = {
+        ...state.items,
+        [id]: {
+          ...state.items[id],
+          selected: !currentSelected
+        }
+      };
+      const total = calculateCartTotal(items);
+      return { items, total };
+    }
+    case 'select_all': {
+      const target = action.selected !== undefined ? Boolean(action.selected) : true;
+      const items = {};
+      for (const [id, item] of Object.entries(state.items)) {
+        items[id] = {
+          ...item,
+          selected: target
+        };
+      }
+      const total = calculateCartTotal(items);
+      return { items, total };
+    }
+    case 'clear_selected': {
+      const items = {};
+      for (const [id, item] of Object.entries(state.items)) {
+        // Keep unselected items in the cart for future purchases
+        if (item.selected === false) {
+          items[id] = item;
+        }
+      }
       const total = calculateCartTotal(items);
       return { items, total };
     }
@@ -165,7 +221,19 @@ export function CartProvider({ children }) {
   const getInitialCart = () => {
     try {
       const stored = localStorage.getItem('cart-state-v1');
-      if (stored) return JSON.parse(stored);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed?.items) {
+          const items = {};
+          for (const [id, item] of Object.entries(parsed.items)) {
+            items[id] = {
+              ...item,
+              selected: item.selected !== undefined ? item.selected : true
+            };
+          }
+          return { items, total: calculateCartTotal(items) };
+        }
+      }
     } catch {}
     return { items: {}, total: 0 };
   };

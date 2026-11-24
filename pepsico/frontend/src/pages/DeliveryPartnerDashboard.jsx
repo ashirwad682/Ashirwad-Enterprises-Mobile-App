@@ -799,7 +799,9 @@ export default function DeliveryPartnerDashboard() {
   return (
     <div style={{
       minHeight: '100vh',
-      background: 'linear-gradient(180deg, #fff6f5 0%, #fdf7ff 40%, #ffffff 100%)',
+      background: 'transparent',
+      position: 'relative',
+      zIndex: 1,
       fontFamily: "'Space Grotesk', 'Sora', 'Montserrat', sans-serif",
       paddingBottom: 48
     }}>
@@ -1583,27 +1585,35 @@ function OrderCard({ order, onAdvanceStatus, statusUpdating, onShowJourney, isCo
               position: 'fixed',
               top: 0,
               left: 0,
-              width: '100vw',
-              height: '100vh',
-              background: 'rgba(0,0,0,0.32)',
+              right: 0,
+              bottom: 0,
+              width: '100%',
+              height: '100%',
+              background: 'rgba(15, 23, 42, 0.45)',
+              backdropFilter: 'blur(4px)',
+              WebkitBackdropFilter: 'blur(4px)',
               zIndex: 1100,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              padding: isMobile ? 12 : 16,
+              boxSizing: 'border-box'
             }}>
               <div style={{
                 background: '#fff',
                 borderRadius: 16,
-                boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
-                padding: 32,
-                minWidth: 340,
-                maxWidth: '95vw',
-                minHeight: 160,
+                boxShadow: '0 20px 40px rgba(0,0,0,0.18)',
+                padding: isMobile ? '20px 16px' : 32,
+                width: '100%',
+                maxWidth: 540,
+                maxHeight: '90vh',
+                overflowY: 'auto',
                 position: 'relative',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'stretch',
                 border: '1.5px solid #e0e7ef',
+                boxSizing: 'border-box'
               }}>
                 <button
                   onClick={() => setShowProductView(false)}
@@ -1851,13 +1861,18 @@ function OrderCard({ order, onAdvanceStatus, statusUpdating, onShowJourney, isCo
                 position: 'fixed',
                 top: 0,
                 left: 0,
-                width: '100vw',
-                height: '100vh',
-                background: 'rgba(0,0,0,0.32)',
+                right: 0,
+                bottom: 0,
+                width: '100%',
+                height: '100%',
+                background: 'rgba(15, 23, 42, 0.45)',
+                backdropFilter: 'blur(4px)',
+                WebkitBackdropFilter: 'blur(4px)',
                 zIndex: 1000,
                 display: 'grid',
                 placeItems: 'center',
-                padding: 16
+                padding: isMobile ? 12 : 16,
+                boxSizing: 'border-box'
               }}>
                 <motion.div
                   initial={{ scale: 0.96, opacity: 0 }}

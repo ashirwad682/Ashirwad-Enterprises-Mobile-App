@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   TextInput,
+  RefreshControl,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { AshirwadCard, AshirwadBadge } from '@ashirwad/ui';
@@ -16,14 +17,24 @@ export const InventoryStockScreen: React.FC = () => {
   const { theme, isDark } = useTheme();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
 
-  useEffect(() => {
-    productsApi.getAll().then((data) => {
-      setProducts(data);
+  const loadProducts = useCallback(async (forceRefresh = false) => {
+    try {
+      const data = await productsApi.getAll(forceRefresh);
+      setProducts(data || []);
+    } catch (err) {
+      console.warn('[InventoryStockScreen] Load error:', err);
+    } finally {
       setLoading(false);
-    });
+      setRefreshing(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadProducts();
+  }, [loadProducts]);
 
   const filtered = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
 
@@ -90,6 +101,15 @@ export const InventoryStockScreen: React.FC = () => {
           keyExtractor={(item) => item.id}
           renderItem={renderStockItem}
           contentContainerStyle={styles.list}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadProducts(true);
+              }}
+            />
+          }
         />
       )}
     </View>

@@ -20,9 +20,9 @@ export const AdminProductsScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadProducts = async () => {
+  const loadProducts = async (forceRefresh = false) => {
     try {
-      const data = await productsApi.getAll();
+      const data = await productsApi.getAll(forceRefresh);
       setProducts(data);
     } catch (err) {
       console.error('Failed to load products from Supabase:', err);
@@ -98,7 +98,7 @@ export const AdminProductsScreen: React.FC = () => {
           keyExtractor={(item) => item.id}
           renderItem={renderProduct}
           contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadProducts(); }} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadProducts(true); }} />}
         />
       )}
     </View>

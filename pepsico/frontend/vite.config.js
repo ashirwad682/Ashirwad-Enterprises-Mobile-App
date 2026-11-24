@@ -14,48 +14,32 @@ export default defineConfig(({ mode }) => {
           target: proxyTarget,
           changeOrigin: true,
           secure: false
-        },
-        '/brands': {
-          target: proxyTarget,
-          changeOrigin: true,
-          secure: false
         }
       }
     },
     build: {
-      chunkSizeWarningLimit: 1000,
-      sourcemap: false,
+      chunkSizeWarningLimit: 1200,
+      sourcemap: true,
       minify: 'esbuild',
       cssCodeSplit: true,
       rollupOptions: {
         output: {
           manualChunks(id) {
-            // Face-API - heavy AI model (~1.3MB), lazy loaded only for facial verify
+            // Heavy face-api model - strictly lazy loaded only when performing face verification
             if (id.includes('@vladmandic/face-api') || id.includes('face-api.js')) {
               return 'vendor-face-api'
             }
-            // PDF & Canvas export - only needed for generating PDF invoices/reports
-            if (id.includes('jspdf')) {
-              return 'vendor-jspdf'
+            // PDF & Canvas export utilities (jspdf, html2canvas, fflate) - strictly lazy-loaded on export/invoice actions
+            if (id.includes('jspdf') || id.includes('html2canvas') || id.includes('canvg') || id.includes('fflate') || id.includes('brotli')) {
+              return 'vendor-pdf-export'
             }
-            if (id.includes('html2canvas')) {
-              return 'vendor-html2canvas'
-            }
-            // React Core - aggressively cached across all pages
-            if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/') || id.includes('node_modules/react-router-dom/')) {
-              return 'vendor-react'
-            }
-            // Framer motion - separate chunk so initial DOM paint is instant
-            if (id.includes('node_modules/framer-motion/')) {
-              return 'vendor-framer-motion'
-            }
-            // Supabase client SDK
-            if (id.includes('node_modules/@supabase/')) {
+            // Supabase client libraries
+            if (id.includes('@supabase')) {
               return 'vendor-supabase'
             }
-            // Icons
-            if (id.includes('node_modules/lucide-react/')) {
-              return 'vendor-icons'
+            // Framer Motion animation engine
+            if (id.includes('framer-motion')) {
+              return 'vendor-framer-motion'
             }
           }
         }

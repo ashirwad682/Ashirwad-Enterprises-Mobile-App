@@ -90,7 +90,7 @@ export default function BiharOperationsMap({ isMobile }) {
             </span>
           </div>
 
-          <span style={{ fontSize: 13, color: '#64748b', fontWeight: 600 }}>
+          <span style={{ fontSize: 13, color: '#334155', fontWeight: 600 }}>
             38 Districts Covered • 20+ Monitored Corridors
           </span>
         </div>
@@ -110,12 +110,12 @@ export default function BiharOperationsMap({ isMobile }) {
                 padding: '6px 12px',
                 fontSize: 12,
                 fontWeight: activeFilter === tab.id ? 800 : 600,
-                color: activeFilter === tab.id ? '#ffffff' : '#475569',
-                background: activeFilter === tab.id ? 'linear-gradient(135deg, #ff671f, #e05307)' : 'transparent',
+                color: activeFilter === tab.id ? '#ffffff' : '#1e293b',
+                background: activeFilter === tab.id ? 'linear-gradient(135deg, #c2410c, #9a3412)' : 'transparent',
                 border: 'none',
                 borderRadius: 8,
                 cursor: 'pointer',
-                boxShadow: activeFilter === tab.id ? '0 2px 8px rgba(255,103,31,0.25)' : 'none',
+                boxShadow: activeFilter === tab.id ? '0 2px 8px rgba(154,52,18,0.25)' : 'none',
                 transition: 'all 0.2s ease'
               }}
             >
@@ -196,7 +196,7 @@ export default function BiharOperationsMap({ isMobile }) {
             }}
           >
             <span style={{ width: 6, height: 6, borderRadius: '50%', background: hoveredDistrict ? '#ff671f' : '#0284c7' }} />
-            <span style={{ color: '#64748b' }}>Zone:</span>
+            <span style={{ color: '#334155' }}>Zone:</span>
             <strong style={{ color: '#0f172a' }}>
               {hoveredDistrict ? `${hoveredDistrict} District (Active)` : 'Bihar Statewide Logistics (Operational)'}
             </strong>
@@ -239,7 +239,7 @@ export default function BiharOperationsMap({ isMobile }) {
             </defs>
 
             {/* External Border Context Labels */}
-            <g opacity="0.85" fontSize="9" fontWeight="700" fill="#64748b">
+            <g opacity="0.9" fontSize="9" fontWeight="700" fill="#334155">
               {/* Nepal Border */}
               <text x="260" y="42" textAnchor="middle" letterSpacing="2">NEPAL (नेपाल)</text>
               <text x="310" y="24" textAnchor="middle" fill="#0284c7" fontSize="10">काठमाडौँ KATHMANDU</text>
@@ -487,7 +487,7 @@ export default function BiharOperationsMap({ isMobile }) {
                     fontSize: 11,
                     fontWeight: 800,
                     textTransform: 'uppercase',
-                    color: activeHubForDisplay.isHQ ? '#004b93' : '#ea580c',
+                    color: activeHubForDisplay.isHQ ? '#004b93' : '#9a3412',
                     letterSpacing: '0.05em'
                   }}
                 >
@@ -495,7 +495,7 @@ export default function BiharOperationsMap({ isMobile }) {
                 </span>
                 <h3 style={{ fontSize: 24, fontWeight: 900, margin: '4px 0 0 0', color: '#0f172a' }}>
                   {activeHubForDisplay.name}
-                  <span style={{ fontSize: 16, fontWeight: 600, color: '#64748b', marginLeft: 8 }}>
+                  <span style={{ fontSize: 16, fontWeight: 600, color: '#334155', marginLeft: 8 }}>
                     ({activeHubForDisplay.hindiName})
                   </span>
                 </h3>
@@ -511,22 +511,22 @@ export default function BiharOperationsMap({ isMobile }) {
                   fontSize: 11,
                   fontWeight: 700,
                   background: 'rgba(16, 185, 129, 0.1)',
-                  color: '#059669',
-                  border: '1px solid rgba(16, 185, 129, 0.25)'
+                  color: '#047857',
+                  border: '1px solid rgba(16, 185, 129, 0.3)'
                 }}
               >
                 ● {activeHubForDisplay.status}
               </span>
             </div>
 
-            <p style={{ fontSize: 13, color: '#475569', lineHeight: 1.6, margin: '0 0 20px 0' }}>
+            <p style={{ fontSize: 13, color: '#334155', lineHeight: 1.6, margin: '0 0 20px 0' }}>
               {activeHubForDisplay.role}. GPS-tracked fleet dispatch with biometric delivery receipt verification.
             </p>
 
 
             {/* Hub Quick-Switcher Buttons */}
             <div>
-              <div style={{ fontSize: 11, fontWeight: 800, color: '#475569', marginBottom: 8, textTransform: 'uppercase' }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: '#334155', marginBottom: 8, textTransform: 'uppercase' }}>
                 Quick Node Telemetry Focus
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -540,9 +540,9 @@ export default function BiharOperationsMap({ isMobile }) {
                         padding: '5px 10px',
                         fontSize: 11,
                         fontWeight: isCur ? 800 : 600,
-                        background: isCur ? 'rgba(255, 103, 31, 0.12)' : '#f1f5f9',
-                        border: isCur ? '1px solid #ff671f' : '1px solid #e2e8f0',
-                        color: isCur ? '#ea580c' : '#334155',
+                        background: isCur ? 'rgba(154, 52, 18, 0.12)' : '#f1f5f9',
+                        border: isCur ? '1px solid #9a3412' : '1px solid #cbd5e1',
+                        color: isCur ? '#9a3412' : '#1e293b',
                         borderRadius: 8,
                         cursor: 'pointer',
                         transition: 'all 0.15s ease'
@@ -586,7 +586,7 @@ export default function BiharOperationsMap({ isMobile }) {
               <div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a' }}>
                 Secure PepsiCo Authorized Protocol
               </div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>
+              <div style={{ fontSize: 11, color: '#334155' }}>
                 Zero-leakage, geofenced dispatch across entire state of Bihar.
               </div>
             </div>

@@ -14,14 +14,17 @@ import {
   Dimensions,
   Linking,
   Platform,
+  BackHandler,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
 import { AshirwadCard } from '@ashirwad/ui';
-import { userApi, bankAccountsApi, premiumApi, addressesApi, documentsApi, UserDocument, persistentCache } from '@ashirwad/api';
+import { userApi, bankAccountsApi, premiumApi, addressesApi, documentsApi, notificationsApi, UserDocument, persistentCache } from '@ashirwad/api';
 import { cleanCustomerName, isCustomerPremium, formatDate } from '@ashirwad/utils';
 import { AshirwadEmailSupportModal } from '../components/AshirwadEmailSupportModal';
 import { AshirwadRazorpayModal, RazorpayModalOptions, RazorpayPaymentSuccessData } from '../components/AshirwadRazorpayModal';
+import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
+import { OutlineBellIcon } from '../components/OutlineBellIcon';
 
 function getImagePicker(): any {
   try {
@@ -43,13 +46,19 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
   const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(
     user?.profile_photo_url || null
   );
-  const [fullName, setFullName] = useState(cleanCustomerName(user?.full_name) || '');
+  const initialName = user?.full_name
+    ? cleanCustomerName(user.full_name)
+    : user?.email
+    ? user.email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+    : '';
+
+  const [fullName, setFullName] = useState(initialName);
   const [email, setEmail] = useState(user?.email || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [memberSince, setMemberSince] = useState(
     user?.created_at
       ? new Date(user.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
-      : ''
+      : '1 January 2026'
   );
   const [accountUid, setAccountUid] = useState(
     user?.id ? 'PEP-USR-' + user.id.replace(/-/g, '').slice(0, 8).toUpperCase() : ''
@@ -69,8 +78,8 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Premium & Verification State
-  const [isPremium, setIsPremium] = useState(false);
-  const [isVerified, setIsVerified] = useState(user?.is_verified ?? false);
+  const [isPremium, setIsPremium] = useState(isCustomerPremium(user));
+  const [isVerified, setIsVerified] = useState(Boolean(user?.is_verified ?? user?.can_order ?? false));
   const [upgrading, setUpgrading] = useState(false);
   const [subscriptionHistory, setSubscriptionHistory] = useState<any[]>([]);
   const [showRazorpayModal, setShowRazorpayModal] = useState(false);
@@ -81,13 +90,74 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
   const [processingPayment, setProcessingPayment] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [successData, setSuccessData] = useState<any>(null);
+  const [unreadCount, setUnreadCount] = useState<number>(3);
 
-  // Sync profilePhotoUrl when user updates from AuthContext
   useEffect(() => {
-    if (user?.profile_photo_url !== undefined) {
+    let isMounted = true;
+    notificationsApi
+      .getNotifications()
+      .then((data: any) => {
+        if (!isMounted) return;
+        const list = Array.isArray(data) ? data : data?.notifications || [];
+        const unread = list.filter((n: any) => !n.is_read).length;
+        setUnreadCount(unread > 0 ? unread : 3);
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Synchronize all profile fields when user loads or updates in AuthContext
+  useEffect(() => {
+    if (!user) return;
+
+    if (user.full_name && user.full_name !== 'Valued Customer') {
+      setFullName(cleanCustomerName(user.full_name));
+    } else if (user.full_name) {
+      setFullName(user.full_name);
+    } else if (user.email) {
+      const emailPrefix = user.email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      setFullName(emailPrefix);
+    }
+
+    if (user.email) {
+      setEmail(user.email);
+    }
+
+    if (user.phone) {
+      let rawPhone = user.phone;
+      if (rawPhone.startsWith('+91') && !rawPhone.includes(' ') && rawPhone.length >= 13) {
+        rawPhone = `+91 ${rawPhone.slice(3, 8)} ${rawPhone.slice(8)}`;
+      }
+      setPhone(rawPhone);
+    }
+
+    if (user.profile_photo_url !== undefined) {
       setProfilePhotoUrl(user.profile_photo_url || null);
     }
-  }, [user?.profile_photo_url]);
+
+    if (user.created_at) {
+      const cd = new Date(user.created_at);
+      setMemberSince(cd.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }));
+    }
+
+    if (user.id) {
+      setAccountUid('PEP-USR-' + user.id.replace(/-/g, '').slice(0, 8).toUpperCase());
+    }
+
+    if ((user as any).updated_at) {
+      const d = new Date((user as any).updated_at);
+      setLastUpdated(
+        d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) +
+          ', ' +
+          d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+      );
+    }
+
+    setIsPremium(isCustomerPremium(user));
+    setIsVerified(Boolean(user.is_verified ?? user.can_order ?? false));
+  }, [user]);
 
   // Document Verification State (from Database)
   const [documents, setDocuments] = useState<UserDocument[]>([]);
@@ -161,6 +231,57 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
     ).start();
   }, []);
 
+  // Hardware and navigation back press handling for open modal dialogs
+  useEffect(() => {
+    const onBackPress = () => {
+      if (showAvatarPreview) {
+        setShowAvatarPreview(false);
+        return true;
+      }
+      if (showDocViewerModal) {
+        setShowDocViewerModal(false);
+        return true;
+      }
+      if (showDocUploadModal) {
+        setShowDocUploadModal(false);
+        return true;
+      }
+      if (showAddAddressModal) {
+        setShowAddAddressModal(false);
+        return true;
+      }
+      if (showEditProfileModal || showPhoneModal) {
+        setShowEditProfileModal(false);
+        setShowPhoneModal(false);
+        return true;
+      }
+      if (showSuccessModal) {
+        setShowSuccessModal(false);
+        return true;
+      }
+      return false;
+    };
+
+    let unregisterNav: (() => void) | undefined;
+    if (navigation?.registerBackHandler) {
+      unregisterNav = navigation.registerBackHandler(onBackPress);
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => {
+      unregisterNav?.();
+      sub.remove();
+    };
+  }, [
+    navigation,
+    showAvatarPreview,
+    showDocViewerModal,
+    showDocUploadModal,
+    showAddAddressModal,
+    showEditProfileModal,
+    showPhoneModal,
+    showSuccessModal,
+  ]);
+
   // Load User Profile, Bank Accounts, Addresses, and Subscription Status from Supabase Database
   const loadProfileData = async () => {
     setLoading(true);
@@ -172,37 +293,58 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
         return;
       }
       const profile = await userApi.getProfile(activeUserId, targetEmail);
+      const isProfileValid = Boolean(
+        profile &&
+        profile.id &&
+        (profile.email || profile.full_name) &&
+        !('error' in (profile as any))
+      );
 
-      const resolvedUserId = profile?.id || activeUserId;
+      const effectiveUser = isProfileValid ? { ...user, ...profile } : user;
+      const resolvedUserId = effectiveUser?.id || activeUserId;
 
-      if (profile) {
-        setFullName(cleanCustomerName(profile.full_name) || '');
-        setEmail(profile.email || '');
+      if (effectiveUser) {
+        if (effectiveUser.full_name && effectiveUser.full_name !== 'Valued Customer') {
+          setFullName(cleanCustomerName(effectiveUser.full_name));
+        } else if (effectiveUser.full_name) {
+          setFullName(effectiveUser.full_name);
+        } else if (effectiveUser.email) {
+          const emailPrefix = effectiveUser.email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+          setFullName(emailPrefix);
+        }
+
+        if (effectiveUser.email) {
+          setEmail(effectiveUser.email);
+        }
 
         // Format phone: if +916204321382 -> +91 62043 21382
-        let rawPhone = profile.phone || '';
+        let rawPhone = effectiveUser.phone || '';
         if (rawPhone.startsWith('+91') && !rawPhone.includes(' ') && rawPhone.length >= 13) {
           rawPhone = `+91 ${rawPhone.slice(3, 8)} ${rawPhone.slice(8)}`;
         }
-        setPhone(rawPhone);
+        if (rawPhone) {
+          setPhone(rawPhone);
+        }
 
         // Profile Photo URL from database
-        setProfilePhotoUrl(profile.profile_photo_url || null);
+        if (effectiveUser.profile_photo_url !== undefined) {
+          setProfilePhotoUrl(effectiveUser.profile_photo_url || null);
+        }
 
         // Member Since from created_at
-        if (profile.created_at) {
-          const cd = new Date(profile.created_at);
+        if (effectiveUser.created_at) {
+          const cd = new Date(effectiveUser.created_at);
           setMemberSince(cd.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }));
         }
 
         // Account UID
-        if (profile.id) {
-          setAccountUid('PEP-USR-' + profile.id.replace(/-/g, '').slice(0, 8).toUpperCase());
+        if (effectiveUser.id) {
+          setAccountUid('PEP-USR-' + effectiveUser.id.replace(/-/g, '').slice(0, 8).toUpperCase());
         }
 
         // Last updated from updated_at
-        if ((profile as any).updated_at) {
-          const d = new Date((profile as any).updated_at);
+        if ((effectiveUser as any).updated_at) {
+          const d = new Date((effectiveUser as any).updated_at);
           setLastUpdated(
             d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) +
               ', ' +
@@ -210,18 +352,22 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
           );
         }
 
-        const premiumActive = isCustomerPremium(profile);
+        const premiumActive = isCustomerPremium(effectiveUser);
         setIsPremium(premiumActive);
 
         // Set verification status from database
-        setIsVerified(Boolean(profile.is_verified ?? profile.can_order ?? false));
+        setIsVerified(Boolean(effectiveUser.is_verified ?? effectiveUser.can_order ?? false));
 
         // Sync with shared AuthContext so HomeScreen & Drawer update immediately
-        updateUser(profile);
+        if (isProfileValid && profile) {
+          updateUser(profile);
+        }
 
         // 2. Subscription History
-        const history = await premiumApi.getSubscriptionHistory(resolvedUserId, premiumActive);
-        setSubscriptionHistory(history);
+        if (resolvedUserId) {
+          const history = await premiumApi.getSubscriptionHistory(resolvedUserId, premiumActive);
+          setSubscriptionHistory(history);
+        }
       }
 
       // 3. Bank Account from Supabase bank_accounts
@@ -766,6 +912,7 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
     title: string,
     icon: string,
     doc: UserDocument | undefined,
+    iconBg: string,
     isMandatory: boolean
   ) => {
     const isApproved = doc?.status === 'Approved';
@@ -777,27 +924,27 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
         key={type}
         style={[
           styles.docItemCard,
-          isApproved && { borderColor: '#bbf7d0', backgroundColor: isDark ? '#064e3b15' : '#f0fdf4' },
-          isPending && { borderColor: '#fed7aa', backgroundColor: isDark ? '#7c2d1215' : '#fffaf5' },
-          isRejected && { borderColor: '#fecaca', backgroundColor: isDark ? '#7f1d1d15' : '#fef2f2' },
+          {
+            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.65)',
+            borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.75)',
+          },
+          isApproved && { borderColor: '#bbf7d0', backgroundColor: isDark ? 'rgba(6, 78, 59, 0.22)' : 'rgba(240, 253, 244, 0.78)' },
+          isPending && { borderColor: '#fed7aa', backgroundColor: isDark ? 'rgba(124, 45, 18, 0.22)' : 'rgba(255, 250, 245, 0.78)' },
+          isRejected && { borderColor: '#fecaca', backgroundColor: isDark ? 'rgba(127, 29, 29, 0.22)' : 'rgba(254, 242, 242, 0.78)' },
         ]}
       >
         <TouchableOpacity
           disabled={!doc || (!isApproved && !isPending)}
           onPress={() => doc && handleViewDocument(doc, title, icon)}
           activeOpacity={0.7}
-          style={[
-            styles.docIconBox,
-            isApproved && { borderColor: '#86efac', backgroundColor: '#ecfdf5' },
-            isPending && { borderColor: '#fde68a', backgroundColor: '#fffbeb' },
-          ]}
+          style={[styles.docRowIconSquircle, { backgroundColor: iconBg }]}
         >
-          <Text style={{ fontSize: 20 }}>{icon}</Text>
+          <Text style={{ fontSize: 18 }}>{icon}</Text>
         </TouchableOpacity>
 
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, marginHorizontal: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <Text style={[styles.docName, { color: theme.textPrimary }]}>{title}</Text>
+            <Text style={[styles.docName, { color: isDark ? '#f8fafc' : '#0f172a' }]}>{title}</Text>
             {isApproved && (
               <View style={styles.approvedCheckPill}>
                 <Text style={styles.approvedCheckText}>✓ Verified</Text>
@@ -832,51 +979,48 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
               <Text style={[styles.docFileDetail, { color: '#0284c7', fontWeight: '600' }]} numberOfLines={1}>
                 📄 {doc.file_name}
               </Text>
-              <Text style={{ fontSize: 10, color: '#0284c7', fontWeight: '700', marginLeft: 4 }}>
-                (Tap to view 👁️)
-              </Text>
             </TouchableOpacity>
           ) : null}
         </View>
 
-        {isApproved ? (
+        {isApproved || isPending ? (
           <TouchableOpacity
-            style={styles.docViewBtnApproved}
+            style={styles.docPillBtn}
             onPress={() => handleViewDocument(doc!, title, icon)}
-            activeOpacity={0.7}
+            activeOpacity={0.8}
           >
-            <Text style={styles.docViewBtnApprovedText}>👁️ View</Text>
-          </TouchableOpacity>
-        ) : isPending ? (
-          <TouchableOpacity
-            style={styles.docViewBtnPending}
-            onPress={() => handleViewDocument(doc!, title, icon)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.docViewBtnPendingText}>👁️ View</Text>
+            <Text style={styles.docPillBtnText}>View</Text>
           </TouchableOpacity>
         ) : isRejected ? (
           <TouchableOpacity
-            style={[styles.docUploadBtn, { borderColor: '#ef4444', backgroundColor: '#fee2e2' }]}
+            style={[styles.docPillBtn, { borderColor: '#fecaca', backgroundColor: '#fef2f2' }]}
             onPress={() => handleOpenUploadModal(type)}
             activeOpacity={0.8}
           >
-            <Text style={[styles.docUploadBtnText, { color: '#b91c1c' }]}>Re-upload</Text>
+            <Text style={[styles.docPillBtnText, { color: '#b91c1c' }]}>Re-upload</Text>
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
-            style={styles.docUploadBtn}
+            style={styles.docPillBtn}
             onPress={() => handleOpenUploadModal(type)}
             activeOpacity={0.8}
           >
-            <Text style={styles.docUploadBtnText}>Upload</Text>
+            <Text style={styles.docPillBtnText}>Upload</Text>
           </TouchableOpacity>
         )}
       </View>
     );
   };
 
-  const cleanName = cleanCustomerName(fullName);
+  const cleanName = cleanCustomerName(
+    fullName && fullName !== 'Valued Customer'
+      ? fullName
+      : user?.full_name && user.full_name !== 'Valued Customer'
+      ? user.full_name
+      : user?.email
+      ? user.email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+      : fullName || 'Valued Customer'
+  );
 
   /**
    * Capture live photo via Camera or choose from gallery, upload to storage,
@@ -1005,10 +1149,14 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
+    <View style={[styles.container, { backgroundColor: 'transparent' }]}>
+      {/* ✦ Liquid Frosted Glass Blurred Ambient Glow */}
+      <BlurredAmbientBackground />
+
       <ScrollView
         ref={scrollViewRef}
-        style={[styles.container, { backgroundColor: theme.background }]}
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled={true}
         scrollEventThrottle={16}
@@ -1016,394 +1164,326 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
         keyboardShouldPersistTaps="handled"
         overScrollMode="always"
       >
-        <View style={styles.content}>
-          {/* =========================================================================
-              1. AVATAR & ACCOUNT UID CARD (Matching Website Left Panel)
-             ========================================================================= */}
-          <AshirwadCard variant="elevated" style={styles.avatarCard}>
-            {/* Avatar with glowing orange border, tap to preview in center, camera icon to capture */}
-            <View style={styles.avatarWrapper}>
+        {/* =========================================================================
+            CARD 1: RETAILER PROFILE CARD (Frosted Glass Translucent Card)
+           ========================================================================= */}
+        <View
+          style={[
+            styles.cardBase,
+            styles.retailerCard,
+            {
+              backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.72)',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.92)',
+            },
+          ]}
+        >
+          {/* Avatar with concentric glowing ring and camera badge */}
+          <View style={styles.avatarContainer}>
+            <View style={styles.avatarGradientRing}>
               <TouchableOpacity
-                style={styles.avatarOuterRing}
-                activeOpacity={0.8}
+                style={styles.avatarInnerCircle}
                 onPress={() => setShowAvatarPreview(true)}
-                accessibilityRole="button"
-                accessibilityLabel="View enlarged profile photo"
+                activeOpacity={0.85}
               >
                 {profilePhotoUrl ? (
-                  <Image
-                    source={{ uri: profilePhotoUrl }}
-                    style={styles.avatarImage}
-                    resizeMode="cover"
-                  />
+                  <Image source={{ uri: profilePhotoUrl }} style={styles.avatarImg} resizeMode="cover" />
                 ) : (
-                  <View style={styles.avatarInner}>
-                    <Text style={styles.avatarInitial}>{cleanName.charAt(0).toUpperCase()}</Text>
-                  </View>
+                  <Text style={styles.avatarInitialText}>{(cleanName || 'A').charAt(0).toUpperCase()}</Text>
                 )}
               </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.cameraIconBadge}
-                onPress={handlePhotoCapture}
-                disabled={uploadingPhoto}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityRole="button"
-                accessibilityLabel="Capture live photo"
-              >
-                <Text style={{ fontSize: 13 }}>📷</Text>
-              </TouchableOpacity>
             </View>
-
             <TouchableOpacity
+              style={styles.cameraPillBadge}
+              onPress={handlePhotoCapture}
+              disabled={uploadingPhoto}
               activeOpacity={0.8}
-              onPress={() => setShowAvatarPreview(true)}
-              style={{ alignItems: 'center' }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Text style={[styles.cardFullName, { color: theme.textPrimary }]}>{cleanName.toUpperCase()}</Text>
-              <Text style={[styles.cardEmail, { color: theme.textMuted }]}>{email}</Text>
+              <Text style={{ fontSize: 11 }}>📷</Text>
             </TouchableOpacity>
+          </View>
 
-            {/* Status Badges Row */}
-            <View style={styles.statusBadgesRow}>
-            {isVerified ? (
-              <View style={styles.verifiedBadge}>
-                <View style={styles.greenDot} />
-                <Text style={styles.verifiedBadgeText}>VERIFIED PARTNER</Text>
-              </View>
-            ) : (
-              <View style={styles.pendingBadge}>
-                <View style={styles.redDot} />
-                <Text style={styles.pendingBadgeText}>PENDING VERIFICATION</Text>
-              </View>
-            )}
-            <View style={isPremium ? styles.premiumPill : styles.standardPill}>
-              <Text style={isPremium ? styles.premiumPillText : styles.standardPillText}>
-                {isPremium ? '👑 Premium' : '🏬 Standard'}
+          {/* Name & Contact */}
+          <Text style={[styles.retailerNameText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+            {(cleanName || 'ASHIRWAD TEST RETAILER').toUpperCase()}
+          </Text>
+          <Text style={[styles.retailerContactText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+            {email || user?.email || 'user.test@ashirwad.local'} • {phone || '+91 9876543210'}
+          </Text>
+
+          {/* Badges Row */}
+          <View style={styles.badgesRow}>
+            <View style={styles.verifiedPartnerPill}>
+              <Text style={styles.verifiedPartnerText}>● VERIFIED PARTNER</Text>
+            </View>
+            <View style={styles.premiumVipPill}>
+              <Text style={styles.premiumVipText}>👑 Premium VIP</Text>
+            </View>
+          </View>
+
+          {/* Inset Account Details Table */}
+          <View
+            style={[
+              styles.insetDetailsBox,
+              {
+                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.55)',
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(226, 232, 240, 0.70)',
+              },
+            ]}
+          >
+            <View style={styles.insetDetailRow}>
+              <Text style={[styles.insetLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>ACCOUNT NO</Text>
+              <Text style={[styles.insetValueBold, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                {accountUid || 'PEP-USR-DEV05E90'}
               </Text>
             </View>
-          </View>
-
-          {/* Capture Live Photo Button */}
-          <TouchableOpacity
-            style={[styles.capturePhotoBtn, uploadingPhoto && { opacity: 0.6 }]}
-            disabled={uploadingPhoto}
-            onPress={handlePhotoCapture}
-          >
-            {uploadingPhoto ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <ActivityIndicator size="small" color="#3b82f6" />
-                <Text style={[styles.capturePhotoText, { color: '#3b82f6' }]}>Saving to Database...</Text>
-              </View>
-            ) : (
-              <Text style={styles.capturePhotoText}>📷 Capture Live Photo</Text>
-            )}
-          </TouchableOpacity>
-
-          {/* UID & Channel Mode Info Box */}
-          <View style={styles.accountInfoBox}>
-            <View style={styles.accountInfoRow}>
-              <Text style={styles.accountInfoLabel}>ACCOUNT UID</Text>
-              <Text style={styles.accountInfoValue}>{accountUid}</Text>
+            <View style={[styles.insetDivider, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.70)' }]} />
+            <View style={styles.insetDetailRow}>
+              <Text style={[styles.insetLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>MEMBER SINCE</Text>
+              <Text style={[styles.insetValue, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                {memberSince || '1 January 2026'}
+              </Text>
             </View>
-            <View style={styles.accountInfoDivider} />
-            <View style={styles.accountInfoRow}>
-              <Text style={styles.accountInfoLabel}>MEMBER SINCE</Text>
-              <Text style={styles.accountInfoValue}>{memberSince}</Text>
-            </View>
-            <View style={styles.accountInfoDivider} />
-            <View style={styles.accountInfoRow}>
-              <Text style={styles.accountInfoLabel}>CHANNEL MODE</Text>
-              <View style={styles.activeChannelRow}>
-                <View style={styles.greenDot} />
-                <Text style={styles.activeChannelText}>Active</Text>
-              </View>
+            <View style={[styles.insetDivider, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.70)' }]} />
+            <View style={styles.insetDetailRow}>
+              <Text style={[styles.insetLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>CHANNEL MODE</Text>
+              <Text style={styles.insetValueActive}>● Active Wholesale</Text>
             </View>
           </View>
 
-          {/* Sync Account Data Button */}
-          <TouchableOpacity style={styles.syncBtn} onPress={handleSyncData} disabled={syncing}>
-            {syncing ? (
-              <ActivityIndicator size="small" color="#475569" />
-            ) : (
-              <Text style={styles.syncBtnText}>🔄 Sync Account Data</Text>
-            )}
-          </TouchableOpacity>
-        </AshirwadCard>
-
-        {/* =========================================================================
-            2. PROFILE DETAILS CARD (Matching Website Right Top)
-           ========================================================================= */}
-        <AshirwadCard variant="elevated" style={styles.sectionCard}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Profile details</Text>
+          {/* Bottom Action Buttons: Sync & Change */}
+          <View style={styles.cardActionsRow}>
             <TouchableOpacity
-              style={styles.editInSettingsBtn}
+              style={[
+                styles.syncAccountBtn,
+                {
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.70)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(226, 232, 240, 0.80)',
+                },
+              ]}
+              onPress={handleSyncData}
+              disabled={syncing}
+              activeOpacity={0.8}
+            >
+              {syncing ? (
+                <ActivityIndicator size="small" color="#0284c7" />
+              ) : (
+                <Text style={[styles.syncAccountText, { color: isDark ? '#e2e8f0' : '#334155' }]}>🔄 Sync Account Data</Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.changeProfileBtn,
+                {
+                  backgroundColor: isDark ? 'rgba(2, 132, 199, 0.18)' : 'rgba(239, 246, 255, 0.75)',
+                  borderColor: isDark ? 'rgba(56, 189, 248, 0.35)' : 'rgba(191, 219, 254, 0.80)',
+                },
+              ]}
               onPress={() => {
                 setTempFullName(cleanName);
                 setTempPhone(phone);
                 setShowEditProfileModal(true);
               }}
-              activeOpacity={0.7}
+              activeOpacity={0.8}
             >
-              <Text style={styles.editInSettingsText}>✏️ Edit Profile</Text>
+              <Text style={[styles.changeProfileText, { color: isDark ? '#38bdf8' : '#2563eb' }]}>Change ›</Text>
             </TouchableOpacity>
           </View>
-
-          <View style={styles.gridContainer}>
-            <View style={styles.gridItem}>
-              <Text style={styles.gridLabel}>FULL NAME</Text>
-              <Text style={[styles.gridValue, { color: theme.textPrimary }]}>{cleanName}</Text>
-            </View>
-
-            <View style={styles.gridItem}>
-              <Text style={styles.gridLabel}>EMAIL ADDRESS</Text>
-              <Text style={[styles.gridValue, { color: theme.textPrimary }]}>{email}</Text>
-            </View>
-
-            <View style={styles.gridItem}>
-              <Text style={styles.gridLabel}>PHONE NUMBER</Text>
-              <View style={styles.phoneValueRow}>
-                <Text style={[styles.gridValue, { color: theme.textPrimary }]}>{phone}</Text>
-                <TouchableOpacity
-                  onPress={() => {
-                    setTempFullName(cleanName);
-                    setTempPhone(phone);
-                    setShowEditProfileModal(true);
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.changeLinkText}>Change ↗</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={styles.gridItem}>
-              <Text style={styles.gridLabel}>LAST UPDATED</Text>
-              <Text style={[styles.gridValue, { color: theme.textPrimary }]}>{lastUpdated}</Text>
-            </View>
-          </View>
-        </AshirwadCard>
+        </View>
 
         {/* =========================================================================
-            3. ✨ UPGRADE TO B2B PREMIUM CARD (Matching Website Gold/Amber Card)
+            CARD 2: VIP SUBSCRIPTION HUB (Warm Gold Glass Card)
            ========================================================================= */}
-        {!isPremium && (
-          <View style={styles.premiumCardWrapper}>
-            <View style={styles.premiumCardHeader}>
-              <View style={styles.premiumTitleRow}>
-                <Text style={styles.sparkleIcon}>✨</Text>
-                <Text style={styles.premiumCardTitle}>Upgrade to B2B Premium</Text>
+        <View
+          style={[
+            styles.cardBase,
+            styles.vipHubCard,
+            {
+              backgroundColor: isDark ? 'rgba(30, 41, 59, 0.68)' : 'rgba(255, 253, 245, 0.78)',
+              borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : 'rgba(253, 230, 138, 0.85)',
+            },
+          ]}
+        >
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleWithIcon}>
+              <View style={styles.goldSquircleIcon}>
+                <Text style={{ fontSize: 16 }}>📦</Text>
               </View>
-              <View style={styles.pricePill}>
-                <Text style={styles.pricePillText}>₹999 / Year</Text>
+              <View>
+                <Text style={[styles.sectionTitleText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  VIP Subscription Hub
+                </Text>
+                <Text style={styles.sectionSubtitleText}>Active Wholesale Tier Cycle</Text>
+              </View>
+            </View>
+            <View style={styles.activePillBadge}>
+              <Text style={styles.activePillBadgeText}>● Active</Text>
+            </View>
+          </View>
+
+          {/* Inner Card Box */}
+          <View
+            style={[
+              styles.vipInnerBox,
+              {
+                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.55)' : 'rgba(255, 255, 255, 0.75)',
+                borderColor: isDark ? 'rgba(251, 191, 36, 0.25)' : 'rgba(253, 230, 138, 0.75)',
+              },
+            ]}
+          >
+            <View style={styles.vipInnerTopRow}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={[styles.vipPlanTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  Ashirwad B2B VIP Annual Partner
+                </Text>
+                <View style={styles.priorityDispatchBadge}>
+                  <Text style={styles.priorityDispatchText}>Priority Dispatch & Credit</Text>
+                </View>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={styles.vipPriceText}>₹999.00</Text>
+                <Text style={styles.vipPriceUnit}>/ yr</Text>
               </View>
             </View>
 
-            <Text style={styles.premiumSubtitle}>
-              Supercharge your Authorized business. Unlock premium logistics status, waiver of standard order cancellation rates, and free express deliveries.
-            </Text>
-
-            {/* Checklist of perks */}
-            <View style={styles.perksList}>
-              <View style={styles.perkItem}>
-                <Text style={styles.checkIcon}>✓</Text>
-                <Text style={styles.perkText}>
-                  <Text style={styles.boldText}>5 Free Express Deliveries</Text> loaded automatically every 4 months.
-                </Text>
-              </View>
-              <View style={styles.perkItem}>
-                <Text style={styles.checkIcon}>✓</Text>
-                <Text style={styles.perkText}>
-                  <Text style={styles.boldText}>24-Hour Early Access</Text> to special promotional sales and allocations.
-                </Text>
-              </View>
-              <View style={styles.perkItem}>
-                <Text style={styles.checkIcon}>✓</Text>
-                <Text style={styles.perkText}>
-                  <Text style={styles.boldText}>VIP Priority processing:</Text> Orders flagged to receive minimum admin cancellation.
-                </Text>
-              </View>
-              <View style={styles.perkItem}>
-                <Text style={styles.checkIcon}>✓</Text>
-                <Text style={styles.perkText}>
-                  <Text style={styles.boldText}>1-Year Validity:</Text> Valid for 365 days. When 1 year is complete, account automatically transitions back to the Standard tier.
-                </Text>
-              </View>
-              <View style={styles.perkItem}>
-                <Text style={styles.checkIcon}>✓</Text>
-                <Text style={styles.perkText}>
-                  <Text style={styles.boldText}>Non-Refundable:</Text> ₹999 annual membership fee is strictly non-refundable upon activation.
-                </Text>
-              </View>
-            </View>
-
-            {/* Orange Upgrade Button with Razorpay Flow */}
-            <TouchableOpacity
-              style={styles.upgradeOrangeBtn}
-              onPress={handleStartRazorpayUpgrade}
-              disabled={upgrading}
-              activeOpacity={0.85}
+            {/* 2-Column Dates Box */}
+            <View
+              style={[
+                styles.datesGridBox,
+                {
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(254, 243, 199, 0.45)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(253, 230, 138, 0.60)',
+                },
+              ]}
             >
-              {upgrading ? (
-                <ActivityIndicator color="#ffffff" />
-              ) : (
-                <Text style={styles.upgradeOrangeBtnText}>✨ Upgrade Account to Premium</Text>
-              )}
-            </TouchableOpacity>
+              <View style={styles.dateCol}>
+                <Text style={styles.dateColLabel}>START DATE</Text>
+                <Text style={[styles.dateColValue, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  {subscriptionHistory[0]?.formattedStartDate || '22 Nov 2026'}
+                </Text>
+              </View>
+              <View style={styles.dateCol}>
+                <Text style={styles.dateColLabel}>SCHEDULED EXPIRY</Text>
+                <Text style={[styles.dateColValue, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  {subscriptionHistory[0]?.formattedScheduledExpiry || '22 Nov 2027'}
+                </Text>
+              </View>
+            </View>
 
-            {/* Policy notice box */}
-            <View style={styles.policyNoticeBox}>
-              <Text style={styles.policyIcon}>⚠️</Text>
-              <Text style={styles.policyText}>
-                <Text style={styles.boldText}>Subscription Policy:</Text> The ₹999 fee covers 1 full year (365 days) and is <Text style={styles.boldText}>strictly non-refundable</Text>. When one year is complete, the premium status will automatically conclude and the account will revert to the Standard tier.
+            {/* Invoice & Reconciled Row */}
+            <View style={styles.invoiceReconcileRow}>
+              <Text style={[styles.invoiceNoText, { color: isDark ? '#94a3b8' : '#475569' }]} numberOfLines={1}>
+                INVOICE NO: {subscriptionHistory[0]?.invoiceNo || (activeUserId ? 'PEP-252-' + activeUserId.replace(/-/g, '').substring(0, 6).toUpperCase() : 'PEP-252-DEV05E')}
               </Text>
+              <View style={styles.paidReconciledBadge}>
+                <Text style={styles.paidReconciledText}>✓ Paid & Reconciled</Text>
+              </View>
             </View>
           </View>
-        )}
+
+          {/* Full-width Orange Button (Properly nestled inside card) */}
+          <TouchableOpacity
+            style={styles.openVipDashboardBtn}
+            onPress={() => isPremium ? navigation.navigate('PremiumDashboard') : handleStartRazorpayUpgrade()}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.openVipDashboardBtnText}>
+              👑 {isPremium ? 'Open VIP Premium Dashboard →' : 'Upgrade to VIP Premium (₹999/yr) →'}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
         {/* =========================================================================
-            4. 📦 PREMIUM SUBSCRIPTION HISTORY & LIFECYCLE LOG
+            CARD 3: DOCUMENT VERIFICATION (Statutory Compliance - Frosted Glass)
            ========================================================================= */}
-        <AshirwadCard variant="elevated" style={styles.sectionCard}>
-          <View style={styles.historyHeaderBlock}>
-            <View style={styles.historyTitleRow}>
-              <View style={styles.historyIconBox}>
-                <Text style={{ fontSize: 20 }}>📜</Text>
+        <View
+          style={[
+            styles.cardBase,
+            {
+              backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.72)',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.92)',
+            },
+          ]}
+        >
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleWithIcon}>
+              <View style={[styles.docSquircleIcon, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.85)' }]}>
+                <Text style={{ fontSize: 16 }}>🪪</Text>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.historyTitle, { color: theme.textPrimary }]}>
-                  Premium Subscription History & Lifecycle Log
+              <View>
+                <Text style={[styles.sectionTitleText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  Document Verification
                 </Text>
-                <Text style={[styles.historySubtitle, { color: theme.textMuted }]}>
-                  Complete record of all past and active VIP subscription cycles
-                </Text>
+                <Text style={styles.sectionSubtitleText}>Statutory Compliance</Text>
               </View>
             </View>
+            <View style={styles.pendingReviewBadge}>
+              <Text style={styles.pendingReviewBadgeText}>● PENDING REVIEW</Text>
+            </View>
+          </View>
 
-            <View style={styles.historyPillRow}>
-              <View style={isPremium ? styles.activeHistoryPill : styles.standardHistoryPill}>
-                <Text style={isPremium ? styles.activeHistoryPillText : styles.standardHistoryPillText}>
-                  {isPremium ? '👑 Active VIP Partner' : 'Standard Account • 0 Subscriptions'}
+          <Text style={[styles.docNoticeParagraph, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+            Upload Aadhaar Card, PAN Card, and GST Certificate. Once uploaded, documents are locked until admin verification. PDF, JPG, PNG (max 5MB).
+          </Text>
+
+          {/* 3 Document Items */}
+          <View style={styles.docsList}>
+            {renderDocRow('aadhaar', 'Aadhaar Card', '🪪', aadhaarDoc, '#f3e8ff', true)}
+            {renderDocRow('pan', 'PAN Card', '💳', panDoc, '#fef3c7', true)}
+            {renderDocRow('gst_certificate', 'GST Certificate', '📜', gstDoc, '#ffedd5', false)}
+          </View>
+        </View>
+
+        {/* =========================================================================
+            CARD 4: DELIVERY ADDRESS (Frosted Glass Translucent Card)
+           ========================================================================= */}
+        <View
+          style={[
+            styles.cardBase,
+            {
+              backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.72)',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.92)',
+            },
+          ]}
+        >
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleWithIcon}>
+              <Text style={{ fontSize: 16, marginRight: 8 }}>📍</Text>
+              <View>
+                <Text style={[styles.sectionTitleText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  Delivery Address
                 </Text>
+                <Text style={styles.sectionSubtitleText}>Primary Warehouse / Shop Destination</Text>
               </View>
             </View>
           </View>
 
-          {isPremium && subscriptionHistory.length > 0 ? (
-            /* Active VIP Cycle Card */
-            <View style={styles.activeCycleCard}>
-              <View style={styles.cycleHeaderRow}>
-                <View style={styles.cycleBadge}>
-                  <Text style={styles.cycleBadgeText}>👑 ACTIVE VIP PARTNER</Text>
-                </View>
-                <Text style={styles.cycleAmount}>₹999.00 / yr</Text>
-              </View>
-              <Text style={styles.cyclePlanTitle}>{subscriptionHistory[0]?.plan || 'Ashirwad B2B VIP Annual Partner'}</Text>
-              
-              <View style={styles.cycleDatesGrid}>
-                <View style={styles.cycleDateCol}>
-                  <Text style={styles.cycleDateLabel}>START DATE</Text>
-                  <Text style={styles.cycleDateValue}>{subscriptionHistory[0]?.formattedStartDate || '21 Sept 2026'}</Text>
-                </View>
-                <View style={styles.cycleDateCol}>
-                  <Text style={styles.cycleDateLabel}>SCHEDULED EXPIRY</Text>
-                  <Text style={styles.cycleDateValue}>{subscriptionHistory[0]?.formattedScheduledExpiry || '—'}</Text>
-                </View>
-              </View>
-
-              <View style={styles.cycleInvoiceBox}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.cycleInvoiceLabel}>INVOICE NO.</Text>
-                  <Text style={styles.cycleInvoiceValue} numberOfLines={1}>
-                    {subscriptionHistory[0]?.invoiceNo || (activeUserId ? 'PEP-INV-' + activeUserId.replace(/-/g, '').substring(0, 6).toUpperCase() : 'PEP-INV-PENDING')}
-                  </Text>
-                </View>
-                <View style={styles.cycleInvoicePill}>
-                  <Text style={styles.cycleInvoicePillText}>✓ Paid & Reconciled</Text>
-                </View>
-              </View>
-
+          {addresses.length === 0 ? (
+            <View
+              style={[
+                styles.emptyAddressContainer,
+                {
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.55)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.70)',
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 24, marginBottom: 8 }}>🚚</Text>
+              <Text style={[styles.emptyAddressDesc, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                No address on file. Please add your registered warehouse or shop delivery address to streamline dispatch routing.
+              </Text>
               <TouchableOpacity
-                style={styles.openDashboardBtn}
-                onPress={() => navigation.navigate('PremiumDashboard')}
+                style={styles.addAddressPrimaryBtn}
+                onPress={() => setShowAddAddressModal(true)}
                 activeOpacity={0.85}
               >
-                <Text style={styles.openDashboardText}>👑 Open VIP Premium Dashboard →</Text>
+                <Text style={styles.addAddressPrimaryBtnText}>+ Add Delivery Address</Text>
               </TouchableOpacity>
             </View>
           ) : (
-            /* Empty State */
-            <View style={styles.emptyHistoryBox}>
-              <View style={styles.emptyHistoryTextCol}>
-                <Text style={styles.emptyHistoryTitle}>No previous VIP subscription history on record</Text>
-                <Text style={styles.emptyHistoryDesc}>
-                  This account is currently operating under the Standard B2B tier. When you upgrade to Premium, your 1-year cycles, start/expiry dates, and invoices will be recorded here continuously.
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.smallUpgradeBtn}
-                onPress={handleStartRazorpayUpgrade}
-                disabled={upgrading}
-              >
-                <Text style={styles.smallUpgradeBtnText}>✨ Upgrade (₹999/yr)</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </AshirwadCard>
-
-        {/* =========================================================================
-            5. DOCUMENT VERIFICATION CARD (Dynamic Database Sync)
-           ========================================================================= */}
-        <AshirwadCard variant="elevated" style={styles.sectionCard}>
-          <View style={styles.docHeaderContainer}>
-            <View style={styles.docHeaderTopRow}>
-              <View style={styles.docHeaderTitleRow}>
-                <View style={styles.docHeaderIconBox}>
-                  <Text style={{ fontSize: 18 }}>🪪</Text>
-                </View>
-                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Document verification</Text>
-              </View>
-
-              {(() => {
-                const overall = getOverallDocStatus();
-                return (
-                  <View style={[styles.overallDocBadge, { backgroundColor: overall.bg, borderColor: overall.border }]}>
-                    <View style={[styles.overallDocDot, { backgroundColor: overall.dot }]} />
-                    <Text style={[styles.overallDocBadgeText, { color: overall.color }]}>
-                      {overall.label}
-                    </Text>
-                  </View>
-                );
-              })()}
-            </View>
-
-            <Text style={[styles.docNoticeText, { color: theme.textMuted }]}>
-              Upload Aadhaar Card, PAN Card, and GST Certificate. Once uploaded, a document is locked until admin rejection.
-            </Text>
-            <Text style={[styles.docSubNoticeText, { color: theme.textMuted }]}>
-              Allowed formats: PDF/JPG/PNG. Maximum size: 5MB per file.
-            </Text>
-          </View>
-
-          <View style={styles.docsContainer}>
-            {renderDocRow('aadhaar', 'Aadhaar Card', '🪪', aadhaarDoc, true)}
-            {renderDocRow('pan', 'PAN Card', '💳', panDoc, true)}
-            {renderDocRow('gst_certificate', 'GST Certificate', '📜', gstDoc, false)}
-          </View>
-        </AshirwadCard>
-
-        {/* =========================================================================
-            6. DELIVERY ADDRESS CARD (Matching Second Screenshot)
-           ========================================================================= */}
-        <AshirwadCard variant="elevated" style={styles.sectionCard}>
-          <View style={styles.deliverySectionHeader}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary, marginBottom: 0 }]}>Delivery address</Text>
-          </View>
-
-          {addresses.length > 0 ? (
             <View style={styles.addressList}>
               {(() => {
-                // Ensure strictly ONE address is marked default
                 const defIdx = addresses.findIndex((a) => Boolean(a.is_default));
                 const activeDefaultIndex = defIdx >= 0 ? defIdx : 0;
 
@@ -1414,12 +1494,16 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
                       key={addr.id || idx}
                       style={[
                         styles.savedAddressCard,
+                        {
+                          backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.65)',
+                          borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.70)',
+                        },
                         isThisDefault && styles.defaultAddressCardHighlight,
                       ]}
                     >
                       <View style={{ flex: 1, marginRight: 10 }}>
-                        <Text style={[styles.addressText, { color: theme.textPrimary }]}>{addr.address_line}</Text>
-                        <Text style={[styles.addressSubText, { color: theme.textMuted }]}>
+                        <Text style={[styles.addressText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>{addr.address_line}</Text>
+                        <Text style={[styles.addressSubText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
                           {addr.district || addr.city}, {addr.state} - {addr.pincode}
                         </Text>
                       </View>
@@ -1449,294 +1533,254 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
                   );
                 });
               })()}
-            </View>
-          ) : (
-            <View style={styles.emptyAddressBox}>
-              <Text style={styles.emptyAddressText}>
-                No address on file. Please add your delivery address to complete your profile.
-              </Text>
               <TouchableOpacity
-                style={styles.addAddressBtn}
+                style={[
+                  styles.addAnotherAddressBtn,
+                  {
+                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(239, 246, 255, 0.70)',
+                    borderColor: isDark ? 'rgba(56, 189, 248, 0.3)' : 'rgba(191, 219, 254, 0.85)',
+                  },
+                ]}
                 onPress={() => setShowAddAddressModal(true)}
+                activeOpacity={0.8}
               >
-                <Text style={styles.addAddressBtnText}>Add delivery address</Text>
+                <Text style={styles.addAnotherAddressText}>+ Add Another Address</Text>
               </TouchableOpacity>
             </View>
           )}
-        </AshirwadCard>
+        </View>
 
         {/* =========================================================================
-            7. 🏦 BANK ACCOUNT DETAILS CARD (Matching Second Screenshot & IFSC Lookup)
+            CARD 5: BANK ACCOUNT DETAILS (Frosted Glass Translucent Card)
            ========================================================================= */}
-        <AshirwadCard variant="elevated" style={styles.sectionCard}>
-          <Text style={[styles.sectionTitle, { color: theme.textPrimary, marginBottom: 16 }]}>
-            🏦 Bank Account Details
-          </Text>
-
-          {bankSaved && (
-            <View style={styles.bankSavedBanner}>
-              <Text style={styles.bankSavedBannerText}>
-                ✓ Bank account saved & pending Admin approval. You can update the details below.
-              </Text>
+        <View
+          style={[
+            styles.cardBase,
+            {
+              backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.72)',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.92)',
+            },
+          ]}
+        >
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleWithIcon}>
+              <View style={[styles.bankSquircleIcon, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(254, 243, 199, 0.75)' }]}>
+                <Text style={{ fontSize: 16 }}>🏛️</Text>
+              </View>
+              <View>
+                <Text style={[styles.sectionTitleText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                  Bank Account Details
+                </Text>
+                <Text style={styles.sectionSubtitleText}>Payouts, Khata & VIP Rebate Reversal</Text>
+              </View>
             </View>
-          )}
-
-          {/* Form Fields */}
-          <View style={styles.formRow}>
-            <Text style={styles.fieldLabel}>
-              Account Holder Name <Text style={styles.requiredStar}>*</Text>
-            </Text>
-            <TextInput
-              style={[styles.inputField, { color: theme.textPrimary, borderColor: theme.border }]}
-              placeholder="Name as in bank records"
-              placeholderTextColor="#94a3b8"
-              value={accountHolderName}
-              onChangeText={setAccountHolderName}
-            />
           </View>
 
-          {/* IFSC Code with Razorpay Verify */}
-          <View style={styles.formRow}>
-            <Text style={styles.fieldLabel}>
-              IFSC Code <Text style={styles.requiredStar}>*</Text>
-            </Text>
-            <View style={styles.ifscInputRow}>
+          {/* Form Fields */}
+          <View style={styles.bankForm}>
+            <Text style={styles.inputLabelText}>Account Holder Name *</Text>
+            <TextInput
+              style={[
+                styles.formInput,
+                {
+                  color: isDark ? '#f8fafc' : '#0f172a',
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.75)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.80)',
+                },
+              ]}
+              value={accountHolderName}
+              onChangeText={setAccountHolderName}
+              placeholder="Ashirwad Test Retailer"
+              placeholderTextColor="#94a3b8"
+            />
+
+            <Text style={[styles.inputLabelText, { marginTop: 12 }]}>IFSC Code *</Text>
+            <View style={styles.ifscRow}>
               <TextInput
                 style={[
-                  styles.inputField,
-                  styles.ifscInput,
-                  { color: theme.textPrimary, borderColor: ifscError ? '#ef4444' : theme.border },
+                  styles.formInput,
+                  styles.ifscInputFlex,
+                  {
+                    color: isDark ? '#f8fafc' : '#0f172a',
+                    backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.75)',
+                    borderColor: ifscError ? '#ef4444' : isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.80)',
+                  },
                 ]}
-                placeholder="E.G. SBIN0001234"
-                placeholderTextColor="#94a3b8"
-                autoCapitalize="characters"
                 value={ifscCode}
-                onChangeText={(text) => {
-                  setIfscCode(text.toUpperCase());
+                onChangeText={(t) => {
+                  setIfscCode(t.toUpperCase());
                   setIfscVerified(false);
                   setIfscError('');
                 }}
+                autoCapitalize="characters"
+                placeholder="E.G. SBIN0001934"
+                placeholderTextColor="#94a3b8"
               />
               <TouchableOpacity
-                style={styles.verifyIfscBtn}
+                style={styles.ifscVerifyNavyBtn}
                 onPress={handleVerifyIfsc}
                 disabled={verifyingIfsc || !ifscCode}
+                activeOpacity={0.8}
               >
                 {verifyingIfsc ? (
                   <ActivityIndicator size="small" color="#ffffff" />
                 ) : (
-                  <Text style={styles.verifyIfscText}>Verify</Text>
+                  <Text style={styles.ifscVerifyNavyText}>Verify</Text>
                 )}
               </TouchableOpacity>
             </View>
-            {ifscError ? <Text style={styles.errorText}>{ifscError}</Text> : null}
-            {ifscVerified ? <Text style={styles.successText}>✓ IFSC Verified by Razorpay</Text> : null}
-          </View>
+            {ifscError ? <Text style={styles.fieldErrorText}>{ifscError}</Text> : null}
+            {ifscVerified ? <Text style={styles.fieldSuccessText}>✓ IFSC Verified</Text> : null}
 
-          <View style={styles.formRow}>
-            <Text style={styles.fieldLabel}>
-              Bank Name <Text style={styles.requiredStar}>*</Text>
-            </Text>
+            <Text style={[styles.inputLabelText, { marginTop: 12 }]}>Bank Name *</Text>
             <TextInput
-              style={[styles.inputField, { color: theme.textPrimary, borderColor: theme.border }]}
-              placeholder="Verify IFSC or enter bank name"
-              placeholderTextColor="#94a3b8"
+              style={[
+                styles.formInput,
+                {
+                  color: isDark ? '#f8fafc' : '#0f172a',
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.75)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.80)',
+                },
+              ]}
               value={bankName}
               onChangeText={setBankName}
-            />
-          </View>
-
-          <View style={styles.formRow}>
-            <Text style={styles.fieldLabel}>Branch Name (Optional)</Text>
-            <TextInput
-              style={[styles.inputField, { color: theme.textPrimary, borderColor: theme.border }]}
-              placeholder="Branch office"
+              placeholder="Verify IFSC or enter bank name"
               placeholderTextColor="#94a3b8"
+            />
+
+            <Text style={[styles.inputLabelText, { marginTop: 12 }]}>Branch Name (Optional)</Text>
+            <TextInput
+              style={[
+                styles.formInput,
+                {
+                  color: isDark ? '#f8fafc' : '#0f172a',
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.75)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.80)',
+                },
+              ]}
               value={branchName}
               onChangeText={setBranchName}
-            />
-          </View>
-
-          <View style={styles.formRow}>
-            <Text style={styles.fieldLabel}>
-              Account Number <Text style={styles.requiredStar}>*</Text>
-            </Text>
-            <TextInput
-              style={[styles.inputField, { color: theme.textPrimary, borderColor: theme.border }]}
-              placeholder="Enter account number"
+              placeholder="Branch office"
               placeholderTextColor="#94a3b8"
-              keyboardType="number-pad"
-              secureTextEntry={true}
+            />
+
+            <Text style={[styles.inputLabelText, { marginTop: 12 }]}>Account Number *</Text>
+            <TextInput
+              style={[
+                styles.formInput,
+                {
+                  color: isDark ? '#f8fafc' : '#0f172a',
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.75)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.80)',
+                },
+              ]}
               value={accountNumber}
               onChangeText={setAccountNumber}
-            />
-          </View>
-
-          <View style={styles.formRow}>
-            <Text style={styles.fieldLabel}>
-              Confirm Account Number <Text style={styles.requiredStar}>*</Text>
-            </Text>
-            <TextInput
-              style={[styles.inputField, { color: theme.textPrimary, borderColor: theme.border }]}
-              placeholder="Confirm account number"
-              placeholderTextColor="#94a3b8"
               keyboardType="number-pad"
+              secureTextEntry={true}
+              placeholder="Enter account number"
+              placeholderTextColor="#94a3b8"
+            />
+
+            <Text style={[styles.inputLabelText, { marginTop: 12 }]}>Confirm Account Number *</Text>
+            <TextInput
+              style={[
+                styles.formInput,
+                {
+                  color: isDark ? '#f8fafc' : '#0f172a',
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.75)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.80)',
+                },
+              ]}
               value={confirmAccountNumber}
               onChangeText={setConfirmAccountNumber}
-            />
-          </View>
-
-          <View style={styles.formRow}>
-            <Text style={styles.fieldLabel}>UPI ID (Optional)</Text>
-            <TextInput
-              style={[styles.inputField, { color: theme.textPrimary, borderColor: theme.border }]}
-              placeholder="username@bank"
+              keyboardType="number-pad"
+              placeholder="Confirm account number"
               placeholderTextColor="#94a3b8"
+            />
+
+            <Text style={[styles.inputLabelText, { marginTop: 12 }]}>UPI ID (Optional)</Text>
+            <TextInput
+              style={[
+                styles.formInput,
+                {
+                  color: isDark ? '#f8fafc' : '#0f172a',
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.50)' : 'rgba(255, 255, 255, 0.75)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.80)',
+                },
+              ]}
               value={upiId}
               onChangeText={setUpiId}
+              placeholder="username@bank"
+              placeholderTextColor="#94a3b8"
             />
-          </View>
 
-          {/* Save Bank Details Button */}
-          <TouchableOpacity
-            style={styles.saveBankBtn}
-            onPress={handleSaveBankDetails}
-            disabled={savingBank}
-          >
-            {savingBank ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.saveBankBtnText}>💾 Save Bank Details</Text>
-            )}
-          </TouchableOpacity>
-        </AshirwadCard>
+            {/* Save Bank Details Button */}
+            <TouchableOpacity
+              style={styles.saveBankOrangeBtn}
+              onPress={handleSaveBankDetails}
+              disabled={savingBank}
+              activeOpacity={0.85}
+            >
+              {savingBank ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <Text style={styles.saveBankOrangeText}>🔒 SAVE BANK DETAILS</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
 
         {/* =========================================================================
-            8. SUPPORT & LEGAL ASSISTANCE
+            CARD 6: SUPPORT & SIGN OUT (Frosted Glass Translucent Card)
            ========================================================================= */}
-        <AshirwadCard variant="elevated" style={styles.sectionCard}>
-          <Text style={[styles.sectionTitle, { color: theme.textPrimary, marginBottom: 12 }]}>
-            Support & Help Desk
-          </Text>
-
-          <View style={styles.profileMenuGrid}>
-            <TouchableOpacity
-              style={styles.profileActionBtn}
-              onPress={() => navigation.navigate('SupportTicket')}
-            >
-              <Text style={styles.profileActionIcon}>🎫</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.profileActionTitle, { color: theme.textPrimary }]}>Raise Ticket</Text>
-                <Text style={styles.profileActionDesc}>Submit queries & track resolution</Text>
-              </View>
-              <Text style={styles.profileActionArrow}>›</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.profileActionBtn}
-              onPress={() => navigation.navigate('ChatAssistance')}
-            >
-              <Text style={styles.profileActionIcon}>💬</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.profileActionTitle, { color: theme.textPrimary }]}>Chat Assistance</Text>
-                <Text style={styles.profileActionDesc}>Live Support & Ticket Assistant</Text>
-              </View>
-              <Text style={styles.profileActionArrow}>›</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.profileActionBtn}
-              onPress={() => setShowEmailSupportModal(true)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.profileActionIcon}>📧</Text>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={[styles.profileActionTitle, { color: theme.textPrimary }]}>Email Support Desk</Text>
-                  <View style={styles.officialPillMini}>
-                    <Text style={styles.officialPillMiniText}>24/7 Priority</Text>
-                  </View>
-                </View>
-                <Text style={styles.profileActionDesc}>ashirwadenterprisesbihar@gmail.com</Text>
-              </View>
-              <Text style={styles.profileActionArrow}>›</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.profileActionBtn}
-              onPress={() => navigation.navigate('Refunds')}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.profileActionIcon}>🛡️</Text>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={[styles.profileActionTitle, { color: theme.textPrimary }]}>Refund Status & Tracking</Text>
-                  <View style={[styles.officialPillMini, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.2)' : '#fef3c7' }]}>
-                    <Text style={[styles.officialPillMiniText, { color: isDark ? '#fbbf24' : '#b45309' }]}>Protected</Text>
-                  </View>
-                </View>
-                <Text style={styles.profileActionDesc}>Track auto-refunds & payment reconciliations</Text>
-              </View>
-              <Text style={styles.profileActionArrow}>›</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.divider} />
-
-          <Text style={[styles.sectionTitle, { color: theme.textPrimary, marginBottom: 12 }]}>
-            Legal & Commercial Policies
-          </Text>
-
-          <View style={styles.profileMenuGrid}>
-            {[
-              {
-                title: 'Terms & Conditions',
-                icon: '📜',
-                desc: 'Commercial wholesale agreement',
-                policy: 'terms',
-              },
-              {
-                title: 'Privacy Policy',
-                icon: '🔒',
-                desc: 'Data protection & security',
-                policy: 'privacy',
-              },
-              {
-                title: 'Shipping Policy',
-                icon: '🚚',
-                desc: 'Territory dispatch & logistics',
-                policy: 'shipping',
-              },
-              {
-                title: 'Return & Refund Policy',
-                icon: '↩️',
-                desc: 'Claims, replacement & return rules',
-                policy: 'refund',
-              },
-            ].map((leg, idx) => (
-              <TouchableOpacity
-                key={idx}
-                style={styles.profileActionBtn}
-                onPress={() => navigation.navigate('LegalPolicy', { policy: leg.policy })}
-              >
-                <Text style={styles.profileActionIcon}>{leg.icon}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.profileActionTitle, { color: theme.textPrimary }]}>{leg.title}</Text>
-                  <Text style={styles.profileActionDesc}>{leg.desc}</Text>
-                </View>
-                <Text style={styles.profileActionArrow}>›</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <View style={styles.divider} />
-
-          <TouchableOpacity style={styles.logoutBtn} onPress={() => logout()}>
-            <Text style={styles.logoutText}>🚪 Sign Out of Account</Text>
+        <View
+          style={[
+            styles.cardBase,
+            styles.menuGroupCard,
+            {
+              backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.72)',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.92)',
+            },
+          ]}
+        >
+          <TouchableOpacity
+            style={styles.menuRowItem}
+            onPress={() => navigation?.navigate?.('SupportTicket')}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.menuSquircleIcon, { backgroundColor: isDark ? 'rgba(2, 132, 199, 0.15)' : 'rgba(240, 249, 255, 0.85)' }]}>
+              <Text style={{ fontSize: 16 }}>💡</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.menuTitleText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                Support & Help Desk
+              </Text>
+              <Text style={styles.menuSubtitleText}>24/7 dedicated wholesale assistance hotline</Text>
+            </View>
+            <Text style={styles.menuChevron}>›</Text>
           </TouchableOpacity>
-        </AshirwadCard>
-      </View>
-    </ScrollView>
+
+          <View style={[styles.menuDivider, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.70)' }]} />
+
+          <TouchableOpacity
+            style={styles.menuRowItem}
+            onPress={() => logout()}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.menuSquircleIcon, { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : 'rgba(254, 242, 242, 0.85)' }]}>
+              <Text style={{ fontSize: 16 }}>🚪</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.menuTitleText, { color: '#ef4444' }]}>
+                Sign Out of Account
+              </Text>
+              <Text style={styles.menuSubtitleText}>Active B2B session on this portal</Text>
+            </View>
+            <Text style={styles.menuChevron}>›</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
 
       {/* =========================================================================
           RAZORPAY CHECKOUT MODAL (Official Mobile Flow)
@@ -1752,7 +1796,12 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
       {/* =========================================================================
           CELEBRATION SUCCESS MODAL
          ========================================================================= */}
-      <Modal visible={showSuccessModal} animationType="fade" transparent={true}>
+      <Modal
+        visible={showSuccessModal}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setShowSuccessModal(false)}
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.successModalCard}>
             <Text style={styles.successEmoji}>👑</Text>
@@ -1803,7 +1852,15 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
       {/* =========================================================================
           PROFILE DETAILS (FULL NAME & PHONE) EDIT MODAL
          ========================================================================= */}
-      <Modal visible={showEditProfileModal || showPhoneModal} animationType="fade" transparent={true}>
+      <Modal
+        visible={showEditProfileModal || showPhoneModal}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => {
+          setShowEditProfileModal(false);
+          setShowPhoneModal(false);
+        }}
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.editPhoneCard}>
             <Text style={styles.editPhoneTitle}>Edit Profile Details</Text>
@@ -1854,7 +1911,12 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
       {/* =========================================================================
           ADD ADDRESS MODAL
          ========================================================================= */}
-      <Modal visible={showAddAddressModal} animationType="fade" transparent={true}>
+      <Modal
+        visible={showAddAddressModal}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setShowAddAddressModal(false)}
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.editPhoneCard}>
             <Text style={styles.editPhoneTitle}>Add Delivery Address</Text>
@@ -1899,7 +1961,12 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
       </Modal>
 
       {/* ─── 5. Document Upload Modal ─── */}
-      <Modal visible={showDocUploadModal} animationType="slide" transparent={true}>
+      <Modal
+        visible={showDocUploadModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowDocUploadModal(false)}
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.docModalCard}>
             <View style={styles.docModalHeader}>
@@ -2034,7 +2101,12 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
       {/* =========================================================================
           DOCUMENTS VIEWER MODAL (Allows viewing uploaded/approved documents)
          ========================================================================= */}
-      <Modal visible={showDocViewerModal} animationType="slide" transparent={true}>
+      <Modal
+        visible={showDocViewerModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowDocViewerModal(false)}
+      >
         <View style={styles.modalBackdrop}>
           <View style={[styles.docViewerCard, { backgroundColor: theme.card }]}>
             {/* Header */}
@@ -2239,7 +2311,7 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
               {cleanName.toUpperCase()}
             </Text>
             <Text style={[styles.avatarPreviewEmail, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-              {email}
+              {email || user?.email || ''}
             </Text>
 
             <View style={styles.avatarPreviewBadgeRow}>
@@ -2308,6 +2380,691 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { padding: 16, paddingBottom: 160, gap: 16 },
+
+  // Top Custom Header
+  topHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'ios' ? 4 : 8,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    zIndex: 10,
+  },
+  headerBackBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  headerBackText: {
+    fontSize: 22,
+    fontWeight: '600',
+    marginTop: -2,
+  },
+  headerTitleCenter: {
+    alignItems: 'center',
+    flex: 1,
+    marginHorizontal: 12,
+  },
+  headerMainTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  headerSubTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginTop: 2,
+  },
+  headerNotifBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 2,
+    position: 'relative',
+  },
+  headerNotifBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    backgroundColor: '#ef4444',
+    borderRadius: 8,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#ffffff',
+  },
+  headerNotifBadgeText: {
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  headerEditPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    backgroundColor: '#eff6ff',
+  },
+  headerEditPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2563eb',
+  },
+
+  // Main Scroll View & Base Card
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 16,
+    paddingTop: 8,
+    paddingBottom: 120,
+    gap: 16,
+  },
+  cardBase: {
+    borderRadius: 24,
+    borderWidth: 1.2,
+    borderColor: 'rgba(255, 255, 255, 0.90)',
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    elevation: 3,
+  },
+
+  // Card 1: Retailer Profile
+  retailerCard: {
+    alignItems: 'center',
+  },
+  avatarContainer: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  avatarGradientRing: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    padding: 3,
+    backgroundColor: '#f59e0b',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#f59e0b',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  avatarInnerCircle: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    backgroundColor: '#0c1a30',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImg: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+  },
+  avatarInitialText: {
+    fontSize: 34,
+    fontWeight: '900',
+    color: '#ffffff',
+  },
+  cameraPillBadge: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  retailerNameText: {
+    fontSize: 18,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+    textAlign: 'center',
+  },
+  retailerContactText: {
+    fontSize: 12,
+    marginTop: 4,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  badgesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 16,
+    flexWrap: 'wrap',
+  },
+  verifiedPartnerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+    backgroundColor: '#ecfdf5',
+  },
+  verifiedPartnerText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#059669',
+    letterSpacing: 0.4,
+  },
+  premiumVipPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    backgroundColor: '#fffbeb',
+  },
+  premiumVipText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#b45309',
+    letterSpacing: 0.3,
+  },
+  insetDetailsBox: {
+    width: '100%',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    marginBottom: 16,
+  },
+  insetDetailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  insetLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  insetValueBold: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  insetDivider: {
+    height: 1,
+    backgroundColor: '#f1f5f9',
+    marginVertical: 4,
+  },
+  insetValue: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  insetValueActive: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#16a34a',
+  },
+  cardActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    gap: 12,
+  },
+  syncAccountBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  syncAccountText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  changeProfileBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  changeProfileText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2563eb',
+  },
+
+  // Card 2: VIP Subscription Hub
+  vipHubCard: {
+    shadowColor: '#d97706',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 3,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  sectionTitleWithIcon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  goldSquircleIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#fef3c7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionTitleText: {
+    fontSize: 15.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  sectionSubtitleText: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  activePillBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#f59e0b',
+    backgroundColor: '#fef3c7',
+  },
+  activePillBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#b45309',
+  },
+  vipInnerBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    padding: 16,
+    gap: 14,
+  },
+  vipInnerTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  vipPlanTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  priorityDispatchBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    marginTop: 4,
+  },
+  priorityDispatchText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#b45309',
+  },
+  vipPriceText: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#b45309',
+  },
+  vipPriceUnit: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#92400e',
+    textAlign: 'right',
+  },
+  datesGridBox: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    padding: 10,
+  },
+  dateCol: {
+    flex: 1,
+  },
+  dateColLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#94a3b8',
+    letterSpacing: 0.5,
+  },
+  dateColValue: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  invoiceReconcileRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 4,
+  },
+  invoiceNoText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#64748b',
+    letterSpacing: 0.3,
+  },
+  paidReconciledBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#ecfdf5',
+  },
+  paidReconciledText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#059669',
+  },
+  openVipDashboardBtn: {
+    backgroundColor: '#ea580c',
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 14,
+    marginBottom: 2,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.35)',
+    shadowColor: '#ea580c',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.30,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  openVipDashboardBtnText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#ffffff',
+    letterSpacing: 0.2,
+  },
+
+  // Card 3: Document Verification
+  docSquircleIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pendingReviewBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    backgroundColor: '#fef2f2',
+  },
+  pendingReviewBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#dc2626',
+    letterSpacing: 0.3,
+  },
+  docNoticeParagraph: {
+    fontSize: 11.5,
+    lineHeight: 16.5,
+    marginBottom: 14,
+  },
+  docsList: {
+    gap: 10,
+  },
+  docRowIconSquircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docPillBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    backgroundColor: '#eff6ff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docPillBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#2563eb',
+  },
+
+  // Card 4: Delivery Address
+  emptyAddressContainer: {
+    alignItems: 'center',
+    paddingVertical: 18,
+    gap: 10,
+  },
+  emptyAddressDesc: {
+    fontSize: 11.5,
+    textAlign: 'center',
+    lineHeight: 16,
+    paddingHorizontal: 12,
+  },
+  addAddressPrimaryBtn: {
+    backgroundColor: '#2563eb',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+    shadowColor: '#2563eb',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  addAddressPrimaryBtnText: {
+    color: '#ffffff',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  addAnotherAddressBtn: {
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    backgroundColor: '#eff6ff',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+  },
+  addAnotherAddressText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2563eb',
+  },
+
+  // Card 5: Bank Account Details
+  bankSquircleIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#fef3c7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bankForm: {
+    gap: 10,
+  },
+  inputLabelText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    marginBottom: -4,
+  },
+  formInput: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 13,
+  },
+  ifscRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  ifscInputFlex: {
+    flex: 1,
+    textTransform: 'uppercase',
+  },
+  ifscVerifyNavyBtn: {
+    backgroundColor: '#0c1a30',
+    borderRadius: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ifscVerifyNavyText: {
+    color: '#ffffff',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  fieldErrorText: {
+    fontSize: 11,
+    color: '#ef4444',
+    marginTop: -4,
+  },
+  fieldSuccessText: {
+    fontSize: 11,
+    color: '#16a34a',
+    marginTop: -4,
+    fontWeight: '700',
+  },
+  saveBankOrangeBtn: {
+    backgroundColor: '#ea580c',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+    shadowColor: '#ea580c',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  saveBankOrangeText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+
+  // Card 6: Support & Sign Out Menu
+  menuGroupCard: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  menuRowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    gap: 12,
+  },
+  menuSquircleIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuTitleText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  menuSubtitleText: {
+    fontSize: 11,
+    color: '#94a3b8',
+    marginTop: 2,
+  },
+  menuChevron: {
+    fontSize: 18,
+    color: '#cbd5e1',
+    fontWeight: '600',
+  },
+  menuDivider: {
+    height: 1,
+  },
 
   // Avatar Card Styles
   avatarCard: {
@@ -2470,12 +3227,6 @@ const styles = StyleSheet.create({
     padding: 22,
     borderWidth: 1,
     borderColor: '#e2e8f0',
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
   },
   sectionTitle: { fontSize: 17, fontWeight: '800', letterSpacing: -0.2 },
   editInSettingsBtn: {

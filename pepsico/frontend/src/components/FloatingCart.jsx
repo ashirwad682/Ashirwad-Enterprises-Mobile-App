@@ -11,6 +11,16 @@ export default function FloatingCart() {
   const isMobile = useMediaQuery('(max-width: 640px)')
   const isTablet = useMediaQuery('(max-width: 1024px)')
   const [isHovered, setIsHovered] = useState(false)
+  const [isChatOpen, setIsChatOpen] = useState(() => Boolean(typeof window !== 'undefined' && window.__ashirwadChatOpen))
+
+  // Seamlessly hide floating cart whenever chatbot window is open so they never overlap
+  React.useEffect(() => {
+    const handleChatToggle = (e) => {
+      setIsChatOpen(Boolean(e.detail?.isOpen))
+    }
+    window.addEventListener('ashirwad-chatbot-toggle', handleChatToggle)
+    return () => window.removeEventListener('ashirwad-chatbot-toggle', handleChatToggle)
+  }, [])
 
   const cartPath = '/dashboard/cart'
   const checkoutPath = '/dashboard/checkout'
@@ -36,25 +46,47 @@ export default function FloatingCart() {
     '/register',
     '/admin',
     '/delivery-login',
-    '/warehouse-login'
+    '/warehouse-login',
+    '/manager-login'
   ]
+
+  // Strictly hide on landing page, root, and public marketing routes
+  if (
+    location.pathname === '/' ||
+    location.pathname === '' ||
+    location.pathname.startsWith('/about') ||
+    location.pathname.startsWith('/contact') ||
+    location.pathname.startsWith('/privacy') ||
+    location.pathname.startsWith('/terms') ||
+    location.pathname.startsWith('/shipping') ||
+    location.pathname.startsWith('/return') ||
+    location.pathname.startsWith('/refund') ||
+    location.pathname.startsWith('/support') ||
+    location.pathname.startsWith('/promotions') ||
+    location.pathname.startsWith('/promotion')
+  ) {
+    return null
+  }
 
   const isHiddenRoute = hiddenRoutes.some(route => location.pathname.startsWith(route))
   if (isHiddenRoute) {
     return null
   }
 
-  // Active shopping pages
+  // Active shopping pages (only inside customer dashboard)
   const isShoppingRoute = 
     location.pathname === '/dashboard/products' || 
     location.pathname === '/dashboard/home' || 
     location.pathname === '/dashboard' || 
     location.pathname === '/dashboard/' ||
-    location.pathname === '/' ||
-    location.pathname === '/products' ||
     location.pathname.startsWith('/dashboard/products')
 
   if (!isShoppingRoute) {
+    return null
+  }
+
+  // Gracefully hide when AI Chatbot modal is open so it never gets obscured
+  if (isChatOpen) {
     return null
   }
 
@@ -79,8 +111,8 @@ export default function FloatingCart() {
     <div
       style={{
         position: 'fixed',
-        bottom: isMobile ? 16 : 24,
-        right: isMobile ? 72 : (isTablet ? 82 : 90),
+        bottom: isMobile ? 14 : 20,
+        right: isMobile ? 74 : 86,
         zIndex: 99990,
         display: 'flex',
         flexDirection: 'column',
@@ -92,28 +124,57 @@ export default function FloatingCart() {
       onMouseLeave={() => !isMobile && setIsHovered(false)}
     >
       <style>{`
-        @keyframes orbBreathGlow {
-          0%, 100% {
-            box-shadow: 0 6px 20px -2px rgba(255, 103, 31, 0.38), 0 2px 8px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.95);
-          }
-          50% {
-            box-shadow: 0 10px 28px 2px rgba(255, 103, 31, 0.55), 0 4px 14px rgba(15, 23, 42, 0.12), 0 0 0 2.5px rgba(255, 103, 31, 0.4);
-          }
+        @keyframes cartAuraRotate {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
         }
-        @keyframes lightSheenSweep {
-          0% { transform: translateX(-150%) rotate(25deg); }
-          45%, 100% { transform: translateX(200%) rotate(25deg); }
+        @keyframes cartAuraPulse {
+          0%, 100% { transform: scale(0.96); opacity: 0.55; }
+          50% { transform: scale(1.08); opacity: 0.88; }
         }
-        .cart-light-sheen {
+        @keyframes floatingCartLauncher {
+          0%, 100% { transform: translateY(0px); }
+          50% { transform: translateY(-3.5px); }
+        }
+        @keyframes cartLogoSheen {
+          0%, 65% { transform: translateX(-140%) rotate(25deg); opacity: 0; }
+          72% { opacity: 0.85; }
+          82% { transform: translateX(140%) rotate(25deg); opacity: 0.85; }
+          88%, 100% { opacity: 0; }
+        }
+        .cart-aura-ring {
           position: absolute;
-          top: 0;
-          left: 0;
-          width: 45%;
-          height: 100%;
-          background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
-          transform: skewX(-20deg);
-          animation: lightSheenSweep 3.5s infinite ease-in-out;
+          inset: -3.5px;
+          border-radius: 50%;
+          background: conic-gradient(from 0deg, #ff671f, #f97316, #fb923c, #f59e0b, #ea580c, #ff671f);
+          animation: cartAuraRotate 3.8s linear infinite;
+          z-index: 0;
+          opacity: 0.85;
+          filter: blur(2.5px);
+          -webkit-mask: radial-gradient(circle, transparent 65%, black 72%);
+          mask: radial-gradient(circle, transparent 65%, black 72%);
           pointer-events: none;
+        }
+        .cart-aura-ring-glow {
+          position: absolute;
+          inset: -7px;
+          border-radius: 50%;
+          background: radial-gradient(circle, rgba(255, 103, 31, 0.40) 25%, rgba(234, 88, 12, 0.20) 55%, transparent 72%);
+          animation: cartAuraPulse 2.8s ease-in-out infinite;
+          z-index: -1;
+          filter: blur(6px);
+          pointer-events: none;
+        }
+        .cart-sheen-sweep {
+          position: absolute;
+          top: -20%;
+          left: -20%;
+          width: 140%;
+          height: 140%;
+          background: linear-gradient(90deg, transparent 20%, rgba(255, 255, 255, 0.7) 50%, transparent 80%);
+          animation: cartLogoSheen 5.5s ease-in-out infinite;
+          pointer-events: none;
+          z-index: 3;
         }
         .floating-cart-btn {
           cursor: pointer;
@@ -122,9 +183,19 @@ export default function FloatingCart() {
           -webkit-user-select: none;
           touch-action: manipulation;
           -webkit-tap-highlight-color: transparent;
+          background: linear-gradient(135deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 247, 237, 0.55) 50%, rgba(254, 215, 170, 0.38) 100%) !important;
+          backdrop-filter: blur(24px) saturate(200%) !important;
+          -webkit-backdrop-filter: blur(24px) saturate(200%) !important;
+          border: 1.5px solid rgba(255, 255, 255, 0.90) !important;
+          box-shadow: 0 8px 24px -2px rgba(234, 88, 12, 0.28), 0 2px 8px rgba(15, 23, 42, 0.08), inset 0 1.5px 2px rgba(255, 255, 255, 0.95), inset 0 -1.5px 2px rgba(234, 88, 12, 0.15) !important;
+          transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
         }
-        .floating-cart-btn:active {
-          transform: scale(0.94);
+        .floating-cart-btn:hover {
+          background: linear-gradient(135deg, rgba(255, 255, 255, 0.82) 0%, rgba(255, 247, 237, 0.68) 50%, rgba(254, 215, 170, 0.50) 100%) !important;
+          border-color: rgba(255, 255, 255, 1) !important;
+          box-shadow: 0 12px 30px -2px rgba(234, 88, 12, 0.38), 0 4px 12px rgba(15, 23, 42, 0.10), inset 0 1.5px 2px rgba(255, 255, 255, 1), inset 0 -1.5px 2px rgba(234, 88, 12, 0.20) !important;
+        }
+          -webkit-tap-highlight-color: transparent;
         }
       `}</style>
 
@@ -139,12 +210,12 @@ export default function FloatingCart() {
             style={{
               width: 310,
               marginBottom: 10,
-              background: 'rgba(255, 255, 255, 0.97)',
-              backdropFilter: 'blur(24px) saturate(180%)',
-              WebkitBackdropFilter: 'blur(24px) saturate(180%)',
-              border: '1.5px solid rgba(255, 103, 31, 0.38)',
+              background: 'rgba(255, 255, 255, 0.88)',
+              backdropFilter: 'blur(28px) saturate(200%)',
+              WebkitBackdropFilter: 'blur(28px) saturate(200%)',
+              border: '1.5px solid rgba(254, 215, 170, 0.90)',
               borderRadius: 20,
-              boxShadow: '0 20px 48px -8px rgba(15, 23, 42, 0.16), 0 8px 24px -4px rgba(255, 103, 31, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.95)',
+              boxShadow: '0 20px 48px -8px rgba(10, 29, 83, 0.14), 0 8px 24px -4px rgba(234, 88, 12, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95)',
               padding: '14px 16px',
               color: '#0f172a',
               overflow: 'hidden',
@@ -269,179 +340,114 @@ export default function FloatingCart() {
         )}
       </AnimatePresence>
 
-      {/* Main Floating Cart Button: Circular Orb -> Smoothly Expands on Hover -> Click to Redirect */}
-      <motion.button
-        type="button"
-        className="floating-cart-btn"
-        layout
-        onClick={handlePillClick}
-        whileHover={{ scale: 1.05, y: -2 }}
-        whileTap={{ scale: 0.94 }}
-        transition={{ type: 'spring', damping: 22, stiffness: 350 }}
+      {/* Main Floating Cart Launcher: Matching Twin Orb with Animated Aura & Glow */}
+      <motion.div
+        whileHover={{ scale: 1.06 }}
+        whileTap={{ scale: 0.93 }}
         style={{
           position: 'relative',
-          borderRadius: 999,
-          background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 248, 240, 0.96) 100%)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-          border: '2px solid #ff671f',
-          height: isMobile ? 48 : 52,
-          minWidth: isMobile ? 48 : 52,
-          padding: (isHovered && !isMobile)
-            ? '0 16px 0 8px'
-            : (isMobile ? '0 7px' : '0 8px'),
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: (isHovered && !isMobile) ? 10 : 0,
-          color: '#0f172a',
-          overflow: 'hidden',
-          animation: 'orbBreathGlow 2.8s infinite ease-in-out',
-          boxSizing: 'border-box',
-          zIndex: 99991,
-          boxShadow: '0 6px 20px -2px rgba(255, 103, 31, 0.38)'
+          width: isMobile ? 44 : 48,
+          height: isMobile ? 44 : 48,
+          pointerEvents: 'auto',
+          animation: 'floatingCartLauncher 3.5s ease-in-out infinite'
         }}
-        aria-label={hasItems ? `Cart with ${totalUnits} units, total ₹${finalTotal}` : 'Open cart'}
       >
-        {/* Light Shimmer Sweep */}
-        <div className="cart-light-sheen" />
+        {/* Soft Ambient Radial Glow */}
+        <div className="cart-aura-ring-glow" />
 
-        {/* Cart Icon Orb Container with Concentric Soft Halo & Animated Badge */}
-        <div 
-          style={{ 
-            position: 'relative', 
-            display: 'flex', 
-            alignItems: 'center', 
+        {/* Animated Conic Spectrum Ring */}
+        <div className="cart-aura-ring" />
+
+        <button
+          type="button"
+          className="floating-cart-btn"
+          onClick={handlePillClick}
+          aria-label={hasItems ? `Cart with ${totalUnits} units, total ₹${finalTotal}` : 'Open wholesale cart'}
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            width: '100%',
+            height: '100%',
+            borderRadius: '50%',
+            background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 247, 237, 0.55) 50%, rgba(254, 215, 170, 0.38) 100%)',
+            backdropFilter: 'blur(24px) saturate(200%)',
+            WebkitBackdropFilter: 'blur(24px) saturate(200%)',
+            border: '1.5px solid rgba(255, 255, 255, 0.90)',
+            boxShadow: '0 8px 24px -2px rgba(234, 88, 12, 0.28), 0 2px 8px rgba(15, 23, 42, 0.08), inset 0 1.5px 2px rgba(255, 255, 255, 0.95), inset 0 -1.5px 2px rgba(234, 88, 12, 0.15)',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
             justifyContent: 'center',
-            flexShrink: 0
+            outline: 'none',
+            overflow: 'hidden',
+            padding: 0
           }}
         >
-          {/* Concentric Halo Background */}
+          {/* Light Sheen Sweep Overlay */}
+          <div className="cart-sheen-sweep" />
+
+          {/* Saffron Wholesale Shopping Bag SVG Icon */}
           <div
             style={{
-              background: 'linear-gradient(135deg, rgba(255, 103, 31, 0.16) 0%, rgba(255, 103, 31, 0.08) 100%)',
-              borderRadius: '50%',
-              width: isMobile ? 34 : 36,
-              height: isMobile ? 34 : 36,
+              width: '100%',
+              height: '100%',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              border: '1.5px solid rgba(255, 103, 31, 0.45)',
-              boxShadow: 'inset 0 0 0 2px rgba(255, 103, 31, 0.1), 0 2px 6px rgba(255, 103, 31, 0.15)'
+              background: 'transparent',
+              borderRadius: '50%',
+              padding: 2,
+              position: 'relative',
+              zIndex: 2
             }}
           >
-            {/* Clean Saffron Shopping Bag Icon */}
-            <svg width={isMobile ? 18 : 20} height={isMobile ? 18 : 20} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <svg
+              width={isMobile ? 20 : 22}
+              height={isMobile ? 20 : 22}
+              viewBox="0 0 24 24"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              style={{ filter: 'drop-shadow(0 1.5px 2px rgba(234, 88, 12, 0.25))' }}
+            >
               <path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4H6z" stroke="#ea580c" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"/>
               <path d="M3 6h18" stroke="#ea580c" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"/>
               <path d="M16 10a4 4 0 01-8 0" stroke="#ea580c" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </div>
+        </button>
 
-          {/* Dynamic Counter Badge with Spring Pop Physics */}
-          {hasItems && (
-            <motion.div
-              key={`badge-${totalUnits}`}
-              initial={{ scale: 1.35, rotate: -10 }}
-              animate={{ scale: 1, rotate: 0 }}
-              transition={{ type: 'spring', damping: 12, stiffness: 400 }}
-              style={{
-                position: 'absolute',
-                top: -5,
-                right: -6,
-                background: 'linear-gradient(135deg, #ff671f 0%, #ea580c 100%)',
-                color: '#ffffff',
-                borderRadius: 999,
-                minWidth: 19,
-                height: 19,
-                padding: '0 4.5px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 9.5,
-                fontWeight: 900,
-                border: '2px solid #ffffff',
-                boxShadow: '0 2px 6px rgba(234, 88, 12, 0.5)'
-              }}
-            >
-              {totalUnits}
-            </motion.div>
-          )}
-        </div>
-
-        {/* Smooth Unfolding Content on Hover (Desktop) */}
-        <AnimatePresence>
-          {isHovered && !isMobile && (
-            <motion.div
-              key="cart-expanded-content"
-              initial={{ opacity: 0, width: 0 }}
-              animate={{ opacity: 1, width: 'auto' }}
-              exit={{ opacity: 0, width: 0 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                overflow: 'hidden',
-                whiteSpace: 'nowrap'
-              }}
-            >
-              {/* Cart Pricing & Info */}
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 0.5,
-                  whiteSpace: 'nowrap',
-                  justifyContent: 'center',
-                  textAlign: 'left'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span style={{ fontSize: 9.5, color: '#ea580c', fontWeight: 800, letterSpacing: '0.6px', textTransform: 'uppercase', lineHeight: 1 }}>
-                    CART
-                  </span>
-                  {hasItems && totalSavings > 0 && (
-                    <span style={{ fontSize: 8, background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', padding: '1px 4px', borderRadius: 4, fontWeight: 900, lineHeight: 1 }}>
-                      SAVE ₹{totalSavings}
-                    </span>
-                  )}
-                </div>
-                <motion.span
-                  key={`total-${finalTotal}`}
-                  initial={{ opacity: 0.7, y: -2 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  style={{ fontSize: 15, fontWeight: 900, color: '#0f172a', letterSpacing: '-0.2px', lineHeight: 1.1 }}
-                >
-                  {hasItems ? `₹${finalTotal.toLocaleString('en-IN', { maximumFractionDigits: 0 })}` : 'View Cart'}
-                </motion.span>
-              </div>
-
-              {/* Action Arrow Icon */}
-              <motion.div
-                animate={{ x: 2 }}
-                transition={{ duration: 0.15, ease: 'easeOut' }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: 26,
-                  height: 26,
-                  borderRadius: '50%',
-                  background: 'rgba(255, 103, 31, 0.12)',
-                  border: '1px solid rgba(255, 103, 31, 0.35)',
-                  color: '#ea580c',
-                  fontSize: 12,
-                  fontWeight: 900,
-                  marginLeft: 1
-                }}
-              >
-                ➔
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </motion.button>
+        {/* Dynamic Counter Badge with Spring Pop Physics */}
+        {hasItems && (
+          <motion.div
+            key={`badge-${totalUnits}`}
+            initial={{ scale: 1.35, rotate: -10 }}
+            animate={{ scale: 1, rotate: 0 }}
+            transition={{ type: 'spring', damping: 12, stiffness: 400 }}
+            style={{
+              position: 'absolute',
+              top: -2,
+              right: -2,
+              zIndex: 3,
+              background: 'linear-gradient(135deg, #ff671f 0%, #ea580c 100%)',
+              color: '#ffffff',
+              borderRadius: 999,
+              minWidth: 19,
+              height: 19,
+              padding: '0 4.5px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 10,
+              fontWeight: 900,
+              border: '2px solid #ffffff',
+              boxShadow: '0 2px 8px rgba(234, 88, 12, 0.45)',
+              pointerEvents: 'none'
+            }}
+          >
+            {totalUnits}
+          </motion.div>
+        )}
+      </motion.div>
     </div>
   )
 }

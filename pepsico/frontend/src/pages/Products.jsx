@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
-import { fetchProducts, fetchProductSlabs, fetchAllSlabs, getCachedDataSync, fetchOffers, fetchBrands } from '../api/client'
+import { fetchProducts, fetchProductSlabs, fetchAllSlabs, getCachedDataSync, fetchOffers } from '../api/client'
 import { useCart } from '../context/CartContext'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useMediaQuery } from '../lib/useMediaQuery'
@@ -9,7 +9,7 @@ import { parsePremiumStatus, fetchUserPremiumStatus } from '../lib/premiumUtils'
 import Ashirwad3DLoader from '../components/Ashirwad3DLoader'
 
 const rawBase = (import.meta.env.VITE_API_BASE || '').trim();
-const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : 'http://localhost:5001';
+const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : (import.meta.env.PROD ? '' : 'http://localhost:5001');
 
 import {
   BRAND_MATCHERS,
@@ -122,17 +122,9 @@ function getBrandStyles(brandName = '') {
   if (key.includes('pepsi')) return { bg: '#e0f2fe', text: '#0369a1' }
   if (key.includes('dew')) return { bg: '#f0fdf4', text: '#15803d' }
   if (key.includes('lay')) return { bg: '#fffbeb', text: '#b45309' }
-  if (key.includes('kurkure')) return { bg: '#fff7ed', text: '#ea580c' }
-  if (key.includes('doritos')) return { bg: '#fef2f2', text: '#dc2626' }
-  if (key.includes('cheetos')) return { bg: '#fffbeb', text: '#d97706' }
   if (key.includes('sting')) return { bg: '#fef2f2', text: '#b91c1c' }
-  if (key.includes('uncle') || key.includes('chipp')) return { bg: '#fffbeb', text: '#b45309' }
   if (key.includes('gatorade')) return { bg: '#fff7ed', text: '#c2410c' }
   if (key.includes('aquafina')) return { bg: '#ecfeff', text: '#0891b2' }
-  if (key.includes('7up')) return { bg: '#f0fdf4', text: '#16a34a' }
-  if (key.includes('mirinda')) return { bg: '#fff7ed', text: '#ea580c' }
-  if (key.includes('tropicana')) return { bg: '#fefce8', text: '#ca8a04' }
-  if (key.includes('quaker')) return { bg: '#f5f3ff', text: '#7c3aed' }
   return { bg: '#f1f5f9', text: '#475569' }
 }
 
@@ -436,12 +428,12 @@ function ProductCardImageSlider({
   const total = images.length
   const hasMultiple = total > 1
 
-  // Auto-motion / auto-slide feature ("auto moto")
+  // Auto-slide on hover/interaction only to eliminate CPU churn and preserve battery
   useEffect(() => {
-    if (!hasMultiple || isHovered) return
+    if (!hasMultiple || !isHovered) return
     const timer = setInterval(() => {
       setActiveIdx((prev) => (prev + 1) % total)
-    }, 2800)
+    }, 1800)
     return () => clearInterval(timer)
   }, [hasMultiple, isHovered, total])
 
@@ -796,76 +788,8 @@ const FESTIVE = {
   accentSoft: '#fff1dd'
 }
 
-export function getBrandLogoSrc(brand) {
-  if (!brand) return ''
-  if (brand.logo_data_url) return brand.logo_data_url
-  if (brand.logo_url) {
-    if (brand.logo_url.startsWith('http') || brand.logo_url.startsWith('data:')) {
-      return brand.logo_url
-    }
-    return `${API_BASE}${brand.logo_url}`
-  }
-  return ''
-}
-
-export function BrandLogoDisplay({ brand, size = 64, style = {}, imgStyle = {} }) {
-  const [src, setSrc] = useState(() => getBrandLogoSrc(brand))
-  const [hasError, setHasError] = useState(false)
-
-  useEffect(() => {
-    setSrc(getBrandLogoSrc(brand))
-    setHasError(false)
-  }, [brand?.id, brand?.logo_data_url, brand?.logo_url])
-
-  const handleError = () => {
-    if (!hasError && brand?.logo_data_url && src !== brand.logo_data_url) {
-      setSrc(brand.logo_data_url)
-    } else if (!hasError && brand?.logo_url && !src.startsWith('http')) {
-      setSrc(`${API_BASE}${brand.logo_url}`)
-    } else {
-      setHasError(true)
-    }
-  }
-
-  if (hasError || !src) {
-    return (
-      <div
-        style={{
-          width: size,
-          height: size,
-          borderRadius: 16,
-          background: brand?.color ? `${brand.color}15` : '#f1f5f9',
-          color: brand?.color || '#0a1d53',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontWeight: 800,
-          fontSize: Math.max(12, Math.floor(size / 3)),
-          ...style
-        }}
-      >
-        {brand?.name?.slice(0, 3)?.toUpperCase() || 'LOGO'}
-      </div>
-    )
-  }
-
-  return (
-    <img
-      src={src}
-      alt={brand?.name || 'Brand Logo'}
-      onError={handleError}
-      loading="lazy"
-      style={{
-        maxWidth: '100%',
-        maxHeight: '100%',
-        objectFit: 'contain',
-        ...imgStyle
-      }}
-    />
-  )
-}
-
 export default function Prorducts() {
+  const cachedProducts = getCachedDataSync('products')
   const [premiumInfo, setPremiumInfo] = useState({ isPremium: false, remainingDeliveries: 5, membershipId: null, renewalDate: new Date(), estimatedSavings: 0 })
   const [offers, setOffers] = useState([])
   const [showPremiumBanner, setShowPremiumBanner] = useState(true)
@@ -882,74 +806,28 @@ export default function Prorducts() {
     }
     loadOffers()
   }, [premiumInfo.isPremium])
+  const cachedSlabsMap = useMemo(() => {
+    if (!cachedProducts) return {}
+    const map = {}
+    const now = new Date()
+    for (const p of cachedProducts) {
+      const slabData = getCachedDataSync(`slabs_${p.id}`)
+      if (slabData) {
+        // Only include active, non-expired slabs
+        map[p.id] = slabData.filter((slab) => {
+          if (!slab.end_date) return true
+          return new Date(slab.end_date) >= now
+        })
+      }
+    }
+    return map
+  }, [cachedProducts])
 
   const [searchParams, setSearchParams] = useSearchParams()
-  const urlBrand = searchParams.get('brand') || ''
   const urlSearch = searchParams.get('search') || ''
 
-  // Brands portfolio state (fetched dynamically from database via /api/brands / app_settings)
-  const cachedBrands = getCachedDataSync('brand_catalog')
-  const [brands, setBrands] = useState(Array.isArray(cachedBrands) ? cachedBrands : [])
-  const [brandsLoading, setBrandsLoading] = useState(!cachedBrands || cachedBrands.length === 0)
-  const [selectedBrand, setSelectedBrand] = useState(null)
-  const [brandCategoryFilter, setBrandCategoryFilter] = useState('all')
-  const [brandSearchQuery, setBrandSearchQuery] = useState('')
-
-  // Load brands dynamically on mount
-  useEffect(() => {
-    let isMounted = true
-    async function loadBrandsList() {
-      try {
-        setBrandsLoading(true)
-        const data = await fetchBrands()
-        if (isMounted && Array.isArray(data)) {
-          setBrands(data)
-        }
-      } catch (err) {
-        console.warn('Failed to load brands:', err)
-      } finally {
-        if (isMounted) setBrandsLoading(false)
-      }
-    }
-    loadBrandsList()
-    return () => { isMounted = false }
-  }, [])
-
-  // Sync selectedBrand with URL query param '?brand='
-  useEffect(() => {
-    if (!brands || brands.length === 0) return
-    if (urlBrand) {
-      const matched = brands.find(b =>
-        (b.slug && b.slug.toLowerCase() === urlBrand.toLowerCase()) ||
-        (b.id && b.id.toLowerCase() === urlBrand.toLowerCase()) ||
-        (b.name && b.name.toLowerCase() === urlBrand.toLowerCase())
-      )
-      if (matched) {
-        setSelectedBrand(matched)
-      } else {
-        setSelectedBrand({ id: urlBrand, name: urlBrand, slug: urlBrand, category: 'Portfolio', product_count: 0 })
-      }
-    } else {
-      setSelectedBrand(null)
-    }
-  }, [urlBrand, brands])
-
-  const filteredBrands = useMemo(() => {
-    return brands.filter(b => {
-      const matchesCat = brandCategoryFilter === 'all' ||
-        (b.category && b.category.toLowerCase() === brandCategoryFilter.toLowerCase())
-      const q = brandSearchQuery.trim().toLowerCase()
-      const matchesSearch = !q ||
-        (b.name && b.name.toLowerCase().includes(q)) ||
-        (b.tagline && b.tagline.toLowerCase().includes(q)) ||
-        (b.category && b.category.toLowerCase().includes(q))
-      return matchesCat && matchesSearch
-    })
-  }, [brands, brandCategoryFilter, brandSearchQuery])
-
-  // Products are hidden initially until a brand is selected!
-  const [products, setProducts] = useState([])
-  const [loading, setLoading] = useState(false)
+  const [products, setProducts] = useState(cachedProducts || [])
+  const [loading, setLoading] = useState(!cachedProducts)
   const [error, setError] = useState(null)
   const [searchQuery, setSearchQuery] = useState(urlSearch)
 
@@ -962,8 +840,8 @@ export default function Prorducts() {
   const [sortBy, setSortBy] = useState('popularity')
   const rotationSeed = useMemo(() => getCatalogRotationSeed(), [])
   const [viewMode, setViewMode] = useState('grid')
-  const [lastUpdated, setLastUpdated] = useState(null)
-  const [productSlabs, setProductSlabs] = useState({}) // { [productId]: [slabs] }
+  const [lastUpdated, setLastUpdated] = useState(cachedProducts ? new Date() : null)
+  const [productSlabs, setProductSlabs] = useState(cachedSlabsMap) // { [productId]: [slabs] }
   const [selectedCategory, setSelectedCategory] = useState('all')
 
   const handleNotifyMe = async (productId) => {
@@ -1067,28 +945,21 @@ export default function Prorducts() {
   const [selectedProduct, setSelectedProduct] = useState(null)
   const [imageLoadErrors, setImageLoadErrors] = useState({})
 
-  const loadProducts = async (force = false, brandToLoad = selectedBrand) => {
-    if (!brandToLoad) {
-      setProducts([])
-      setLoading(false)
-      return
-    }
-
+  const loadProducts = async (force = false) => {
     try {
       if (force || products.length === 0) {
         setLoading(true)
       }
       setError(null)
-      const brandKey = brandToLoad.slug || brandToLoad.id || brandToLoad.name
-      const data = await fetchProducts({ forceRefresh: force, brand: brandKey })
-      if (!Array.isArray(data)) {
-        throw new Error('No products available for this brand.')
+      const data = await fetchProducts({ forceRefresh: force })
+      if (!Array.isArray(data) || data.length === 0) {
+        throw new Error('No products available at the moment.')
       }
       setProducts(data)
       setError(null)
       setLastUpdated(new Date())
 
-      // Fetch slabs in a single bulk round-trip
+      // Fetch slabs in a single bulk round-trip instead of 35 waterfall requests
       const now = new Date()
       let allSlabs = []
       try {
@@ -1117,38 +988,8 @@ export default function Prorducts() {
     }
   }
 
-  // Load products when selectedBrand changes
   useEffect(() => {
-    if (selectedBrand) {
-      loadProducts(false, selectedBrand)
-    } else {
-      setProducts([])
-      setLoading(false)
-    }
-  }, [selectedBrand])
-
-  const handleSelectBrand = (brand) => {
-    setSelectedBrand(brand)
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev)
-      next.set('brand', brand.slug || brand.id)
-      return next
-    })
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  const handleReturnToBrands = () => {
-    setSelectedBrand(null)
-    setProducts([])
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev)
-      next.delete('brand')
-      return next
-    })
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  useEffect(() => {
+    loadProducts()
     async function loadPremiumData() {
       try {
         let userProfile = null
@@ -1175,14 +1016,13 @@ export default function Prorducts() {
     }
     loadPremiumData()
 
-    // Silent stock refresh every 3 seconds for active brand
+    // Silent stock refresh every 2 seconds — updates stock counts without loading spinner
     const stockRefreshInterval = setInterval(async () => {
-      if (!selectedBrand) return
       try {
-        const brandKey = selectedBrand.slug || selectedBrand.id || selectedBrand.name
-        const freshData = await fetchProducts({ forceRefresh: true, brand: brandKey })
+        const freshData = await fetchProducts({ forceRefresh: true })
         if (Array.isArray(freshData) && freshData.length > 0) {
           setProducts(prev => {
+            // Only update if stock actually changed to avoid unnecessary re-renders
             let changed = false
             const updated = prev.map(p => {
               const fresh = freshData.find(f => f.id === p.id)
@@ -1192,6 +1032,7 @@ export default function Prorducts() {
               }
               return p
             })
+            // Add any new products that weren't in the previous list
             for (const fresh of freshData) {
               if (!prev.find(p => p.id === fresh.id)) {
                 changed = true
@@ -1204,18 +1045,21 @@ export default function Prorducts() {
       } catch {
         // Silent fail — don't disrupt user experience
       }
-    }, 3000)
+    }, 2000)
 
     return () => clearInterval(stockRefreshInterval)
-  }, [selectedBrand])
+  }, [])
 
   // Refresh products when returning from checkout or cart changes
   useEffect(() => {
     const cartItemCount = Object.keys(state.items).length
-    if (cartItemCount === 0 && lastUpdated && selectedBrand) {
+    // If cart was cleared (order placed), reload products to get updated stock
+    if (cartItemCount === 0 && lastUpdated) {
       const timeSinceLastUpdate = Date.now() - lastUpdated.getTime()
+      // Only auto-refresh if it's been a bit since last update (prevent rapid refreshes)
       if (timeSinceLastUpdate > 2000) {
-        loadProducts(true, selectedBrand)
+        console.log('Cart cleared, refreshing product stock...')
+        loadProducts()
         const raw = localStorage.getItem('user_profile')
         if (raw) {
           fetchUserPremiumStatus(JSON.parse(raw), supabase).then(res => {
@@ -1224,7 +1068,7 @@ export default function Prorducts() {
         }
       }
     }
-  }, [state.items, lastUpdated, selectedBrand])
+  }, [state.items, lastUpdated])
 
   const getProductMembershipPrice = (product) => {
     if (!premiumInfo.isPremium) return null;
@@ -1280,15 +1124,17 @@ export default function Prorducts() {
   }, [processedGroups])
 
   const filteredGroups = useMemo(() => {
+    const lowerQuery = (searchQuery || '').trim().toLowerCase()
     return processedGroups
       .filter((group) => {
         const product = group.activeVariant
         const name = product.name || ''
         const category = product.category || ''
         const brand = deriveBrand(name)
-        const matchesSearch = name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          brand.toLowerCase().includes(searchQuery.toLowerCase())
+        const matchesSearch = !lowerQuery ||
+          name.toLowerCase().includes(lowerQuery) ||
+          category.toLowerCase().includes(lowerQuery) ||
+          brand.toLowerCase().includes(lowerQuery)
         const stock = Number(product.stock || 0)
 
         const meta = parseProductMetadata(product.description)
@@ -1362,7 +1208,7 @@ export default function Prorducts() {
     selectedCategory !== 'all' ? { key: 'category', label: `Category: ${selectedCategory}`, onClear: () => setSelectedCategory('all') } : null
   ].filter(Boolean)
 
-  if (selectedBrand && error && products.length === 0) {
+  if (error && products.length === 0) {
     return (
       <div style={{
         maxWidth: 520,
@@ -1392,58 +1238,42 @@ export default function Prorducts() {
           ⚠️
         </div>
         <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: 0 }}>
-          Unable to Load {selectedBrand.name} Products
+          Unable to Load Products
         </h3>
         <p style={{ fontSize: 14, color: '#64748b', margin: 0, lineHeight: 1.5, maxWidth: 380 }}>
           {error}
         </p>
-        <div style={{ display: 'flex', gap: 10, marginTop: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-          <button
-            onClick={() => loadProducts(true, selectedBrand)}
-            style={{
-              padding: '12px 24px',
-              borderRadius: 12,
-              border: 'none',
-              background: 'linear-gradient(135deg, #f97316, #ea580c)',
-              color: '#fff',
-              fontSize: 14,
-              fontWeight: 700,
-              cursor: 'pointer',
-              boxShadow: '0 4px 14px rgba(249, 115, 22, 0.35)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8
-            }}
-          >
-            ↻ Retry Loading
-          </button>
-          <button
-            onClick={handleReturnToBrands}
-            style={{
-              padding: '12px 24px',
-              borderRadius: 12,
-              border: '1px solid #cbd5e1',
-              background: '#fff',
-              color: '#334155',
-              fontSize: 14,
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
-          >
-            ← Return to All Brands
-          </button>
-        </div>
+        <button
+          onClick={() => loadProducts(true)}
+          style={{
+            marginTop: 8,
+            padding: '12px 28px',
+            borderRadius: 12,
+            border: 'none',
+            background: 'linear-gradient(135deg, #f97316, #ea580c)',
+            color: '#fff',
+            fontSize: 14,
+            fontWeight: 700,
+            cursor: 'pointer',
+            boxShadow: '0 4px 14px rgba(249, 115, 22, 0.35)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8
+          }}
+        >
+          ↻ Retry Loading
+        </button>
       </div>
     )
   }
 
-  if (selectedBrand && loading && products.length === 0) {
+  if (loading && products.length === 0) {
     return (
       <div style={{ minHeight: '65vh', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%' }}>
         <Ashirwad3DLoader 
-          message={`Loading ${selectedBrand.name} products catalog…`} 
+          message="Loading PepsiCo products catalog…" 
           subMessage="AUTHORIZED DISTRIBUTOR PARTNER"
-          delayMs={80} 
+          delayMs={120} 
         />
       </div>
     )
@@ -1455,7 +1285,7 @@ export default function Prorducts() {
       {/* Product Detail Modal */}
       {selectedProduct && (
         <div style={{
-          position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isCompact ? 10 : 16
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isCompact ? 10 : 16
         }} onClick={() => setSelectedProduct(null)}>
           <div style={{
             background: '#fff',
@@ -1803,586 +1633,79 @@ export default function Prorducts() {
         </div>
       )}
 
-      {!selectedBrand ? (
-        <div style={{ display: 'grid', gap: 24 }}>
-          {/* Hero Header */}
-          <motion.section
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
-            style={{
-              background: 'linear-gradient(135deg, #0a1d53 0%, #034694 50%, #002244 100%)',
-              borderRadius: 24,
-              padding: isMobile ? '28px 20px' : '36px 40px',
-              color: '#ffffff',
-              position: 'relative',
-              overflow: 'hidden',
-              boxShadow: '0 20px 40px rgba(10, 29, 83, 0.15)',
-              border: '1px solid rgba(255, 255, 255, 0.1)'
-            }}
-          >
-            <div style={{ position: 'relative', zIndex: 2, maxWidth: 740 }}>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 12px', borderRadius: 20, background: 'rgba(255, 255, 255, 0.15)', backdropFilter: 'blur(10px)', marginBottom: 14 }}>
-                <span style={{ fontSize: 13 }}>⭐</span>
-                <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.6px', textTransform: 'uppercase', color: '#ffedd5' }}>
-                  Authorized PepsiCo Distributor
-                </span>
-              </div>
-              <h1 style={{ fontSize: isMobile ? 26 : 34, fontWeight: 900, margin: '0 0 10px', letterSpacing: '-0.02em', lineHeight: 1.15 }}>
-                Select a Brand to Explore Products
-              </h1>
-              <p style={{ margin: 0, fontSize: isMobile ? 13 : 15, color: '#e2e8f0', lineHeight: 1.6, maxWidth: 620 }}>
-                Choose from our authorized portfolio of world-class beverages and snacks to view live inventory, bulk slab discounts, and member pricing.
-              </p>
-
-              {/* Feature Highlights Bar */}
-              <div style={{ display: 'flex', gap: isMobile ? 8 : 16, marginTop: 22, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', fontSize: 12, fontWeight: 700 }}>
-                  <span>🏢</span> {brands.length || 12} Official Brands
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', fontSize: 12, fontWeight: 700 }}>
-                  <span>⚡</span> Live Stock & Slabs
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', fontSize: 12, fontWeight: 700 }}>
-                  <span>👑</span> Premium Member Rates
-                </div>
-              </div>
-            </div>
-
-            {/* Decorative background glow */}
-            <div style={{
-              position: 'absolute',
-              top: -40,
-              right: -40,
-              width: 260,
-              height: 260,
-              borderRadius: '50%',
-              background: 'radial-gradient(circle, rgba(240, 100, 28, 0.3) 0%, rgba(240, 100, 28, 0) 70%)',
-              pointerEvents: 'none'
-            }} />
-          </motion.section>
-
-          {/* Brand Category Filter Pills & Search Bar */}
-          <div style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 14,
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            background: '#ffffff',
-            borderRadius: 18,
-            padding: '16px 20px',
-            border: '1px solid #ebd2aa',
-            boxShadow: '0 4px 12px rgba(44, 36, 22, 0.04)'
-          }}>
-            {/* Category Pills */}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              {[
-                { key: 'all', label: 'All Brands', count: brands.length },
-                { key: 'Beverages', label: '🥤 Beverages', count: brands.filter(b => b.category === 'Beverages').length },
-                { key: 'Snacks', label: '🍿 Snacks', count: brands.filter(b => b.category === 'Snacks').length },
-              ].map(tab => {
-                const isActive = brandCategoryFilter === tab.key
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setBrandCategoryFilter(tab.key)}
-                    style={{
-                      padding: '8px 18px',
-                      borderRadius: 20,
-                      border: isActive ? '1px solid #f0641c' : '1px solid #e2e8f0',
-                      background: isActive ? 'linear-gradient(135deg, #f7a938 0%, #f0641c 100%)' : '#fff',
-                      color: isActive ? '#fff' : '#475569',
-                      fontSize: 13,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                      boxShadow: isActive ? '0 4px 10px rgba(240, 100, 28, 0.2)' : 'none'
-                    }}
-                  >
-                    {tab.label} ({tab.count})
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Brand Search Bar */}
-            <div style={{ position: 'relative', minWidth: isMobile ? '100%' : 260 }}>
-              <span style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', fontSize: 14 }}>
-                🔍
-              </span>
-              <input
-                type="text"
-                placeholder="Filter brands..."
-                value={brandSearchQuery}
-                onChange={(e) => setBrandSearchQuery(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px 10px 36px',
-                  borderRadius: 12,
-                  border: '1px solid #ecdcc4',
-                  fontSize: 13,
-                  outline: 'none',
-                  fontFamily: 'inherit',
-                  background: '#fafafa'
-                }}
-                onFocus={(e) => {
-                  e.target.style.borderColor = '#f0641c'
-                  e.target.style.background = '#fff'
-                }}
-                onBlur={(e) => {
-                  e.target.style.borderColor = '#ecdcc4'
-                  e.target.style.background = '#fafafa'
-                }}
-              />
-              {brandSearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setBrandSearchQuery('')}
-                  style={{
-                    position: 'absolute',
-                    right: 10,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    background: 'none',
-                    border: 'none',
-                    color: '#94a3b8',
+      <div style={{ display: 'grid', gap: 20 }}>
+        <section style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 16,
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          background: 'linear-gradient(135deg, #fdfbfa 0%, #faf6f0 100%)',
+          border: '1px solid #ebd2aa',
+          borderRadius: 24,
+          padding: '24px 28px',
+          boxShadow: '0 14px 28px rgba(44, 36, 22, 0.05)'
+        }}>
+          <div style={{ display: 'grid', gap: 6 }}>
+            <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              Products Catalog
+              {premiumInfo.isPremium && (
+                <Link to="/dashboard/premium" style={{ textDecoration: 'none', display: 'inline-flex' }}>
+                  <span style={{
+                    fontSize: 11, fontWeight: 800, color: '#fbbf24', background: '#0a1d53', padding: '3px 8px', borderRadius: 6, textTransform: 'uppercase', letterSpacing: '0.5px',
                     cursor: 'pointer',
-                    fontSize: 16
+                    transition: 'transform 0.2s ease-in-out'
                   }}
-                >
-                  ×
-                </button>
+                  onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.05)'}
+                  onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
+                  >
+                    👑 Premium Partner
+                  </span>
+                </Link>
               )}
-            </div>
+            </h1>
+            <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>
+              {premiumInfo.isPremium ? (
+                <span>Browse exclusive member pricing. <strong style={{ color: '#0a1d53' }}>⚡ {premiumInfo.remainingDeliveries} of 5 Free Express Deliveries Left</strong></span>
+              ) : (
+                "Browse high-quality beverages, snacks, and track bulk order offers in real time."
+              )}
+            </p>
           </div>
 
-          {/* Brand Cards Grid */}
-          {brandsLoading ? (
-            <div style={{ minHeight: '40vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Ashirwad3DLoader
-                message="Loading authorized brands..."
-                subMessage="PEPSICO INDIA PORTFOLIO"
-                delayMs={50}
-              />
-            </div>
-          ) : filteredBrands.length > 0 ? (
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: isMobile ? 'repeat(auto-fill, minmax(260px, 1fr))' : 'repeat(auto-fill, minmax(310px, 1fr))',
-              gap: 20
-            }}>
-              {filteredBrands.map((brand, idx) => (
-                <motion.div
-                  key={brand.id}
-                  initial={{ opacity: 0, y: 16 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.3, delay: idx * 0.04 }}
-                  whileHover={{ y: -8, scale: 1.01 }}
-                  whileTap={{ scale: 0.98 }}
-                  onClick={() => handleSelectBrand(brand)}
-                  style={{
-                    background: '#ffffff',
-                    borderRadius: 22,
-                    border: `1.5px solid ${brand.color ? `${brand.color}25` : '#ebd2aa'}`,
-                    padding: '24px 22px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    cursor: 'pointer',
-                    position: 'relative',
-                    overflow: 'hidden',
-                    boxShadow: '0 6px 18px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02)',
-                    transition: 'box-shadow 0.25s, border-color 0.25s'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.boxShadow = `0 18px 36px rgba(0, 0, 0, 0.08), 0 0 20px ${brand.color || '#f0641c'}20`
-                    e.currentTarget.style.borderColor = brand.color || '#f0641c'
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.boxShadow = '0 6px 18px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02)'
-                    e.currentTarget.style.borderColor = brand.color ? `${brand.color}25` : '#ebd2aa'
-                  }}
-                >
-                  {/* Top Accent Strip in Brand Color */}
-                  <div style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 4,
-                    background: `linear-gradient(90deg, ${brand.color || '#0a1d53'}, ${brand.accent_color || '#f0641c'})`
-                  }} />
-
-                  {/* Header: Category Badge & Stock Count */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                    <span style={{
-                      fontSize: 11,
-                      fontWeight: 800,
-                      color: brand.category === 'Beverages' ? '#0369a1' : '#b45309',
-                      background: brand.category === 'Beverages' ? '#e0f2fe' : '#fef3c7',
-                      padding: '4px 10px',
-                      borderRadius: 8,
-                      letterSpacing: '0.3px',
-                      textTransform: 'uppercase'
-                    }}>
-                      {brand.category === 'Beverages' ? '🥤 Beverages' : '🍿 Snacks'}
-                    </span>
-
-                    <span style={{
-                      fontSize: 12,
-                      fontWeight: 700,
-                      color: brand.product_count > 0 ? '#15803d' : '#94a3b8',
-                      background: brand.product_count > 0 ? '#f0fdf4' : '#f1f5f9',
-                      padding: '3px 10px',
-                      borderRadius: 8,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5
-                    }}>
-                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: brand.product_count > 0 ? '#22c55e' : '#94a3b8' }} />
-                      {brand.product_count} {brand.product_count === 1 ? 'Product' : 'Products'}
-                    </span>
-                  </div>
-
-                  {/* Central Elevated Logo Canvas */}
-                  <div style={{
-                    width: '100%',
-                    height: 120,
-                    background: 'linear-gradient(180deg, #ffffff 0%, #fafafa 100%)',
-                    borderRadius: 18,
-                    border: '1px solid #f1f5f9',
-                    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.03)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: 16,
-                    marginBottom: 16
-                  }}>
-                    <BrandLogoDisplay
-                      brand={brand}
-                      size={80}
-                      imgStyle={{ maxHeight: 86, maxWidth: 160 }}
-                    />
-                  </div>
-
-                  {/* Brand Title & Tagline */}
-                  <div style={{ marginBottom: 12 }}>
-                    <h3 style={{ margin: '0 0 4px', fontSize: 20, fontWeight: 800, color: '#0f172a' }}>
-                      {brand.name}
-                    </h3>
-                    {brand.tagline && (
-                      <div style={{ fontSize: 13, fontWeight: 700, color: brand.color || '#ea580c', fontStyle: 'italic' }}>
-                        "{brand.tagline}"
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Brand Description */}
-                  <p style={{
-                    margin: '0 0 18px',
-                    fontSize: 12,
-                    color: '#64748b',
-                    lineHeight: 1.5,
-                    flexGrow: 1
-                  }}>
-                    {brand.description || `Browse authorized ${brand.name} beverages and snacks with tiered bulk slabs.`}
-                  </p>
-
-                  {/* Explore Button CTA */}
-                  <div style={{
-                    marginTop: 'auto',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '12px 18px',
-                    borderRadius: 14,
-                    background: `linear-gradient(135deg, ${brand.color || '#f7a938'} 0%, ${brand.accent_color || '#f0641c'} 100%)`,
-                    color: '#ffffff',
-                    fontWeight: 800,
-                    fontSize: 13,
-                    boxShadow: `0 4px 12px ${brand.color || '#f0641c'}30`,
-                    transition: 'transform 0.2s ease-in-out'
-                  }}>
-                    <span>Explore {brand.name} Catalog</span>
-                    <span style={{ fontSize: 16 }}>→</span>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          ) : (
-            <div style={{
-              background: '#ffffff',
-              borderRadius: 20,
-              padding: '48px 24px',
-              textAlign: 'center',
-              border: '1px solid #ebd2aa'
-            }}>
-              <div style={{ fontSize: 36, marginBottom: 12 }}>🔍</div>
-              <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 800, color: '#0f172a' }}>
-                No brands match "{brandSearchQuery}"
-              </h3>
-              <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>
-                Try clearing your search query or selecting a different category filter.
-              </p>
-              <button
-                type="button"
-                onClick={() => { setBrandSearchQuery(''); setBrandCategoryFilter('all'); }}
-                style={{
-                  marginTop: 16,
-                  padding: '10px 20px',
-                  borderRadius: 12,
-                  border: 'none',
-                  background: 'linear-gradient(135deg, #f7a938 0%, #f0641c 100%)',
-                  color: '#fff',
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: 'pointer'
-                }}
-              >
-                Reset Filters
-              </button>
-            </div>
-          )}
-        </div>
-      ) : (
-        /* SELECTED BRAND VIEW (STICKY BRAND BAR + HORIZONTAL SWITCHER + PRODUCT CATALOG) */
-        <div style={{ display: 'grid', gap: 20 }}>
-          {/* Active Brand Context Header */}
-          <section style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 16,
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            background: 'linear-gradient(135deg, #ffffff 0%, #faf8f5 100%)',
-            border: `1.5px solid ${selectedBrand.color ? `${selectedBrand.color}35` : '#ebd2aa'}`,
-            borderRadius: 24,
-            padding: isMobile ? '20px' : '24px 28px',
-            boxShadow: '0 14px 28px rgba(44, 36, 22, 0.05)',
-            position: 'relative',
-            overflow: 'hidden'
-          }}>
-            {/* Top Brand Accent Line */}
-            <div style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              height: 4,
-              background: `linear-gradient(90deg, ${selectedBrand.color || '#0a1d53'}, ${selectedBrand.accent_color || '#f0641c'})`
-            }} />
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-              {/* Back to All Brands Button */}
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.04, x: -2 }}
-                whileTap={{ scale: 0.96 }}
-                onClick={handleReturnToBrands}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '10px 18px',
-                  borderRadius: 14,
-                  border: '1.5px solid #ecdcc4',
-                  background: '#ffffff',
-                  color: '#0f172a',
-                  fontSize: 13,
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  boxShadow: '0 4px 10px rgba(0,0,0,0.04)',
-                  transition: 'all 0.2s'
-                }}
-              >
-                <span style={{ fontSize: 16 }}>←</span>
-                <span>All Brands</span>
-              </motion.button>
-
-              {/* Brand Logo & Meta */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{
-                  width: 58,
-                  height: 58,
-                  borderRadius: 16,
-                  background: '#ffffff',
-                  border: '1px solid #f1f5f9',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 6
-                }}>
-                  <BrandLogoDisplay brand={selectedBrand} size={46} imgStyle={{ maxHeight: 44, maxWidth: 50 }} />
-                </div>
-
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <h1 style={{ margin: 0, fontSize: isMobile ? 22 : 26, fontWeight: 900, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                      {selectedBrand.name}
-                    </h1>
-                    <span style={{
-                      fontSize: 11,
-                      fontWeight: 800,
-                      color: selectedBrand.category === 'Beverages' ? '#0369a1' : '#b45309',
-                      background: selectedBrand.category === 'Beverages' ? '#e0f2fe' : '#fef3c7',
-                      padding: '2px 8px',
-                      borderRadius: 6,
-                      textTransform: 'uppercase'
-                    }}>
-                      {selectedBrand.category}
-                    </span>
-                    {premiumInfo.isPremium && (
-                      <Link to="/dashboard/premium" style={{ textDecoration: 'none', display: 'inline-flex' }}>
-                        <span style={{
-                          fontSize: 10, fontWeight: 800, color: '#fbbf24', background: '#0a1d53', padding: '3px 8px', borderRadius: 6, textTransform: 'uppercase', letterSpacing: '0.5px'
-                        }}>
-                          👑 Member Rates
-                        </span>
-                      </Link>
-                    )}
-                  </div>
-                  <p style={{ margin: '4px 0 0', color: selectedBrand.color || '#64748b', fontSize: 13, fontWeight: 600 }}>
-                    {selectedBrand.tagline ? `"${selectedBrand.tagline}"` : `Authorized ${selectedBrand.name} Products Catalog`}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Quick Action Badges */}
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scale: 0.98 }}
-                onClick={() => loadProducts(true, selectedBrand)}
-                disabled={loading}
-                style={{
-                  padding: '10px 16px',
-                  borderRadius: 12,
-                  border: 'none',
-                  background: loading ? '#e2e8f0' : 'linear-gradient(135deg, #f7a938 0%, #f0641c 100%)',
-                  color: '#fff',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: loading ? 'not-allowed' : 'pointer',
-                  boxShadow: '0 4px 10px rgba(240, 100, 28, 0.15)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6
-                }}
-              >
-                {loading ? 'Refreshing...' : '🔄 Refresh Stock'}
-              </motion.button>
-              <div style={{ padding: '10px 16px', borderRadius: 12, border: '1px solid #ebd2aa', background: '#fffcf6', fontSize: 13, fontWeight: 700, color: '#d66022' }}>
-                🛒 {totalItemsInCart} in cart
-              </div>
-              <div style={{ padding: '10px 16px', borderRadius: 12, border: '1px solid #e2e8f0', background: '#fff', fontSize: 13, fontWeight: 700, color: '#475569' }}>
-                📦 {filteredProducts.length} items
-              </div>
-            </div>
-          </section>
-
-          {/* Horizontal Brand Switcher Strip */}
-          <div
-            className="no-scrollbar"
-            style={{
-              display: 'flex',
-              gap: 10,
-              overflowX: 'auto',
-              padding: '4px 4px 12px',
-              margin: '0 -4px',
-              scrollbarWidth: 'none',
-              msOverflowStyle: 'none',
-              WebkitOverflowScrolling: 'touch',
-              alignItems: 'center'
-            }}
-          >
-            <button
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <motion.button
               type="button"
-              onClick={handleReturnToBrands}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={loadProducts}
+              disabled={loading}
               style={{
-                padding: '8px 16px',
-                borderRadius: 20,
-                border: '1px dashed #cbd5e1',
-                background: '#ffffff',
-                color: '#475569',
-                fontSize: 12,
+                padding: '10px 18px',
+                borderRadius: 14,
+                border: 'none',
+                background: loading ? '#e2e8f0' : 'linear-gradient(135deg, #f7a938 0%, #f0641c 100%)',
+                color: '#fff',
+                fontSize: 13,
                 fontWeight: 700,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
+                cursor: loading ? 'not-allowed' : 'pointer',
+                boxShadow: '0 6px 12px rgba(240, 100, 28, 0.15)',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 6
+                gap: 8
               }}
+              title="Refresh product stock"
             >
-              <span>←</span> All Brands
-            </button>
-            {brands.map((b) => {
-              const isSelected = selectedBrand?.id === b.id || selectedBrand?.slug === b.slug
-              return (
-                <motion.button
-                  key={b.id}
-                  type="button"
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => handleSelectBrand(b)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '6px 14px 6px 8px',
-                    borderRadius: 20,
-                    border: isSelected
-                      ? `2px solid ${b.color || '#f0641c'}`
-                      : '1px solid #ecdcc4',
-                    background: isSelected
-                      ? `linear-gradient(135deg, #ffffff 0%, ${b.color ? b.color + '18' : '#fff5eb'} 100%)`
-                      : '#ffffff',
-                    color: isSelected ? (b.color || '#0f172a') : '#475569',
-                    fontSize: 12,
-                    fontWeight: isSelected ? 800 : 600,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    flexShrink: 0,
-                    boxShadow: isSelected
-                      ? `0 4px 12px ${b.color || '#f0641c'}25`
-                      : '0 2px 4px rgba(53, 36, 20, 0.02)',
-                    transition: 'all 0.2s'
-                  }}
-                >
-                  <div style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 8,
-                    background: '#fff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: 2,
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.06)'
-                  }}>
-                    <BrandLogoDisplay brand={b} size={20} imgStyle={{ maxHeight: 20, maxWidth: 20 }} />
-                  </div>
-                  <span>{b.name}</span>
-                  {b.product_count > 0 && (
-                    <span style={{
-                      fontSize: 10,
-                      fontWeight: 800,
-                      background: isSelected ? (b.color || '#f0641c') : '#f1f5f9',
-                      color: isSelected ? '#fff' : '#64748b',
-                      padding: '1px 6px',
-                      borderRadius: 10
-                    }}>
-                      {b.product_count}
-                    </span>
-                  )}
-                </motion.button>
-              )
-            })}
+              {loading ? 'Refreshing...' : '🔄 Refresh Stock'}
+            </motion.button>
+            <div style={{ padding: '10px 18px', borderRadius: 14, border: '1px solid #ebd2aa', background: '#fffcf6', fontSize: 13, fontWeight: 700, color: '#d66022', boxShadow: '0 4px 6px rgba(53, 36, 20, 0.03)' }}>
+              🛒 {totalItemsInCart} in cart
+            </div>
+            <div style={{ padding: '10px 18px', borderRadius: 14, border: '1px solid #e2e8f0', background: '#fff', fontSize: 13, fontWeight: 700, color: '#475569', boxShadow: '0 4px 6px rgba(0, 0, 0, 0.02)' }}>
+              📦 {filteredProducts.length} items found
+            </div>
           </div>
+        </section>
 
         {/* Category Filter Pills */}
         <div
@@ -2681,7 +2004,7 @@ export default function Prorducts() {
 
           <section style={{ display: 'grid', gap: 16 }}>
             {filteredProducts.length > 0 ? (
-              <div style={{ display: 'grid', gridTemplateColumns: viewMode === 'grid' ? 'repeat(auto-fill, minmax(240px, 1fr))' : '1fr', gap: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: viewMode === 'grid' ? (isMobile ? 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))' : 'repeat(auto-fill, minmax(240px, 1fr))') : '1fr', gap: 16 }}>
                 {paginatedGroups.map((group) => {
                   const product = group.activeVariant
                   const quantityInCart = state.items[product.id]?.qty || 0
@@ -3250,36 +2573,10 @@ export default function Prorducts() {
                 })}
               </div>
             ) : (
-              <div style={{ background: FESTIVE.cardBg, border: `1px solid ${FESTIVE.border}`, borderRadius: 20, padding: '54px 24px', textAlign: 'center' }}>
-                <div style={{ width: 64, height: 64, margin: '0 auto 16px', borderRadius: 20, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}>
-                  <BrandLogoDisplay brand={selectedBrand} size={50} imgStyle={{ maxHeight: 46, maxWidth: 46 }} />
-                </div>
-                <h3 style={{ margin: 0, marginBottom: 8, fontSize: 18, fontWeight: 800, color: '#0f172a' }}>
-                  {products.length === 0 ? `No products currently available for ${selectedBrand.name}` : `No ${selectedBrand.name} products match your filters`}
-                </h3>
-                <p style={{ margin: 0, color: '#64748b', fontSize: 13, maxWidth: 420, marginInline: 'auto' }}>
-                  {products.length === 0
-                    ? 'Warehouse stock for this brand is arriving soon. You can explore other authorized brands in our catalog.'
-                    : 'Try modifying your search keywords or choosing a different availability filter.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={handleReturnToBrands}
-                  style={{
-                    marginTop: 20,
-                    padding: '10px 22px',
-                    borderRadius: 12,
-                    border: 'none',
-                    background: 'linear-gradient(135deg, #f7a938 0%, #f0641c 100%)',
-                    color: '#fff',
-                    fontWeight: 800,
-                    fontSize: 13,
-                    cursor: 'pointer',
-                    boxShadow: '0 4px 12px rgba(240, 100, 28, 0.25)'
-                  }}
-                >
-                  ← Explore Other Brands
-                </button>
+
+              <div style={{ background: FESTIVE.cardBg, border: `1px solid ${FESTIVE.border}`, borderRadius: 16, padding: '48px 24px', textAlign: 'center' }}>
+                <h3 style={{ margin: 0, marginBottom: 8, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>No products match your filters</h3>
+                <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>Update your search keywords or choose a different category.</p>
               </div>
             )}
             <div style={{ display: 'flex', alignItems: isCompact ? 'flex-start' : 'center', justifyContent: 'space-between', flexDirection: isCompact ? 'column' : 'row', gap: 10, color: '#94a3b8', fontSize: 12 }}>
@@ -3334,7 +2631,6 @@ export default function Prorducts() {
           </section>
         </div>
       </div>
-      )}
     </>
   )
 }
@@ -3345,7 +2641,7 @@ function SkeletonGrid({ isMobile = false }) {
       <div className="skeleton-3d-shimmer" style={{ height: 48, borderRadius: 16 }} />
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '260px 1fr', gap: 20 }}>
         <div className="skeleton-3d-card skeleton-3d-shimmer" style={{ height: 520, borderRadius: 16 }} />
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))' : 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16 }}>
           {Array.from({ length: 6 }).map((_, index) => (
             <motion.div
               key={index}

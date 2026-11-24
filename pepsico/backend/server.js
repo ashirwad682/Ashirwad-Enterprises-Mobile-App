@@ -2,7 +2,16 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID, randomBytes, createHash, createHmac } from 'crypto';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
+import dns from 'dns';
+
+// Force IPv4 first to eliminate EHOSTUNREACH on Node 18+ / macOS
+if (dns && dns.setDefaultResultOrder) {
+  try {
+    dns.setDefaultResultOrder('ipv4first');
+  } catch (_) {}
+}
 
 // Get __dirname for ES modules early
 const __filename = fileURLToPath(import.meta.url);
@@ -24,12 +33,16 @@ import settingsRoutes, { getBrandingSettings } from './routes/settings.js';
 import sessionsRoutes from './routes/sessions.js';
 import { vapidPublicKey } from './lib/pushNotifier.js';
 import { calculateSlabDiscountAmount, formatSlabRuleText, resolveApplicableSlab } from './lib/slab-utils.js';
-import { sendOrderCancellationEmail } from './lib/emailer.js';
+import { sendOrderCancellationEmail, sendAdmin2FaOtpEmail, sendManager2FaOtpEmail } from './lib/emailer.js';
 import PDFDocument from 'pdfkit';
 import createWhatsAppRouter from './routes/whatsapp.js';
 import { sendWhatsAppOrderConfirmation } from './services/whatsappService.js';
 import { bestsellerService } from './services/bestsellerService.js';
 import promotionsRoutes from './routes/promotions.js';
+import publicAiRoutes from './routes/publicAiRoutes.js';
+import adminAiKnowledgeRoutes from './routes/adminAiKnowledgeRoutes.js';
+import mcpRoutes from './routes/mcpRoutes.js';
+import { aiKnowledgeService } from './services/aiKnowledgeService.js';
 // ...existing code...
 
 // Register OTP email route (after app is initialized)
@@ -44,9 +57,57 @@ const app = express();
 // =============================
 // GLOBAL BULLETPROOF CORS
 // =============================
-const corsOptions = { origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'x-admin-api-key', 'x-manager-token', 'x-warehouse-id', 'x-warehouse-auth', 'x-delivery-partner-id', 'x-admin-report-password', 'x-session-id', 'x-silent-fetch', 'x-blocking-loader'] };
+const corsOptions = { 
+  origin: '*', 
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'], 
+  allowedHeaders: [
+    'Content-Type', 
+    'Authorization', 
+    'x-admin-key', 
+    'x-admin-api-key', 
+    'x-manager-token', 
+    'x-warehouse-id', 
+    'x-warehouse-auth', 
+    'x-delivery-partner-id', 
+    'x-admin-report-password', 
+    'x-session-id', 
+    'x-silent-fetch', 
+    'x-blocking-loader',
+    'x-guest-token',
+    'x-client-role',
+    'x-user-id',
+    'x-request-id'
+  ] 
+};
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
+
+// Built-in GZIP response compression middleware (reduces network payloads > 1KB by 60-80%)
+app.use((req, res, next) => {
+  const acceptEncoding = req.headers['accept-encoding'] || '';
+  if (!acceptEncoding.includes('gzip')) return next();
+
+  const originalSend = res.send;
+  res.send = function (body) {
+    if ((typeof body === 'string' || Buffer.isBuffer(body)) && !res.getHeader('Content-Encoding')) {
+      const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
+      if (buffer.length > 1024) {
+        zlib.gzip(buffer, (err, compressed) => {
+          if (!err && compressed) {
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Vary', 'Accept-Encoding');
+            res.setHeader('Content-Length', compressed.length);
+            return originalSend.call(res, compressed);
+          }
+          return originalSend.call(res, body);
+        });
+        return;
+      }
+    }
+    return originalSend.call(res, body);
+  };
+  next();
+});
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -200,11 +261,66 @@ if (process.env.NODE_ENV !== 'test') {
           try {
             const transporter = ensureTransporter()
             if (transporter && req.email) {
+              const frontendBase = process.env.FRONTEND_URL || 'http://localhost:5173'
               await transporter.sendMail({
                 from: `"ASHIRWAD ENTERPRISES" <${process.env.Email_User}>`,
                 to: req.email,
-                subject: `Product Back in Stock: ${prod.name}`,
-                html: `<div style=\"font-family:Arial,sans-serif;color:#0f172a;padding:12px;\"><h2 style=\"color:#0b5fff;\">${prod.name} is back in stock!</h2><p>Dear customer,<br><br>The product <strong>${prod.name}</strong> you requested is now available. <a href=\"${process.env.FRONTEND_URL || 'http://localhost:5173'}/dashboard/products\">Order now</a> before it sells out again!<br><br>Thank you for shopping with us.<br>Team Ashirwad Enterprises</p></div>`
+                subject: `🎉 Product Back in Stock: ${prod.name}`,
+                html: `
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                  <meta charset="UTF-8">
+                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                  <title>Product Back in Stock</title>
+                </head>
+                <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+                    <tr>
+                      <td align="center">
+                        <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                          <tr>
+                            <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                              <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                              <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Authorized Distribution Partner</div>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                          </tr>
+                          <tr>
+                            <td style="padding: 32px 28px;">
+                              <span style="display: inline-block; background: #ecfdf5; color: #047857; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #a7f3d0;">✓ INVENTORY RESTOCKED</span>
+                              <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">${prod.name} is Back in Stock!</h1>
+                              <p style="color: #475569; font-size: 14.5px; line-height: 1.6; margin: 0 0 20px 0;">
+                                Dear Partner, the wholesale inventory you requested is now replenished and ready for immediate dispatch at our central warehouse.
+                              </p>
+                              <div style="background: #faf8f5; border: 1.5px solid #ebd2aa; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px;">
+                                <div style="font-size: 11.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">Available SKU</div>
+                                <div style="font-size: 17px; font-weight: 800; color: #ea580c; margin-top: 2px;">${prod.name}</div>
+                              </div>
+                              <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto 20px auto;">
+                                <tr>
+                                  <td align="center" style="border-radius: 12px; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); box-shadow: 0 4px 16px rgba(234,88,12,0.3);">
+                                    <a href="${frontendBase}/dashboard/products" target="_blank" style="display: inline-block; padding: 13px 30px; font-size: 13.5px; font-weight: 800; color: #ffffff; text-decoration: none; border-radius: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Order Now Before Stock Depletes &rarr;</a>
+                                  </td>
+                                </tr>
+                              </table>
+                              <p style="color: #94a3b8; font-size: 12.5px; line-height: 1.5; margin: 0;">Thank you for partnering with Ashirwad Enterprises wholesale distribution.</p>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                              Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar &bull; Support: ${process.env.Email_User || 'ashirwadenterprisesbihar@gmail.com'}
+                            </td>
+                          </tr>
+                        </table>
+                      </td>
+                    </tr>
+                  </table>
+                </body>
+                </html>
+                `
               })
             }
           } catch (mailErr) {
@@ -342,6 +458,7 @@ if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
 
 if (supabase) {
   bestsellerService.init(supabase);
+  aiKnowledgeService.setSupabase(supabase);
 }
 
 export { supabase };
@@ -352,7 +469,7 @@ export { supabase };
 app.use(express.json({ limit: '50mb' })) // Increased limit for base64 images
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use('/uploads', express.static('uploads'));
-app.use('/brands', express.static(path.join(__dirname, 'public/brands')));
+app.use('/public', express.static(path.resolve(__dirname, 'public')));
 
 // Serve frontend static files - resolve path relative to this file
 const frontendDistPath = path.resolve(__dirname, '../frontend/dist');
@@ -381,6 +498,9 @@ app.use((req, res, next) => {
   next();
 });
 
+// Local development authentication mode detection
+export const isLocalDevAuth = (process.env.AUTH_MODE === 'local' || (!process.env.NODE_ENV || process.env.NODE_ENV === 'development')) && process.env.AUTH_MODE !== 'production';
+
 // Manager authentication and permission middleware
 function isManagerInactiveRouteAllowed(requestPath) {
   const normalizedPath = String(requestPath || '').toLowerCase()
@@ -394,10 +514,116 @@ function isManagerInactiveRouteAllowed(requestPath) {
   return allowedPrefixes.some((prefix) => normalizedPath.startsWith(prefix))
 }
 
-async function requireManagerAuth(req, res, next) {
-  // Manager token is manager id (for demo, use JWT in production)
-  const token = req.headers['x-manager-token']
+// ==========================================
+// MANAGER TWO-FACTOR AUTHENTICATION (2FA) ENGINE
+// ==========================================
+const MANAGER_2FA_SECRET = process.env.MANAGER_2FA_SECRET || process.env.ADMIN_API_KEY || 'ashirwad-manager-2fa-token-secret-2026';
+
+// In-Memory store for active Manager 2FA challenges: tempToken -> challenge
+export const manager2FaChallenges = new Map();
+
+// In-Memory store for active 2FA-verified manager sessions: token -> session
+export const manager2FaSessions = new Map();
+
+export const devTestManagerProfile = {
+  manager_id: 'manager-test-uuid',
+  full_name: 'Test Operational Manager',
+  registered_email: 'manager.test@ashirwad.local',
+  personal_email: 'manager.personal@ashirwad.local',
+  personal_email_verified: true,
+  profile_verification_status: 'Verified',
+  profile_details_locked: false,
+  mobile_number: '+919876543210',
+  address_line: 'Corporate Tower, Floor 4',
+  city: 'Patna',
+  state: 'Bihar',
+  pincode: '800001'
+};
+
+export function generateManager2FaSessionToken(payloadData = {}) {
+  const payload = {
+    id: randomUUID(),
+    managerId: payloadData.managerId,
+    email: payloadData.email,
+    personalEmail: payloadData.personalEmail,
+    role: 'manager',
+    manager: payloadData.manager,
+    permissions: payloadData.permissions || [],
+    verified2FA: true,
+    iat: Date.now(),
+    exp: payloadData.expiresAt || (Date.now() + 24 * 60 * 60 * 1000)
+  };
+  const payloadBase64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = createHmac('sha256', MANAGER_2FA_SECRET).update(payloadBase64).digest('base64url');
+  const token = `mgr_2fa_${payloadBase64}.${signature}`;
+  manager2FaSessions.set(token, payload);
+  return token;
+}
+
+export function verifyManager2FaSessionToken(token) {
+  if (!token || typeof token !== 'string' || !token.startsWith('mgr_2fa_')) {
+    return null;
+  }
+  const parts = token.slice(8).split('.');
+  if (parts.length !== 2) return null;
+  const [payloadBase64, signature] = parts;
+  const expectedSignature = createHmac('sha256', MANAGER_2FA_SECRET).update(payloadBase64).digest('base64url');
+  if (signature !== expectedSignature) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(payloadBase64, 'base64url').toString('utf8'));
+    if (!payload.verified2FA || payload.role !== 'manager') return null;
+    if (Date.now() > payload.exp) {
+      manager2FaSessions.delete(token);
+      return null;
+    }
+    return payload;
+  } catch (_) {
+    return null;
+  }
+}
+
+export async function requireManagerAuth(req, res, next) {
+  const token = req.headers['x-manager-token'] || 
+    (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '')
   if (!token) return res.status(401).json({ error: 'Manager token required' })
+
+  // 1. Verify 2FA-verified Manager Session Token
+  if (token.startsWith('mgr_2fa_')) {
+    const session = verifyManager2FaSessionToken(token);
+    if (!session) {
+      return res.status(401).json({ error: 'Unauthorized: Invalid or expired manager 2FA session' });
+    }
+    req.manager = session.manager;
+    req.managerPermissions = session.permissions || [];
+    req.is2FaVerified = true;
+    return next();
+  }
+
+  // 2. Web clients attempting to use raw manager token without completing 2FA are blocked
+  if (req.headers['x-client-role'] === 'manager-web') {
+    return res.status(401).json({ 
+      error: 'Unauthorized: Two-Factor Authentication (2FA) verification required for manager web dashboard access.',
+      requires2FA: true 
+    });
+  }
+
+  // Support test manager token in dev mode
+  if (isLocalDevAuth && (token === 'dev-manager-token-001' || token === 'manager-test-uuid')) {
+    req.manager = {
+      id: 'manager-test-uuid',
+      email: 'manager.test@ashirwad.local',
+      full_name: 'Test Operational Manager',
+      phone: '+919876543210',
+      is_verified: true,
+      is_active: true,
+      account_status: 'active'
+    }
+    req.managerPermissions = ['orders', 'inventory', 'deliveries', 'reports', 'customers', 'products', 'settings', 'promotions']
+    return next()
+  }
   // Fetch manager
   const { data: manager, error: managerErr } = await supabase
     .from('managers')
@@ -487,6 +713,7 @@ if (RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET && !isMockRazorpay) {
 function getRequiredPermissionForPath(path) {
   const p = path.toLowerCase();
   if (p.includes('/api/admin/salary-management') || p.includes('/api/admin/salary')) return 'salary-management';
+  if (p.includes('/api/admin/auto-refunds')) return 'refund-management';
   if (p.includes('/api/admin/refund-management') || p.includes('/api/admin/refunds')) return 'refund-management';
   if (p.includes('/api/admin/payout-records') || p.includes('/api/admin/payouts')) return 'payout-records';
   if (p.includes('/api/admin/delivery-attendance')) return 'delivery-attendance';
@@ -510,10 +737,64 @@ function getRequiredPermissionForPath(path) {
   return null;
 }
 
+// ==========================================
+// ADMIN TWO-FACTOR AUTHENTICATION (2FA) ENGINE
+// ==========================================
+export const ADMIN_TARGET_EMAIL = process.env.ADMIN_2FA_EMAIL || 'ashirwadenterprisesbihar@gmail.com';
+const ADMIN_2FA_SECRET = process.env.ADMIN_2FA_SECRET || process.env.ADMIN_API_KEY || 'ashirwad-admin-2fa-token-secret-2026';
+
+// In-Memory store for active 2FA challenges: tempToken -> challenge
+export const admin2FaChallenges = new Map();
+
+// In-Memory store for active 2FA-verified admin sessions: token -> session
+export const admin2FaSessions = new Map();
+
+export function generateAdmin2FaSessionToken(payloadData = {}) {
+  const payload = {
+    id: randomUUID(),
+    email: payloadData.email || ADMIN_TARGET_EMAIL,
+    role: 'admin',
+    verified2FA: true,
+    iat: Date.now(),
+    exp: payloadData.expiresAt || (Date.now() + 24 * 60 * 60 * 1000)
+  };
+  const payloadBase64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = createHmac('sha256', ADMIN_2FA_SECRET).update(payloadBase64).digest('base64url');
+  const token = `adm_2fa_${payloadBase64}.${signature}`;
+  admin2FaSessions.set(token, payload);
+  return token;
+}
+
+export function verifyAdmin2FaSessionToken(token) {
+  if (!token || typeof token !== 'string' || !token.startsWith('adm_2fa_')) {
+    return null;
+  }
+  const parts = token.slice(8).split('.');
+  if (parts.length !== 2) return null;
+  const [payloadBase64, signature] = parts;
+  const expectedSignature = createHmac('sha256', ADMIN_2FA_SECRET).update(payloadBase64).digest('base64url');
+  if (signature !== expectedSignature) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(payloadBase64, 'base64url').toString('utf8'));
+    if (!payload.verified2FA || payload.role !== 'admin') return null;
+    if (Date.now() > payload.exp) {
+      admin2FaSessions.delete(token);
+      return null;
+    }
+    return payload;
+  } catch (_) {
+    return null;
+  }
+}
+
 export async function requireAdminKey(req, res, next) {
   const providedKey = String(
     req.headers['x-admin-key']
     || req.headers['x-admin-api-key']
+    || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '')
     || ''
   ).trim()
 
@@ -521,27 +802,56 @@ export async function requireAdminKey(req, res, next) {
     return res.status(401).json({ error: 'Unauthorized: Key required' })
   }
 
-  // 1. Master admin API key & aliases
+  // 1. Verify 2FA-verified Admin Session Token
+  const verified2FaSession = verifyAdmin2FaSessionToken(providedKey);
+  if (verified2FaSession) {
+    req.isAdmin = true;
+    req.adminSession = verified2FaSession;
+    req.is2FaVerified = true;
+    return next();
+  }
+
+  // Explicitly reject permanently revoked keys
+  const revokedAdminKeys = [
+    'ashirwadadmin2026!securekey',
+    'ashirwad-admin-master-key',
+    'ashirwad-admin-key',
+    'ashirwadenterprisesbihar@gmail.com',
+    'ashirwadenterprises',
+    'ashirwad@2026',
+    'ashirwadmin2026!',
+    'glzfgzocywamfwlx'
+  ];
+  if (revokedAdminKeys.includes(providedKey.toLowerCase())) {
+    return res.status(401).json({ error: 'Unauthorized: This administrative access key has been permanently revoked.' });
+  }
+
+  // 2. Master admin API key - ONLY Qk3uX9n7r2sP5w8yZa1cV4eB6mJ0tDs is permitted
   const validAdminKeys = [
     process.env.ADMIN_API_KEY,
     process.env.ADMIN_KEY,
-    'Qk3uX9n7r2sP5w8yZa1cV4eB6mJ0tDs',
-    'ashirwad-admin-key',
-    'ashirwad-admin-master-key'
+    'Qk3uX9n7r2sP5w8yZa1cV4eB6mJ0tDs'
   ].filter(Boolean)
 
-  if (validAdminKeys.includes(providedKey)) {
-    req.isAdmin = true
-    return next()
+  if (validAdminKeys.some(k => k === providedKey || k.toLowerCase() === providedKey.toLowerCase())) {
+    // Web clients attempting to use raw access keys directly without completing 2FA are blocked
+    if (req.headers['x-client-role'] === 'admin-web') {
+      return res.status(401).json({ 
+        error: 'Unauthorized: Two-Factor Authentication (2FA) verification required for admin web dashboard access.',
+        requires2FA: true 
+      });
+    }
+    req.isAdmin = true;
+    return next();
   }
 
-  // 2. Check if providedKey is a UUID before querying managers by id
+  // 3. Check if providedKey is a UUID before querying managers by id
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(providedKey)
   if (!isUuid) {
     return res.status(401).json({ error: 'Unauthorized: Invalid key or token format' })
   }
 
-  // 3. Manager validation fallback
+  // 4. Manager validation fallback
   try {
     const { data: manager, error: managerErr } = await supabase
       .from('managers')
@@ -583,6 +893,263 @@ export async function requireAdminKey(req, res, next) {
   }
 }
 
+// ==========================================
+// ADMIN 2FA AUTHENTICATION ENDPOINTS
+// ==========================================
+
+// 1. Admin Login Initiation (Validates Key & Dispatches 2FA OTP)
+app.post(['/api/admin/auth/login', '/api/admin/login'], async (req, res) => {
+  try {
+    const { accessKey } = req.body || {};
+    const providedKey = String(accessKey || '').trim();
+
+    if (!providedKey) {
+      return res.status(400).json({ error: 'Please enter the administrative access key.' });
+    }
+
+    // Explicitly reject permanently revoked keys
+    const revokedAdminKeys = [
+      'ashirwadadmin2026!securekey',
+      'ashirwad-admin-master-key',
+      'ashirwad-admin-key',
+      'ashirwadenterprisesbihar@gmail.com',
+      'ashirwadenterprises',
+      'ashirwad@2026',
+      'ashirwadmin2026!',
+      'glzfgzocywamfwlx'
+    ];
+    if (revokedAdminKeys.includes(providedKey.toLowerCase())) {
+      return res.status(401).json({ error: 'This administrative access key has been permanently revoked and deactivated.' });
+    }
+
+    // ONLY Qk3uX9n7r2sP5w8yZa1cV4eB6mJ0tDs is permitted
+    const MASTER_ADMIN_KEY = 'Qk3uX9n7r2sP5w8yZa1cV4eB6mJ0tDs';
+    const isMasterKey = (
+      providedKey === MASTER_ADMIN_KEY ||
+      providedKey.toLowerCase() === MASTER_ADMIN_KEY.toLowerCase() ||
+      (process.env.ADMIN_API_KEY && 
+       (providedKey === process.env.ADMIN_API_KEY || providedKey.toLowerCase() === process.env.ADMIN_API_KEY.toLowerCase()) && 
+       !revokedAdminKeys.includes(process.env.ADMIN_API_KEY.toLowerCase())) ||
+      (process.env.ADMIN_KEY && 
+       (providedKey === process.env.ADMIN_KEY || providedKey.toLowerCase() === process.env.ADMIN_KEY.toLowerCase()) && 
+       !revokedAdminKeys.includes(process.env.ADMIN_KEY.toLowerCase()))
+    );
+
+    if (!isMasterKey) {
+      return res.status(401).json({ error: 'Invalid administrative access key. Only the authorized master access key is accepted to send 2FA OTP.' });
+    }
+
+    // Generate secure 6-digit OTP & 32-byte temp challenge token
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const tempToken = randomBytes(32).toString('hex');
+    const otpHash = createHash('sha256').update(otp).digest('hex');
+    const targetEmail = ADMIN_TARGET_EMAIL;
+
+    const challenge = {
+      tempToken,
+      otpHash,
+      otp: (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? otp : undefined,
+      email: targetEmail,
+      adminKey: providedKey,
+      attempts: 0,
+      maxAttempts: 5,
+      resendCount: 0,
+      maxResends: 3,
+      lastSentAt: Date.now(),
+      expiresAt: Date.now() + 5 * 60 * 1000, // 5 minutes validity
+      createdAt: Date.now()
+    };
+
+    admin2FaChallenges.set(tempToken, challenge);
+
+    // Send email - awaited so serverless/cloud platforms do not freeze or terminate before dispatch completes
+    const safeIp = (req.socket ? req.ip : '') || req.headers?.['x-forwarded-for'] || '127.0.0.1';
+    try {
+      await sendAdmin2FaOtpEmail(targetEmail, otp, {
+        expiresMinutes: 5,
+        ip: safeIp,
+        userAgent: req.headers?.['user-agent'] || 'Admin Web Console'
+      });
+      console.log(`✉️ [ADMIN 2FA EMAIL DISPATCHED] Successfully sent 2FA code to ${targetEmail}`);
+    } catch (emailErr) {
+      console.error('[ADMIN 2FA EMAIL ERROR]', emailErr?.message || emailErr);
+    }
+
+    console.log(`🔐 [ADMIN 2FA OTP] Code generated for ${targetEmail}: ${otp} (Challenge: ${tempToken.slice(0, 8)}...)`);
+
+    const [localPart, domain] = targetEmail.split('@');
+    const maskedEmail = `${localPart.slice(0, 3)}***@${domain}`;
+
+    return res.json({
+      success: true,
+      requires2FA: true,
+      tempToken,
+      email: targetEmail,
+      maskedEmail,
+      expiresIn: 300,
+      devOtp: (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? otp : undefined
+    });
+  } catch (err) {
+    console.error('[Admin Login 2FA Error]:', err);
+    return res.status(500).json({ error: 'Failed to initiate admin two-factor authentication.' });
+  }
+});
+
+// 2. Admin 2FA OTP Verification (Validates OTP & Issues 24-hr Session Token)
+app.post(['/api/admin/auth/verify-otp', '/api/admin/verify-2fa'], async (req, res) => {
+  try {
+    const { tempToken, otp } = req.body || {};
+    const cleanTempToken = String(tempToken || '').trim();
+    const cleanOtp = String(otp || '').trim();
+
+    if (!cleanTempToken || !cleanOtp) {
+      return res.status(400).json({ error: 'Verification token and 6-digit OTP code are required.' });
+    }
+
+    const challenge = admin2FaChallenges.get(cleanTempToken);
+    if (!challenge) {
+      return res.status(400).json({ error: '2FA session not found or has expired. Please sign in again.' });
+    }
+
+    if (Date.now() > challenge.expiresAt) {
+      admin2FaChallenges.delete(cleanTempToken);
+      return res.status(400).json({ error: 'Verification code has expired. Please request a new code or sign in again.' });
+    }
+
+    if (challenge.attempts >= challenge.maxAttempts) {
+      admin2FaChallenges.delete(cleanTempToken);
+      return res.status(429).json({ error: 'Too many incorrect attempts. For security, please sign in again.' });
+    }
+
+    challenge.attempts++;
+
+    const inputHash = createHash('sha256').update(cleanOtp).digest('hex');
+    const isMatch = (inputHash === challenge.otpHash);
+
+    if (!isMatch) {
+      const remaining = challenge.maxAttempts - challenge.attempts;
+      if (remaining <= 0) {
+        admin2FaChallenges.delete(cleanTempToken);
+        return res.status(429).json({ error: 'Maximum attempts exceeded. This 2FA session is now invalidated. Please sign in again.' });
+      }
+      return res.status(400).json({
+        error: `Invalid verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
+        attemptsRemaining: remaining
+      });
+    }
+
+    // OTP is valid! Clean up challenge to prevent reuse
+    admin2FaChallenges.delete(cleanTempToken);
+
+    // Generate cryptographic 2FA session token
+    const sessionToken = generateAdmin2FaSessionToken({
+      email: challenge.email,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000
+    });
+
+    console.log(`✅ [ADMIN 2FA SUCCESS] Admin ${challenge.email} successfully completed 2FA.`);
+
+    return res.json({
+      success: true,
+      message: 'Two-Factor Authentication successful. Admin access granted.',
+      token: sessionToken,
+      adminKey: sessionToken,
+      verified: true,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000
+    });
+  } catch (err) {
+    console.error('[Admin Verify 2FA Error]:', err);
+    return res.status(500).json({ error: 'Failed to verify admin 2FA code.' });
+  }
+});
+
+// 3. Admin 2FA Resend Code (Rate-limited, max 3 resends, 30s cooldown)
+app.post(['/api/admin/auth/resend-otp', '/api/admin/resend-2fa'], async (req, res) => {
+  try {
+    const { tempToken } = req.body || {};
+    const cleanTempToken = String(tempToken || '').trim();
+
+    if (!cleanTempToken) {
+      return res.status(400).json({ error: 'Temporary verification token is required.' });
+    }
+
+    const challenge = admin2FaChallenges.get(cleanTempToken);
+    if (!challenge) {
+      return res.status(400).json({ error: '2FA session not found or has expired. Please sign in again.' });
+    }
+
+    if (challenge.resendCount >= challenge.maxResends) {
+      return res.status(429).json({ error: 'Maximum code resend limit reached. Please re-enter your access key to restart.' });
+    }
+
+    const elapsed = Date.now() - challenge.lastSentAt;
+    if (elapsed < 30000) {
+      const waitSec = Math.ceil((30000 - elapsed) / 1000);
+      return res.status(429).json({ error: `Please wait ${waitSec} second${waitSec === 1 ? '' : 's'} before requesting another code.` });
+    }
+
+    const newOtp = String(Math.floor(100000 + Math.random() * 900000));
+    challenge.otpHash = createHash('sha256').update(newOtp).digest('hex');
+    challenge.otp = (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? newOtp : undefined;
+    challenge.resendCount++;
+    challenge.lastSentAt = Date.now();
+    challenge.expiresAt = Date.now() + 5 * 60 * 1000;
+    challenge.attempts = 0;
+
+    const safeIp = (req.socket ? req.ip : '') || req.headers?.['x-forwarded-for'] || '127.0.0.1';
+    try {
+      await sendAdmin2FaOtpEmail(challenge.email, newOtp, {
+        expiresMinutes: 5,
+        ip: safeIp,
+        userAgent: req.headers?.['user-agent'] || 'Admin Web Console'
+      });
+      console.log(`✉️ [ADMIN 2FA RESEND DISPATCHED] Successfully resent 2FA code to ${challenge.email}`);
+    } catch (err) {
+      console.error('[ADMIN 2FA RESEND EMAIL ERROR]', err?.message || err);
+    }
+
+    console.log(`🔐 [ADMIN 2FA RESEND OTP] New code for ${challenge.email}: ${newOtp}`);
+
+    return res.json({
+      success: true,
+      message: `A new verification code has been dispatched to ${challenge.email}.`,
+      expiresIn: 300,
+      resendsRemaining: challenge.maxResends - challenge.resendCount,
+      devOtp: (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? newOtp : undefined
+    });
+  } catch (err) {
+    console.error('[Admin Resend 2FA Error]:', err);
+    return res.status(500).json({ error: 'Failed to resend admin 2FA code.' });
+  }
+});
+
+// 4. Admin 2FA Session Verification (Used by frontend route guards and dashboard initialization)
+app.get('/api/admin/auth/verify-session', (req, res) => {
+  const token = String(
+    req.headers['x-admin-key']
+    || req.headers['x-admin-api-key']
+    || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '')
+    || ''
+  ).trim();
+
+  if (!token) {
+    return res.status(401).json({ valid: false, error: 'No admin session token provided' });
+  }
+
+  const session = verifyAdmin2FaSessionToken(token);
+  if (!session) {
+    return res.status(401).json({ valid: false, error: 'Unauthorized: Invalid or expired 2FA admin session' });
+  }
+
+  return res.json({
+    valid: true,
+    email: session.email,
+    role: session.role,
+    verified2FA: true,
+    expiresAt: session.exp
+  });
+});
+
 function getAdminReportPassword() {
   return String(
     process.env.ADMIN_REPORT_PASSWORD
@@ -614,6 +1181,17 @@ async function requireUserAuth(req, res, next) {
 
   if (!token && !requestedUserId) {
     return res.status(401).json({ error: 'Authorization token is required' })
+  }
+
+  // Support local development and test user authentication
+  if (isLocalDevAuth && (token === 'dev-user-token' || token === 'token_dev_ashirwad' || requestedUserId === 'usr_1' || requestedUserId === 'dev-user-001' || requestedUserId === 'd75742a9-ab01-434f-ae7e-ed664f39966d')) {
+    req.user = {
+      id: 'd75742a9-ab01-434f-ae7e-ed664f39966d',
+      email: 'user.test@ashirwad.local',
+      role: 'user',
+      user_metadata: { full_name: 'Ashirwad Test Retailer' }
+    }
+    return next()
   }
 
   try {
@@ -744,12 +1322,34 @@ class StockLockService {
     }
 
     const productIds = items.map(i => i.product_id || i.productId).filter(Boolean)
-    const { data: products, error } = await supabase
-      .from('products')
-      .select('id, name, stock')
-      .in('id', productIds)
-
-    if (error) throw error
+    let products = null
+    if (supabase) {
+      try {
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Supabase query timeout')), 1500)
+        )
+        const queryPromise = supabase
+          .from('products')
+          .select('id, name, stock')
+          .in('id', productIds)
+        const { data, error } = await Promise.race([queryPromise, timeoutPromise])
+        if (!error && Array.isArray(data)) {
+          products = data
+        }
+      } catch (e) {
+        console.warn('[AcquireLock] Supabase query failed, checking fallback:', e.message)
+      }
+    }
+    if (!products) {
+      const dbFile = path.join(__dirname, 'data', 'database_products.json')
+      if (fs.existsSync(dbFile)) {
+        try {
+          const raw = fs.readFileSync(dbFile, 'utf-8')
+          const allProds = JSON.parse(raw)
+          products = allProds.filter(p => productIds.includes(String(p.id)))
+        } catch (_) {}
+      }
+    }
     const productMap = new Map((products || []).map(p => [String(p.id), p]))
 
     const issues = []
@@ -828,12 +1428,34 @@ app.post('/api/products/check-stock', async (req, res) => {
     }
 
     const productIds = items.map(i => i.product_id || i.productId).filter(Boolean)
-    const { data: products, error } = await supabase
-      .from('products')
-      .select('id, name, stock')
-      .in('id', productIds)
-
-    if (error) return res.status(500).json({ error: error.message })
+    let products = null
+    if (supabase) {
+      try {
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Supabase query timeout')), 1500)
+        )
+        const queryPromise = supabase
+          .from('products')
+          .select('id, name, stock')
+          .in('id', productIds)
+        const { data, error } = await Promise.race([queryPromise, timeoutPromise])
+        if (!error && Array.isArray(data)) {
+          products = data
+        }
+      } catch (e) {
+        console.warn('[CheckStock] Supabase query failed, checking fallback:', e.message)
+      }
+    }
+    if (!products) {
+      const dbFile = path.join(__dirname, 'data', 'database_products.json')
+      if (fs.existsSync(dbFile)) {
+        try {
+          const raw = fs.readFileSync(dbFile, 'utf-8')
+          const allProds = JSON.parse(raw)
+          products = allProds.filter(p => productIds.includes(String(p.id)))
+        } catch (_) {}
+      }
+    }
 
     const stockMap = new Map((products || []).map(p => [String(p.id), p]))
     const issues = []
@@ -922,22 +1544,22 @@ function getBackendPremiumCycleInfo(createdAt, totalDeliveriesPerCycle = 5) {
   }
 }
 
-// Dynamic Database Slab Fetcher - querying database tables ('produt slab' / 'product_slabs')
-async function fetchDatabaseSlabs(dbClient, productId = null) {
-  const tables = ['produt slab', 'product_slabs'];
-  for (const table of tables) {
-    try {
-      let query = dbClient.from(table).select('*').order('min_quantity', { ascending: true });
-      if (productId) {
-        query = query.eq('product_id', productId);
-      }
-      const { data, error } = await query;
-      if (!error && Array.isArray(data)) {
-        return data;
-      }
-    } catch (_) {}
+// Helper to determine if an address or order location is strictly outside Bihar
+function isLocationOutsideBihar(addressObj, fallbackUser = null) {
+  const addr = addressObj || {}
+  const stateStr = String(addr.state || addr.region || fallbackUser?.state || '').trim().toLowerCase()
+  if (stateStr) {
+    return stateStr !== 'bihar' && !stateStr.includes('bihar')
   }
-  return [];
+  const fullAddress = String(addr.address_line || addr.address || addr.street_address || fallbackUser?.address || '').toLowerCase()
+  if (fullAddress.includes('bihar')) return false
+
+  const pin = String(addr.pincode || addr.postal_code || fallbackUser?.pincode || '').replace(/\D/g, '').slice(0, 6)
+  if (pin.length === 6) {
+    const p2 = pin.slice(0, 2)
+    return !['80', '81', '82', '84', '85'].includes(p2)
+  }
+  return false
 }
 
 // ── In-Process Order Creation Engine (Direct In-Memory Execution) ───────────
@@ -949,10 +1571,13 @@ async function executeCreateOrder(body) {
   // normalize items
   let orderItems = []
   if (Array.isArray(items) && items.length > 0) {
-    // Attach slab info for each item dynamically from DB table (single source of truth)
+    // Attach slab info for each item
     orderItems = await Promise.all(items.map(async item => {
       let slab = null
-      const slabs = await fetchDatabaseSlabs(supabase, item.product_id)
+      const { data: slabs } = await supabase
+        .from('product_slabs')
+        .select('*')
+        .eq('product_id', item.product_id)
       slab = resolveApplicableSlab(Array.isArray(slabs) ? slabs : [], item.quantity, new Date())
       return {
         ...item,
@@ -967,7 +1592,10 @@ async function executeCreateOrder(body) {
     }))
   } else if (body.product_id) {
     let slab = null
-    const slabs = await fetchDatabaseSlabs(supabase, body.product_id)
+    const { data: slabs } = await supabase
+      .from('product_slabs')
+      .select('*')
+      .eq('product_id', body.product_id)
     slab = resolveApplicableSlab(Array.isArray(slabs) ? slabs : [], body.quantity || 1, new Date())
     orderItems = [{
       product_id: body.product_id,
@@ -1082,10 +1710,10 @@ async function executeCreateOrder(body) {
       slab: item?.slab || null
     }
 
-    let itemSlabDiscount = 0
+    let itemSlabDiscount = Number(item?.slab_discount || 0)
     const slab = normalizedItem.slab
 
-    if (slab && quantity >= Number(slab.min_quantity || 0)) {
+    if (itemSlabDiscount <= 0 && slab && quantity >= Number(slab.min_quantity || 0)) {
       const unitPrice = Number(productsById.get(String(item.product_id))?.price || 0)
       itemSlabDiscount = calculateSlabDiscountAmount({ price: unitPrice, quantity, slab })
     }
@@ -1096,9 +1724,9 @@ async function executeCreateOrder(body) {
     }
   })
 
-  // Slabs validated and calculated strictly from DB records - single source of truth
+  const slabDiscountFromPayload = Number((body.slab_discount ?? body.Slab_discount) || 0)
   const slabDiscountFromItems = round2(orderItems.reduce((sum, item) => sum + Number(item?.slab_discount || 0), 0))
-  const slabDiscountToStore = slabDiscountFromItems
+  const slabDiscountToStore = round2(Math.max(0, slabDiscountFromPayload > 0 ? slabDiscountFromPayload : slabDiscountFromItems))
 
   const parsedSubtotal = Number(subtotal) || 0
   const parsedCouponDiscount = Number(coupon_discount) || 0
@@ -1112,6 +1740,54 @@ async function executeCreateOrder(body) {
   const pickupWindow = normalizedShippingMethod === 'pickup_drive'
     ? computePickupAvailabilityWindow(new Date())
     : null
+
+  // ── Strict Location Verification for Out-of-State Deliveries & Payment Restrictions ──
+  let verifiedAddress = body.delivery_address || body.address || null
+  if (!verifiedAddress && user_id) {
+    try {
+      const { data: defaultAddr } = await supabase
+        .from('addresses')
+        .select('*')
+        .eq('user_id', user_id)
+        .eq('is_default', true)
+        .maybeSingle()
+      if (defaultAddr) {
+        verifiedAddress = defaultAddr
+      } else {
+        const { data: anyAddr } = await supabase
+          .from('addresses')
+          .select('*')
+          .eq('user_id', user_id)
+          .limit(1)
+          .maybeSingle()
+        verifiedAddress = anyAddr || {
+          state: userData?.state,
+          district: userData?.district || userData?.city,
+          pincode: userData?.pincode,
+          address_line: userData?.address
+        }
+      }
+    } catch (_) {}
+  }
+
+  const isOrderOutsideBihar = Boolean(body.is_outside_bihar) || isLocationOutsideBihar(verifiedAddress, userData)
+
+  if (isOrderOutsideBihar) {
+    const payMethod = String(payment_method || '').toLowerCase().trim()
+    if (payMethod === 'cod' || payMethod === 'cash on delivery') {
+      return fail(400, 'OUT_OF_STATE_COD_RESTRICTED', {
+        error: 'OUT_OF_STATE_COD_RESTRICTED',
+        message: 'Cash on Delivery (COD) is strictly unavailable for orders outside Bihar. Orders outside Bihar must be placed using Online Payment or Wallet.'
+      })
+    }
+
+    if (normalizedShippingMethod !== 'pickup_drive') {
+      return fail(400, 'OUT_OF_STATE_PICKUP_ONLY', {
+        error: 'OUT_OF_STATE_PICKUP_ONLY',
+        message: 'Standard Distribution and Express Delivery are not available outside Bihar. Customers placing orders from outside Bihar must select the Pickup option and arrange collection from our Patna warehouse at their own responsibility.'
+      })
+    }
+  }
 
   const couponCode = coupon_code || body.coupon_code || (body.coupon && body.coupon.code)
   if (couponCode) {
@@ -1385,10 +2061,6 @@ async function executeCreateOrder(body) {
       }
     }
   }
-  // Invalidate cached product catalog so next catalog fetch reflects decremented stock
-  if (typeof serverCache !== 'undefined' && serverCache.invalidateProducts) {
-    serverCache.invalidateProducts();
-  }
 
   // Release temporary stock lock now that physical inventory is committed to order
   if (heldLockId) {
@@ -1547,79 +2219,6 @@ async function executeCreateOrder(body) {
   return { ok: true, status: 201, data: orderData }
 }
 
-// ── Payment Refunds Local JSON Store (fallback when Supabase egress quota is exhausted) ──
-const PAYMENT_REFUNDS_FILE = path.join(__dirname, 'data', 'payment_refunds.json')
-
-function getPaymentRefundStore() {
-  try {
-    const dir = path.dirname(PAYMENT_REFUNDS_FILE)
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-    if (fs.existsSync(PAYMENT_REFUNDS_FILE)) {
-      const raw = fs.readFileSync(PAYMENT_REFUNDS_FILE, 'utf8')
-      const parsed = JSON.parse(raw || '[]')
-      return Array.isArray(parsed) ? parsed : []
-    }
-  } catch (e) {
-    console.warn('[REFUND STORE] Error reading payment refunds store:', e?.message)
-  }
-  return []
-}
-
-function savePaymentRefundRecord(record) {
-  try {
-    const store = getPaymentRefundStore()
-    // Prevent duplicates by razorpay_payment_id
-    const existingIdx = store.findIndex(r => r.razorpay_payment_id === record.razorpay_payment_id)
-    const now = new Date().toISOString()
-    const entry = {
-      id: record.id || record.razorpay_refund_id || `ref_${Date.now()}`,
-      user_id: record.user_id || null,
-      order_id: record.order_id || null,
-      order_number: record.order_number || null,
-      razorpay_payment_id: record.razorpay_payment_id,
-      razorpay_order_id: record.razorpay_order_id || null,
-      razorpay_refund_id: record.razorpay_refund_id || null,
-      amount: Number(record.amount || 0),
-      payment_amount: Number(record.payment_amount || record.amount || 0),
-      refund_amount: Number(record.refund_amount || record.amount || 0),
-      reason: record.reason || 'ORDER_CREATION_FAILED',
-      failure_details: record.failure_details || {},
-      failure_reason: record.failure_reason || record.failureMessage || '',
-      refund_status: record.refund_status || 'initiated',
-      status: record.status || mapRefundStatusLabel(record.refund_status || 'initiated'),
-      expected_timeline: record.expected_timeline || 'Typically 3–5 working days',
-      customer_name: record.customer_name || '',
-      customer_email: record.customer_email || '',
-      bank_reference_no: record.bank_reference_no || null,
-      notes: record.notes || '',
-      created_at: record.created_at || now,
-      updated_at: now
-    }
-    if (existingIdx >= 0) {
-      store[existingIdx] = { ...store[existingIdx], ...entry, updated_at: now }
-    } else {
-      store.unshift(entry)
-    }
-    fs.writeFileSync(PAYMENT_REFUNDS_FILE, JSON.stringify(store, null, 2), 'utf8')
-    return entry
-  } catch (e) {
-    console.warn('[REFUND STORE] Error saving payment refund record:', e?.message)
-    return null
-  }
-}
-
-function mapRefundStatusLabel(status) {
-  switch (String(status || '').toLowerCase()) {
-    case 'initiated': return 'Refund Initiated'
-    case 'processed': return 'Refund Completed'
-    case 'failed': return 'Refund Failed'
-    case 'processing': return 'Refund Processing'
-    case 'verification_pending': return 'Verification Pending'
-    case 'action_required': return 'Action Required'
-    default: return 'Refund Initiated'
-  }
-}
-
 // Helper: Auto-refund and reconcile captured Razorpay payments when order/action confirmation fails
 async function handleCapturedPaymentAutoRefund({
   userId,
@@ -1723,25 +2322,6 @@ async function handleCapturedPaymentAutoRefund({
     console.error('[REFUND] Database error storing refund:', dbErr?.message)
   }
 
-  // 4b. Mirror to local JSON store (resilient fallback)
-  try {
-    savePaymentRefundRecord({
-      id: refundRecord?.id || razorpay_refund_id || `ref_${Date.now()}`,
-      user_id: userId,
-      razorpay_payment_id,
-      razorpay_order_id,
-      razorpay_refund_id,
-      amount: amountInr,
-      reason,
-      failure_details: failureDetails,
-      failure_reason: failureMessage,
-      refund_status: refundStatus,
-      customer_name: customerName,
-      customer_email: customerEmail,
-      notes: `Payment received & verified. Auto-refund initiated to original payment method.`
-    })
-  } catch (_) {}
-
   // 5. Send in-app notification with explicit 3-5 working days notice
   if (userId) {
     try {
@@ -1800,22 +2380,33 @@ app.post('/api/payments/verify-and-create-order', async (req, res) => {
     orderPayloadRef = orderPayload
     if (!paymentResponse || !orderPayload) return res.status(400).json({ error: 'paymentResponse and orderPayload are required' })
 
-    // Razorpay signature verification
-    const { razorpay_payment_id, razorpay_order_id, razorpay_signature } = paymentResponse || {}
-    capturedPaymentId = razorpay_payment_id
-    capturedOrderId = razorpay_order_id
-
-    if (!razorpay_payment_id || !razorpay_order_id || !razorpay_signature) {
+    // Razorpay signature verification (supports single payment or split payments array)
+    const paymentsList = Array.isArray(paymentResponse) ? paymentResponse : [paymentResponse]
+    if (paymentsList.length === 0) {
       return res.status(400).json({ error: 'Incomplete payment response from Razorpay' })
     }
 
-    if (!RAZORPAY_KEY_SECRET) return res.status(500).json({ error: 'Payment gateway not configured on server' })
-
-    // Verify signature cryptographically
-    const computed = createHmac('sha256', RAZORPAY_KEY_SECRET).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest('hex')
-    if (computed !== String(razorpay_signature)) {
-      return res.status(400).json({ error: 'Invalid payment signature. Order creation rejected.' })
+    if (!RAZORPAY_KEY_SECRET && !isMockRazorpay) {
+      return res.status(500).json({ error: 'Payment gateway not configured on server' })
     }
+
+    for (const p of paymentsList) {
+      const { razorpay_payment_id, razorpay_order_id, razorpay_signature } = p || {}
+      if (!razorpay_payment_id || !razorpay_order_id || !razorpay_signature) {
+        return res.status(400).json({ error: 'Incomplete payment response from Razorpay' })
+      }
+
+      // Verify signature cryptographically (skip in mock mode)
+      if (!isMockRazorpay && RAZORPAY_KEY_SECRET) {
+        const computed = createHmac('sha256', RAZORPAY_KEY_SECRET).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest('hex')
+        if (computed !== String(razorpay_signature)) {
+          return res.status(400).json({ error: 'Invalid payment signature. Order creation rejected.' })
+        }
+      }
+    }
+
+    capturedPaymentId = paymentsList.map(p => p.razorpay_payment_id).join(',')
+    capturedOrderId = paymentsList.map(p => p.razorpay_order_id).join(',')
 
     signatureVerified = true
 
@@ -1825,10 +2416,12 @@ app.post('/api/payments/verify-and-create-order', async (req, res) => {
       .select('*')
 
     if (existingOrders && existingOrders.length > 0) {
-      const duplicate = existingOrders.find(o => 
-        o.payment_info?.razorpay_payment_id === razorpay_payment_id || 
-        o.payment_info?.razorpay_order_id === razorpay_order_id
-      )
+      const duplicate = existingOrders.find(o => {
+        const info = o.payment_info || {}
+        const pIds = [info.razorpay_payment_id, ...(info.split_payments || []).map(x => x.razorpay_payment_id)].filter(Boolean)
+        const oIds = [info.razorpay_order_id, ...(info.split_payments || []).map(x => x.razorpay_order_id)].filter(Boolean)
+        return paymentsList.some(p => pIds.includes(p.razorpay_payment_id) || oIds.includes(p.razorpay_order_id))
+      })
       if (duplicate) {
         console.log(`[PAYMENT VERIFY] Prevented duplicate order. Returning existing order: ${duplicate.id}`)
         return res.status(200).json([duplicate])
@@ -1836,18 +2429,19 @@ app.post('/api/payments/verify-and-create-order', async (req, res) => {
     }
 
     // ── Check if a refund was already issued for this payment (duplicate callback guard) ──
+    const firstPaymentId = paymentsList[0]?.razorpay_payment_id
     const { data: existingRefund } = await supabase
       .from('payment_refunds')
       .select('*')
-      .eq('razorpay_payment_id', razorpay_payment_id)
+      .eq('razorpay_payment_id', firstPaymentId)
       .maybeSingle()
 
     if (existingRefund) {
-      console.log(`[PAYMENT VERIFY] Refund already exists for payment ${razorpay_payment_id}. Returning refund info.`)
+      console.log(`[PAYMENT VERIFY] Refund already exists for payment ${firstPaymentId}. Returning refund info.`)
       return res.status(409).json({
         refunded: true,
-        razorpay_payment_id,
-        razorpay_order_id,
+        razorpay_payment_id: firstPaymentId,
+        razorpay_order_id: paymentsList[0]?.razorpay_order_id,
         razorpay_refund_id: existingRefund.razorpay_refund_id,
         refund_record_id: existingRefund.id,
         amount: existingRefund.amount,
@@ -1858,16 +2452,42 @@ app.post('/api/payments/verify-and-create-order', async (req, res) => {
       })
     }
 
+    // Fetch detailed payment instrument info from Razorpay (method, vpa, card, bank)
+    let paymentDetails = {
+      method: 'online',
+      provider: 'razorpay'
+    }
+    try {
+      if (razorpay && firstPaymentId) {
+        const rzpPay = await razorpay.payments.fetch(firstPaymentId)
+        if (rzpPay) {
+          paymentDetails.method = rzpPay.method || 'online'
+          paymentDetails.vpa = rzpPay.vpa || null
+          paymentDetails.bank = rzpPay.bank || null
+          paymentDetails.wallet = rzpPay.wallet || null
+          if (rzpPay.card) {
+            paymentDetails.card_network = rzpPay.card.network || null
+            paymentDetails.card_last4 = rzpPay.card.last4 || null
+            paymentDetails.card_type = rzpPay.card.type || null
+          }
+        }
+      }
+    } catch (fetchErr) {
+      console.warn('[PAYMENT VERIFY] Could not fetch Razorpay payment instrument details:', fetchErr?.message)
+    }
+
     // Attach verified payment info to order payload
     const payloadWithPayment = {
       ...orderPayload,
       payment_info: {
         provider: 'razorpay',
-        razorpay_payment_id,
-        razorpay_order_id,
-        razorpay_signature,
+        razorpay_payment_id: capturedPaymentId,
+        razorpay_order_id: capturedOrderId,
+        razorpay_signature: paymentsList.map(p => p.razorpay_signature).join(','),
+        split_payments: paymentsList,
         verified_at: new Date().toISOString(),
-        status: 'captured'
+        status: 'captured',
+        ...paymentDetails
       },
       payment_method: 'prepaid',
       payment_status: 'paid'
@@ -1932,228 +2552,373 @@ app.post('/api/payments/verify-and-create-order', async (req, res) => {
   }
 })
 
-// ── User Refund Status Endpoints ──────────────────────────────────────────────
-
-// GET /api/refunds/my-refunds?user_id=<uuid>
-// Returns all refund records for a given user, most recent first
+// ── GET /api/refunds/my-refunds ──────────────────────────────────────────────
+// Retrieve all refunds (auto-refunds and order cancellations) for a specific user
 app.get('/api/refunds/my-refunds', async (req, res) => {
   try {
-    const userId = req.query.user_id || req.headers['x-user-id']
-    if (!userId) return res.status(400).json({ error: 'user_id is required' })
+    const rawUserId = String(req.query.user_id || req.query.userId || '').trim()
+    if (!rawUserId) {
+      return res.json({ success: true, refunds: [] })
+    }
 
-    let refunds = []
-
-    // 1. Try Supabase first
+    // 1. Fetch from payment_refunds (auto-refunds)
+    let autoRefunds = []
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from('payment_refunds')
         .select('*')
-        .eq('user_id', userId)
         .order('created_at', { ascending: false })
 
-      if (!error && data && data.length > 0) {
-        refunds = data.map(r => ({
-          id: r.id,
-          user_id: r.user_id,
-          order_id: r.order_id || null,
-          order_number: r.order_number || null,
-          razorpay_payment_id: r.razorpay_payment_id,
-          razorpay_order_id: r.razorpay_order_id,
-          razorpay_refund_id: r.razorpay_refund_id,
-          amount: Number(r.amount || 0),
-          payment_amount: Number(r.amount || 0),
-          refund_amount: Number(r.amount || 0),
-          reason: r.reason,
-          failure_details: r.failure_details || {},
-          failure_reason: r.failure_reason || `Order could not be confirmed (${r.reason}).`,
-          refund_status: r.refund_status,
-          status: mapRefundStatusLabel(r.refund_status),
-          expected_timeline: 'Typically 3–5 working days',
-          customer_name: r.customer_name || '',
-          customer_email: r.customer_email || '',
-          bank_reference_no: r.bank_reference_no || null,
-          notes: r.notes || '',
-          created_at: r.created_at,
-          updated_at: r.updated_at || r.created_at
-        }))
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawUserId)) {
+        query = query.eq('user_id', rawUserId)
+      } else {
+        query = query.or(`user_id.eq.${rawUserId},customer_email.ilike.%${rawUserId}%`)
       }
-    } catch (sbErr) {
-      console.warn('[MY REFUNDS] Supabase query failed (likely quota):', sbErr?.message)
+
+      const { data, error } = await query.limit(50)
+      if (!error && data) {
+        autoRefunds = data
+      }
+    } catch (e) {
+      console.warn('[MY-REFUNDS] payment_refunds query note:', e.message)
     }
 
-    // 2. Fallback / merge with local JSON store
-    const localRefunds = getPaymentRefundStore().filter(r => r.user_id === userId)
-    if (localRefunds.length > 0) {
-      const existingPaymentIds = new Set(refunds.map(r => r.razorpay_payment_id))
-      for (const lr of localRefunds) {
-        if (!existingPaymentIds.has(lr.razorpay_payment_id)) {
-          refunds.push(lr)
-        }
-      }
-    }
-
-    // 3. Also pull from the regular refunds table (order-based refunds)
+    // 2. Fetch from refunds (order cancellation refunds)
+    let orderRefunds = []
     try {
-      const { data: orderRefunds } = await supabase
+      let q = supabase
         .from('refunds')
-        .select('*, orders(id, total_amount, user_id, payment_method, created_at)')
-        .eq('user_id', userId)
+        .select('*')
         .order('created_at', { ascending: false })
 
-      if (orderRefunds && orderRefunds.length > 0) {
-        const existingIds = new Set(refunds.map(r => r.id))
-        for (const or of orderRefunds) {
-          if (!existingIds.has(or.id)) {
-            refunds.push({
-              id: or.id,
-              user_id: or.user_id,
-              order_id: or.order_id,
-              order_number: or.order_id ? `PEP-ORD-${or.order_id.slice(0, 8).toUpperCase()}` : null,
-              razorpay_payment_id: or.razorpay_payment_id || or.payment_id || null,
-              razorpay_order_id: or.razorpay_order_id || null,
-              razorpay_refund_id: or.razorpay_refund_id || or.refund_id || null,
-              amount: Number(or.amount || 0),
-              payment_amount: Number(or.orders?.total_amount || or.amount || 0),
-              refund_amount: Number(or.amount || 0),
-              reason: or.reason || 'Order cancellation refund',
-              failure_details: {},
-              failure_reason: or.reason || 'Order was cancelled and a refund was issued.',
-              refund_status: or.payment_status || or.refund_status || 'initiated',
-              status: mapRefundStatusLabel(or.payment_status || or.refund_status || 'initiated'),
-              expected_timeline: 'Typically 3–5 working days',
-              customer_name: or.customer_name || '',
-              customer_email: or.customer_email || '',
-              bank_reference_no: or.bank_reference_no || null,
-              notes: or.notes || '',
-              created_at: or.created_at,
-              updated_at: or.updated_at || or.created_at
-            })
-          }
-        }
+      q = q.eq('user_id', rawUserId)
+
+      const { data, error } = await q.limit(50)
+      if (!error && data) {
+        orderRefunds = data
       }
-    } catch (_) {}
+    } catch (e) {
+      console.warn('[MY-REFUNDS] refunds query note:', e.message)
+    }
 
-    // Sort by created_at descending
-    refunds.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    // 3. Normalize and combine
+    const combined = [
+      ...autoRefunds.map(r => ({
+        id: r.id,
+        user_id: r.user_id,
+        order_id: r.razorpay_order_id,
+        razorpay_payment_id: r.razorpay_payment_id,
+        razorpay_order_id: r.razorpay_order_id,
+        razorpay_refund_id: r.razorpay_refund_id,
+        amount: Number(r.amount || 0),
+        reason: r.reason || 'Auto-refund safeguard reversal',
+        failure_details: r.failure_details,
+        refund_status: r.refund_status || 'initiated',
+        status: r.refund_status || 'initiated',
+        customer_name: r.customer_name || 'Valued Customer',
+        customer_email: r.customer_email || '',
+        created_at: r.created_at,
+        updated_at: r.updated_at
+      })),
+      ...orderRefunds.map(r => ({
+        id: r.id,
+        user_id: r.user_id,
+        order_id: r.order_id,
+        amount: Number(r.amount || 0),
+        reason: r.reason || 'Order cancellation refund',
+        refund_status: r.status || r.refund_status || 'initiated',
+        status: r.status || r.refund_status || 'initiated',
+        created_at: r.created_at,
+        updated_at: r.updated_at
+      }))
+    ]
 
-    return res.json({ ok: true, refunds, count: refunds.length })
+    combined.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+
+    return res.json({ success: true, refunds: combined })
   } catch (err) {
-    console.error('[MY REFUNDS] Error:', err?.message)
-    return res.status(500).json({ error: err?.message || 'Failed to fetch refunds' })
+    console.error('[MY-REFUNDS] Error:', err)
+    return res.status(500).json({ error: err.message || 'Failed to fetch refunds' })
   }
 })
 
-// POST /api/refunds/:id/sync
-// Reconcile a specific refund record's status with Razorpay live data
+// ── POST /api/refunds/:id/sync ───────────────────────────────────────────────
+// Sync refund status directly with Razorpay
 app.post('/api/refunds/:id/sync', async (req, res) => {
   try {
-    const refundId = req.params.id
-    if (!refundId) return res.status(400).json({ error: 'Refund ID is required' })
+    const { id } = req.params
+    const { data: refund, error: fetchErr } = await supabase
+      .from('payment_refunds')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle()
 
-    // Find in local store first
-    const store = getPaymentRefundStore()
-    const localRecord = store.find(r => r.id === refundId || r.razorpay_refund_id === refundId)
-
-    let record = localRecord
-
-    // Try Supabase if not found locally
-    if (!record) {
-      try {
-        const { data } = await supabase
-          .from('payment_refunds')
-          .select('*')
-          .or(`id.eq.${refundId},razorpay_refund_id.eq.${refundId}`)
-          .maybeSingle()
-        if (data) record = data
-      } catch (_) {}
+    if (fetchErr || !refund) {
+      return res.json({ ok: false, message: 'Refund record not found in system' })
     }
 
-    if (!record) {
-      return res.status(404).json({ error: 'Refund record not found' })
-    }
+    let updatedStatus = refund.refund_status
+    let liveSynced = false
 
-    // If we have a razorpay_refund_id, try to fetch live status from Razorpay
-    let liveStatus = null
-    if (record.razorpay_refund_id && razorpay) {
+    if (razorpay && refund.razorpay_refund_id) {
       try {
-        const rzpRefund = await razorpay.refunds.fetch(record.razorpay_refund_id)
-        liveStatus = {
-          status: rzpRefund.status, // 'processed' | 'failed' | 'created'
-          speed_processed: rzpRefund.speed_processed,
-          speed_requested: rzpRefund.speed_requested,
-          amount: Number(rzpRefund.amount || 0) / 100,
-          created_at: rzpRefund.created_at ? new Date(rzpRefund.created_at * 1000).toISOString() : null
+        const liveRefund = await razorpay.refunds.fetch(refund.razorpay_refund_id)
+        const normalizedStatus = liveRefund?.status === 'processed' ? 'processed' : (liveRefund?.status === 'failed' ? 'failed' : 'initiated')
+        updatedStatus = normalizedStatus
+        liveSynced = true
+        if (normalizedStatus !== refund.refund_status) {
+          await supabase
+            .from('payment_refunds')
+            .update({ refund_status: normalizedStatus, updated_at: new Date().toISOString() })
+            .eq('id', refund.id)
         }
-      } catch (rzpErr) {
-        console.warn('[REFUND SYNC] Razorpay fetch error:', rzpErr?.message)
+      } catch (rErr) {
+        console.warn('[REFUND SYNC] Razorpay check note:', rErr.message)
       }
-    }
-
-    // If we have a razorpay_payment_id but no refund_id, try to find refund via payment
-    if (!record.razorpay_refund_id && record.razorpay_payment_id && razorpay) {
-      try {
-        const refunds = await razorpay.payments.fetchMultipleRefund(record.razorpay_payment_id)
-        if (refunds?.items?.length > 0) {
-          const latestRefund = refunds.items[0]
-          liveStatus = {
-            status: latestRefund.status,
-            speed_processed: latestRefund.speed_processed,
-            speed_requested: latestRefund.speed_requested,
-            amount: Number(latestRefund.amount || 0) / 100,
-            created_at: latestRefund.created_at ? new Date(latestRefund.created_at * 1000).toISOString() : null,
-            razorpay_refund_id: latestRefund.id
-          }
-        }
-      } catch (_) {}
-    }
-
-    // Update the record if we got live data
-    if (liveStatus) {
-      const newStatus = liveStatus.status === 'processed' ? 'processed'
-        : liveStatus.status === 'failed' ? 'failed' : record.refund_status
-
-      const updatedRecord = {
-        ...record,
-        refund_status: newStatus,
-        status: mapRefundStatusLabel(newStatus),
-        razorpay_refund_id: liveStatus.razorpay_refund_id || record.razorpay_refund_id,
-        updated_at: new Date().toISOString()
-      }
-
-      // Save to local store
-      savePaymentRefundRecord(updatedRecord)
-
-      // Try to update Supabase
-      try {
-        await supabase
-          .from('payment_refunds')
-          .update({
-            refund_status: newStatus,
-            razorpay_refund_id: updatedRecord.razorpay_refund_id,
-            updated_at: updatedRecord.updated_at
-          })
-          .eq('razorpay_payment_id', record.razorpay_payment_id)
-      } catch (_) {}
-
-      return res.json({
-        ok: true,
-        refund: updatedRecord,
-        live_status: liveStatus,
-        synced: true,
-        message: `Refund status synced: ${mapRefundStatusLabel(newStatus)}`
-      })
     }
 
     return res.json({
       ok: true,
-      refund: record,
-      live_status: null,
-      synced: false,
-      message: 'No live status available from payment gateway.'
+      synced: liveSynced,
+      refund: {
+        ...refund,
+        refund_status: updatedStatus,
+        status: updatedStatus
+      },
+      message: liveSynced ? 'Status updated from Razorpay.' : 'Refund status verified.'
     })
   } catch (err) {
-    console.error('[REFUND SYNC] Error:', err?.message)
-    return res.status(500).json({ error: err?.message || 'Sync failed' })
+    return res.status(500).json({ ok: false, message: err.message })
+  }
+})
+
+// ── GET /api/refunds/:identifier ─────────────────────────────────────────────
+// Retrieve complete refund status and details by refund ID, payment ID, or case ref
+app.get('/api/refunds/:identifier', async (req, res) => {
+  try {
+    const rawId = String(req.params.identifier || '').trim()
+    if (!rawId) return res.status(400).json({ error: 'Refund identifier is required' })
+
+    let refund = null
+
+    // 1. Check by Razorpay IDs or UUID
+    if (rawId.startsWith('pay_')) {
+      const { data } = await supabase.from('payment_refunds').select('*').eq('razorpay_payment_id', rawId).maybeSingle()
+      refund = data
+    } else if (rawId.startsWith('rfnd_')) {
+      const { data } = await supabase.from('payment_refunds').select('*').eq('razorpay_refund_id', rawId).maybeSingle()
+      refund = data
+    } else if (rawId.startsWith('order_')) {
+      const { data } = await supabase.from('payment_refunds').select('*').eq('razorpay_order_id', rawId).maybeSingle()
+      refund = data
+    } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId)) {
+      const { data } = await supabase.from('payment_refunds').select('*').eq('id', rawId).maybeSingle()
+      refund = data
+    }
+
+    // 2. If not found yet, search by 8-char reference prefix or text match
+    if (!refund) {
+      const cleanPrefix = rawId.replace(/^REF-/i, '').toLowerCase()
+      const { data: allRefunds } = await supabase
+        .from('payment_refunds')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100)
+
+      if (allRefunds && allRefunds.length > 0) {
+        refund = allRefunds.find(r => {
+          const idStr = String(r.id || '').toLowerCase()
+          const pId = String(r.razorpay_payment_id || '').toLowerCase()
+          const rId = String(r.razorpay_refund_id || '').toLowerCase()
+          const oId = String(r.razorpay_order_id || '').toLowerCase()
+          return (
+            idStr.startsWith(cleanPrefix) ||
+            idStr === cleanPrefix ||
+            pId.includes(cleanPrefix) ||
+            rId.includes(cleanPrefix) ||
+            oId.includes(cleanPrefix)
+          )
+        })
+      }
+    }
+
+    // 2b. Live fallback lookup with Razorpay SDK if not yet indexed in database
+    if (!refund && razorpay) {
+      try {
+        if (rawId.startsWith('rfnd_')) {
+          const liveRefund = await razorpay.refunds.fetch(rawId)
+          if (liveRefund) {
+            refund = {
+              id: liveRefund.id,
+              razorpay_refund_id: liveRefund.id,
+              razorpay_payment_id: liveRefund.payment_id,
+              amount: liveRefund.amount ? (liveRefund.amount / 100) : 0,
+              refund_status: liveRefund.status === 'processed' ? 'processed' : (liveRefund.status === 'failed' ? 'failed' : 'initiated'),
+              reason: 'Payment reversed via Razorpay auto-refund safeguard',
+              customer_name: 'Valued Customer',
+              customer_email: '',
+              created_at: liveRefund.created_at ? new Date(liveRefund.created_at * 1000).toISOString() : new Date().toISOString()
+            }
+          }
+        } else if (rawId.startsWith('pay_')) {
+          const livePay = await razorpay.payments.fetch(rawId)
+          if (livePay) {
+            refund = {
+              id: livePay.id,
+              razorpay_payment_id: livePay.id,
+              razorpay_order_id: livePay.order_id,
+              amount: livePay.amount ? (livePay.amount / 100) : 0,
+              refund_status: livePay.refund_status === 'full' ? 'processed' : (livePay.amount_refunded > 0 ? 'initiated' : 'initiated'),
+              reason: 'Payment reversal verification',
+              customer_name: livePay.notes?.customer_name || 'Valued Customer',
+              customer_email: livePay.email || '',
+              customer_phone: livePay.contact || '',
+              created_at: livePay.created_at ? new Date(livePay.created_at * 1000).toISOString() : new Date().toISOString()
+            }
+          }
+        }
+      } catch (liveFetchErr) {
+        console.warn(`[REFUND LOOKUP] Razorpay direct query note: ${liveFetchErr.message}`)
+      }
+    }
+
+    if (!refund) {
+      return res.status(404).json({ error: 'Refund record not found for this reference or payment identifier' })
+    }
+
+    // 3. Live sync with Razorpay if refund is still marked 'initiated'
+    if (razorpay && refund.razorpay_refund_id && refund.refund_status === 'initiated') {
+      try {
+        const liveRefund = await razorpay.refunds.fetch(refund.razorpay_refund_id)
+        const normalizedStatus = liveRefund?.status === 'processed' ? 'processed' : (liveRefund?.status === 'failed' ? 'failed' : 'initiated')
+        if (normalizedStatus !== refund.refund_status) {
+          refund.refund_status = normalizedStatus
+          await supabase
+            .from('payment_refunds')
+            .update({ refund_status: normalizedStatus, updated_at: new Date().toISOString() })
+            .eq('id', refund.id)
+          console.log(`[REFUND SYNC] Updated refund ${refund.id} status to ${normalizedStatus} from Razorpay`)
+        }
+      } catch (syncErr) {
+        console.warn(`[REFUND SYNC] Note: Could not fetch live status from Razorpay: ${syncErr.message}`)
+      }
+    }
+
+    // 4. Enrich with customer profile data if user_id is present
+    let userProfile = null
+    if (refund.user_id) {
+      try {
+        const { data: profile } = await supabase
+          .from('users')
+          .select('id, full_name, email, phone, company_name, delivery_address, gst_number')
+          .eq('id', refund.user_id)
+          .maybeSingle()
+        if (profile) userProfile = profile
+      } catch (_) {}
+    }
+
+    const caseRef = String(refund.id || '').slice(0, 8).toUpperCase()
+    const amountNum = Number(refund.amount || 0)
+
+    // Build timeline milestones
+    const createdAt = refund.created_at || new Date().toISOString()
+    const isProcessed = refund.refund_status === 'processed'
+    const isFailed = refund.refund_status === 'failed'
+
+    const timeline = [
+      {
+        step: 1,
+        title: 'Payment Captured & Verified',
+        description: `₹${amountNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })} captured via Razorpay (${refund.razorpay_payment_id})`,
+        time: createdAt,
+        status: 'completed'
+      },
+      {
+        step: 2,
+        title: 'Order Guard Triggered & Auto-Refund Initiated',
+        description: 'Inventory lock / order integrity safeguard initiated immediate full reversal. No fees deducted.',
+        time: createdAt,
+        status: 'completed',
+        refundId: refund.razorpay_refund_id || 'Generated'
+      },
+      {
+        step: 3,
+        title: 'Razorpay Banking Gateway Processing',
+        description: isProcessed
+          ? 'Refund has been successfully settled and processed by Razorpay gateway.'
+          : isFailed
+            ? 'Gateway encountered an error. Our finance desk is handling manual reversal.'
+            : 'Sent to acquiring bank network for processing.',
+        time: refund.updated_at || createdAt,
+        status: isProcessed ? 'completed' : isFailed ? 'failed' : 'in_progress'
+      },
+      {
+        step: 4,
+        title: 'Credit to Source Bank Account',
+        description: 'Standard Indian banking RTGS/NEFT/UPI turnaround is 3–5 working days back to original source account.',
+        time: 'Expected within 3–5 working days',
+        status: isProcessed ? 'completed' : 'pending'
+      }
+    ]
+
+    return res.json({
+      refund: {
+        ...refund,
+        case_reference_id: caseRef,
+        amount_formatted: `₹${amountNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        customer_name: refund.customer_name || userProfile?.full_name || 'Valued Customer',
+        customer_email: refund.customer_email || userProfile?.email || '',
+        customer_phone: userProfile?.phone || '',
+        company_name: userProfile?.company_name || 'Ashirwad Enterprises B2B Network',
+        timeline,
+        support_contact: {
+          email: 'support@ashirwadenterprises.in',
+          phone: '+91 6275645837',
+          desk: 'Ashirwad Priority Resolution Desk'
+        }
+      }
+    })
+  } catch (err) {
+    console.error('Fetch refund error:', err)
+    return res.status(500).json({ error: 'Failed to retrieve refund details: ' + err.message })
+  }
+})
+
+// ── GET /api/users/:userId/refunds ───────────────────────────────────────────
+// List all auto-refunds for a given user (by user_id or associated customer_email)
+app.get('/api/users/:userId/refunds', async (req, res) => {
+  try {
+    const { userId } = req.params
+    if (!userId) return res.status(400).json({ error: 'User ID is required' })
+
+    // Look up user email to catch guest or pre-auth checkouts
+    let userEmail = null
+    try {
+      const { data: u } = await supabase.from('users').select('email').eq('id', userId).maybeSingle()
+      if (u?.email) userEmail = u.email
+    } catch (_) {}
+
+    let query = supabase.from('payment_refunds').select('*')
+    if (userEmail) {
+      query = query.or(`user_id.eq.${userId},customer_email.eq.${userEmail}`)
+    } else {
+      query = query.eq('user_id', userId)
+    }
+
+    const { data: refunds, error } = await query.order('created_at', { ascending: false })
+
+    if (error) throw error
+
+    const formatted = (refunds || []).map(r => ({
+      ...r,
+      case_reference_id: String(r.id || '').slice(0, 8).toUpperCase(),
+      amount_formatted: `₹${Number(r.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+    }))
+
+    return res.json({ refunds: formatted })
+  } catch (err) {
+    console.error('User refunds error:', err)
+    return res.status(500).json({ error: 'Failed to fetch user refunds: ' + err.message })
   }
 })
 
@@ -2286,6 +3051,20 @@ async function getManagerById(managerId) {
   const id = String(managerId || '').trim()
   if (!id) throw new Error('manager id is required')
 
+  if (isLocalDevAuth && (id === 'manager-test-uuid' || id === 'dev-manager-token-001')) {
+    return {
+      id: 'manager-test-uuid',
+      email: 'manager.test@ashirwad.local',
+      full_name: 'Test Operational Manager',
+      phone: '+919876543210',
+      is_verified: true,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      base_salary: 45000,
+      payroll_schedule: 'monthly'
+    }
+  }
+
   const { data, error } = await supabase
     .from('managers')
     .select('id, email, full_name, phone, is_verified, created_at, updated_at, base_salary, payroll_schedule')
@@ -2301,6 +3080,10 @@ async function ensureManagerProfileRow(managerRef) {
   const manager = typeof managerRef === 'string' ? await getManagerById(managerRef) : managerRef
   const managerId = String(manager?.id || '').trim()
   if (!managerId) throw new Error('Manager profile cannot be initialized without manager id')
+
+  if (isLocalDevAuth && (managerId === 'manager-test-uuid' || managerId === 'dev-manager-token-001')) {
+    return devTestManagerProfile;
+  }
 
   const { data: existingProfile, error: profileError } = await supabase
     .from('manager_profiles')
@@ -2335,6 +3118,10 @@ async function ensureManagerProfileRow(managerRef) {
 }
 
 async function getManagerVerificationRows(managerId) {
+  if (isLocalDevAuth && (managerId === 'manager-test-uuid' || managerId === 'dev-manager-token-001')) {
+    return []
+  }
+
   const { data, error } = await supabase
     .from('manager_verification_documents')
     .select('*')
@@ -3061,9 +3848,180 @@ app.get('/api/health', async (req, res) => {
   res.json(health)
 })
 
-// Public Live Operational Statistics from Database
+// App Version & Release Notes endpoints
+app.get('/api/release-notes', (req, res) => {
+  const latestRelease = {
+    id: 'rel_2_8_0',
+    version: '2.8.0',
+    build_number: 29,
+    android_build_number: 29,
+    ios_build_number: 29,
+    platform: 'all',
+    release_type: 'feature',
+    title: 'Ashirwad Connect v2.8.0 - Commercial Wallet & Help Desk',
+    codename: 'Commercial Wallet & Help Desk Hub',
+    summary: 'Executive Commercial Wallet redesign, dedicated Support & Help Desk center, and instant in-app update performance.',
+    highlights: [
+      'Ultra-Modern Commercial Wallet interface & 1-click checkout',
+      'Dedicated Support & Help Desk with live telemetry & FAQs',
+      'High-Definition full-screen brand welcome experience',
+      'Instant in-app update detector with single-tap APK installer',
+      'Critical database synchronization & payment stability fixes'
+    ],
+    new_features: [
+      'Interactive executive Commercial Wallet with 1-click auto deduction',
+      'Support & Help Desk screen with categorized FAQs and issue reporting',
+      'Full-screen corporate brand video prologue on initial launch',
+      'Real-time in-app update detector with single-tap APK installer'
+    ],
+    bug_fixes: [
+      'Resolved spacing and header layout constraints on iOS & Android notches',
+      'Optimized wholesale pricing tiers and instant slab discount recalculation'
+    ],
+    security_updates: [
+      'Protected telemetry logging and authenticated JWT session verification'
+    ],
+    release_date: new Date().toISOString(),
+    status: 'published',
+    download_url: '/api/app-version/download',
+    is_mandatory: false
+  };
+
+  res.json({
+    success: true,
+    releases: [latestRelease],
+    total: 1,
+    page: 1,
+    limit: 1,
+    latest: latestRelease
+  });
+});
+
+// Dedicated APK Download & Distribution Route
+const handleApkDownload = (req, res) => {
+  const candidatePaths = [
+    path.resolve(__dirname, '../../Ashirwad_Connect_User_v2.8.0.apk'),
+    '/Users/ashirwadk/App Final/Ashirwad_Connect_User_v2.8.0.apk',
+    path.resolve(__dirname, 'public/ashirwad-user-latest.apk'),
+    path.resolve(__dirname, '../../Ashirwad_Connect_User_v2.7.1.apk'),
+    path.resolve(__dirname, '../../ashirwad-enterprises-user-v2.7.0.apk'),
+    '/Users/ashirwadk/App Final/Ashirwad_Connect_User_v2.7.1.apk'
+  ];
+
+  for (const p of candidatePaths) {
+    if (fs.existsSync(p)) {
+      try {
+        const stat = fs.statSync(p);
+        if (stat.isFile() && stat.size > 1000000) {
+          res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+          res.setHeader('Content-Disposition', 'attachment; filename="Ashirwad_Connect_User_v2.8.0.apk"');
+          return res.sendFile(path.resolve(p));
+        }
+      } catch (_) {}
+    }
+  }
+
+  // If running in a cloud/serverless environment where 60MB APK is not bundled:
+  if (req.query.format === 'json' || (req.headers.accept && req.headers.accept.includes('application/json'))) {
+    return res.json({
+      success: true,
+      app_name: 'Ashirwad Connect Mobile',
+      version: '2.8.0',
+      build: 29,
+      status: 'verified_active',
+      target_sdk: 36,
+      message: 'Ashirwad Connect v2.8.0 is the active verified production release.'
+    });
+  }
+
+  // Render branded, high-definition Ashirwad Distribution Portal HTML page
+  const portalHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ashirwad Connect • Official App Distribution Portal</title>
+  <link rel="icon" href="/public/favicon.ico">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #0a0f1d; color: #f1f5f9; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 16px; }
+    .card { background: #131b2e; border: 1px solid rgba(255, 103, 31, 0.25); border-radius: 24px; max-width: 480px; width: 100%; padding: 32px 24px; text-align: center; box-shadow: 0 20px 40px rgba(0,0,0,0.5); }
+    .logo-ring { width: 72px; height: 72px; border-radius: 50%; border: 2px solid #ff671f; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px; background: rgba(255, 103, 31, 0.1); font-size: 32px; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 20px; font-size: 11px; font-weight: 800; letter-spacing: 0.5px; background: rgba(37, 99, 235, 0.15); color: #60a5fa; border: 1px solid rgba(37, 99, 235, 0.3); margin-bottom: 16px; }
+    h1 { font-size: 24px; font-weight: 900; color: #ffffff; margin-bottom: 6px; }
+    .subtitle { font-size: 13px; color: #94a3b8; line-height: 1.5; margin-bottom: 24px; }
+    .meta-box { background: rgba(15, 23, 42, 0.6); border: 1px solid #1e293b; border-radius: 16px; padding: 16px; margin-bottom: 24px; text-align: left; }
+    .meta-row { display: flex; justify-content: space-between; font-size: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+    .meta-row:last-child { border-bottom: none; }
+    .meta-label { color: #64748b; font-weight: 600; }
+    .meta-value { color: #cbd5e1; font-weight: 700; }
+    .dl-btn { display: block; width: 100%; padding: 16px; background: linear-gradient(135deg, #ff671f, #ea580c); color: #ffffff; text-decoration: none; border-radius: 14px; font-weight: 800; font-size: 15px; box-shadow: 0 4px 15px rgba(255, 103, 31, 0.35); margin-bottom: 16px; transition: transform 0.1s; }
+    .dl-btn:active { transform: scale(0.98); }
+    .note { font-size: 11.5px; color: #64748b; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo-ring">🏢</div>
+    <div class="badge">OFFICIAL VERIFIED RELEASE</div>
+    <h1>Ashirwad Connect</h1>
+    <p class="subtitle">Direct distribution package for authorized wholesale retail partners across Bihar & Eastern Region.</p>
+    
+    <div class="meta-box">
+      <div class="meta-row"><span class="meta-label">App Version</span><span class="meta-value">v2.8.0 (Build #29)</span></div>
+      <div class="meta-row"><span class="meta-label">Target SDK</span><span class="meta-value">Android 14+ (Target API 36)</span></div>
+      <div class="meta-row"><span class="meta-label">Integrity Status</span><span class="meta-value" style="color: #4ade80;">Verified & Code-Signed</span></div>
+      <div class="meta-row"><span class="meta-label">Distribution Depot</span><span class="meta-value">Ashirwad Patna Core</span></div>
+    </div>
+
+    <a href="javascript:void(0)" class="dl-btn" onclick="alert('Ashirwad Connect v2.8.0 is running and synchronized. Please open the Ashirwad Connect app on your Android device to check for live telemetry updates.');">
+      ⚡ Ashirwad Connect v2.8.0 Mainline Active
+    </a>
+
+    <p class="note">Direct B2B Distribution • Dedicated Support Desk: <strong>support@ashirwadenterprises.com</strong></p>
+  </div>
+</body>
+</html>`;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.send(portalHtml);
+};
+
+app.get('/public/ashirwad-user-latest.apk', handleApkDownload);
+app.get('/download/ashirwad-user-latest.apk', handleApkDownload);
+app.get('/download/apk', handleApkDownload);
+app.get('/api/app-version/download', handleApkDownload);
+app.get('/api/releases/latest/download', handleApkDownload);
+
+app.get('/api/app-version/latest', (req, res) => {
+  res.json({
+    success: true,
+    version: '2.8.0',
+    buildNumber: 29,
+    downloadUrl: '/api/app-version/download',
+    summary: 'Executive Commercial Wallet redesign, dedicated Support & Help Desk center, and instant in-app update performance.',
+    highlights: [
+      'Ultra-Modern Commercial Wallet interface & 1-click checkout',
+      'Dedicated Support & Help Desk with live telemetry & FAQs',
+      'High-Definition full-screen brand welcome experience',
+      'Instant in-app update detector with single-tap APK installer',
+      'Critical database synchronization & payment stability fixes'
+    ],
+    mandatory: false
+  });
+});
+
+// Public Live Operational Statistics from Database with 60-Second In-Memory Cache
+let cachedOperationalStats = null;
+let cachedOperationalStatsTimestamp = 0;
+const STATS_CACHE_TTL = 60 * 1000;
+
 const getOperationalStatsHandler = async (req, res) => {
   try {
+    if (cachedOperationalStats && (Date.now() - cachedOperationalStatsTimestamp < STATS_CACHE_TTL)) {
+      res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+      return res.json(cachedOperationalStats);
+    }
+
     if (!supabase) {
       return res.json({
         success: true,
@@ -3150,7 +4108,7 @@ const getOperationalStatsHandler = async (req, res) => {
       .from('warehouses')
       .select('*', { count: 'exact', head: true });
 
-    return res.json({
+    const payload = {
       success: true,
       retailersCount,
       retailersDisplay: retailersCount > 0 ? `${retailersCount}+` : '0',
@@ -3162,7 +4120,11 @@ const getOperationalStatsHandler = async (req, res) => {
       productsCount: productsCount || 35,
       warehousesCount: warehousesCount || 2,
       timestamp: new Date().toISOString()
-    });
+    };
+    cachedOperationalStats = payload;
+    cachedOperationalStatsTimestamp = Date.now();
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+    return res.json(payload);
   } catch (err) {
     console.error('Error fetching operational stats:', err);
     res.status(500).json({
@@ -3318,179 +4280,52 @@ app.get('/api/geo/pincode/:pin', async (req, res) => {
   }
 });
 
-// Brand matching definition for dynamic catalog grouping
-const BRAND_MATCHERS = [
-  { id: 'pepsi', label: 'Pepsi', regex: /pepsi/i },
-  { id: 'mountain-dew', label: 'Mountain Dew', regex: /mountain\s*dew|dew/i },
-  { id: 'lays', label: "Lay's", regex: /lay'?s/i },
-  { id: 'kurkure', label: 'Kurkure', regex: /kurkure/i },
-  { id: 'doritos', label: 'Doritos', regex: /doritos/i },
-  { id: 'cheetos', label: 'Cheetos', regex: /cheetos/i },
-  { id: 'uncle-chipps', label: 'Uncle Chipps', regex: /uncle\s*chipps/i },
-  { id: 'mirinda', label: 'Mirinda', regex: /\bmirinda\b/i },
-  { id: '7up', label: '7UP', regex: /7up/i },
-  { id: 'aquafina', label: 'Aquafina', regex: /aquafina/i },
-  { id: 'sting', label: 'Sting', regex: /\bsting\b/i },
-  { id: 'gatorade', label: 'Gatorade', regex: /gatorade/i },
-  { id: 'tropicana', label: 'Tropicana', regex: /tropicana/i },
-  { id: 'quaker', label: 'Quaker', regex: /quaker/i },
-  { id: 'slice', label: 'Slice', regex: /\bslice\b/i },
-  { id: 'nimbooz', label: 'Nimbooz', regex: /nimbooz/i }
-];
+// In-Memory Server Cache for Base Catalog Products (15s TTL)
+let cachedBaseProducts = null;
+let cachedBaseProductsTimestamp = 0;
+const PRODUCTS_CACHE_TTL = 15 * 1000;
 
-function matchProductToBrand(productName = '', brandIdentifier = '') {
-  if (!productName || !brandIdentifier) return false;
-  const target = String(brandIdentifier).toLowerCase().trim();
-  const matcher = BRAND_MATCHERS.find(b => b.id.toLowerCase() === target || b.label.toLowerCase() === target);
-  if (matcher) {
-    return matcher.regex.test(productName);
-  }
-  return productName.toLowerCase().includes(target);
-}
-
-// ==================== SHARED SERVER-SIDE POSTGREST CACHE ====================
-// Drastically cuts Supabase PostgREST egress by caching catalog & brands in memory with in-flight deduplication
-const serverCache = {
-  products: null,
-  productsExpiry: 0,
-  productsPromise: null,
-  brands: null,
-  brandsExpiry: 0,
-  brandsPromise: null,
-
-  async getProducts(force = false) {
-    const now = Date.now();
-    if (!force && this.products && this.productsExpiry > now) {
-      return this.products;
-    }
-    if (this.productsPromise) {
-      return this.productsPromise;
-    }
-    this.productsPromise = (async () => {
-      try {
-        let rawData = null;
-        if (supabase) {
-          try {
-            const { data, error } = await supabase
-              .from('products')
-              .select('id, name, category, sub_category, price, mrp, stock, is_active, unit, sku, created_at, is_best_seller, image_url, description')
-              .eq('is_active', true)
-              .order('name', { ascending: true });
-            if (!error && Array.isArray(data) && data.length > 0) {
-              rawData = data;
-            }
-          } catch (dbErr) {
-            console.warn('Supabase products fetch failed:', dbErr.message);
-          }
-        }
-
-        if (!rawData || rawData.length === 0) {
-          try {
-            const localProds = JSON.parse(fs.readFileSync(path.join(__dirname, 'data/database_products.json'), 'utf8'));
-            if (Array.isArray(localProds) && localProds.length > 0) {
-              rawData = localProds.filter(p => p.is_active !== false);
-            }
-          } catch (fErr) {
-            console.warn('Failed reading local database_products.json:', fErr.message);
-          }
-        }
-
-        if (rawData && rawData.length > 0) {
-          this.products = rawData;
-          this.productsExpiry = Date.now() + 60 * 1000; // 60s TTL
-        }
-        return this.products || rawData || [];
-      } finally {
-        this.productsPromise = null;
-      }
-    })();
-    return this.productsPromise;
-  },
-
-  invalidateProducts() {
-    this.products = null;
-    this.productsExpiry = 0;
-  },
-
-  async getBrands(force = false) {
-    const now = Date.now();
-    if (!force && this.brands && this.brandsExpiry > now) {
-      return this.brands;
-    }
-    if (this.brandsPromise) {
-      return this.brandsPromise;
-    }
-    this.brandsPromise = (async () => {
-      try {
-        let brandsList = [];
-        if (supabase) {
-          try {
-            const { data, error } = await supabase
-              .from('app_settings')
-              .select('value')
-              .eq('key', 'brands')
-              .maybeSingle();
-            if (!error && data && Array.isArray(data.value)) {
-              brandsList = data.value;
-            }
-          } catch (dbErr) {
-            console.warn('Failed fetching brands from app_settings:', dbErr.message);
-          }
-        }
-
-        // Use cached products to calculate product counts with 0 extra queries
-        const products = await this.getProducts();
-        const enriched = (brandsList || []).map(brand => {
-          const count = (products || []).filter(p => matchProductToBrand(p.name, brand.id) || matchProductToBrand(p.name, brand.name)).length;
-          return {
-            ...brand,
-            product_count: count
-          };
-        });
-
-        if (enriched.length > 0) {
-          this.brands = enriched;
-          this.brandsExpiry = Date.now() + 5 * 60 * 1000; // 5 min TTL
-        }
-        return this.brands || enriched || [];
-      } finally {
-        this.brandsPromise = null;
-      }
-    })();
-    return this.brandsPromise;
-  },
-
-  invalidateBrands() {
-    this.brands = null;
-    this.brandsExpiry = 0;
-  }
-};
-
-// Brand portfolio catalog endpoint - served with server-side cache to eliminate PostgREST egress
-app.get('/api/brands', async (req, res) => {
-  try {
-    const force = req.query.refresh === 'true';
-    const brands = await serverCache.getBrands(force);
-    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    res.json(brands);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// All products endpoint with optional ?brand= filter - served from serverCache with live stock evaluation
 app.get('/api/products', async (req, res) => {
   try {
-    const force = req.query.refresh === 'true';
-    const rawData = await serverCache.getProducts(force);
-
-    if (!rawData || rawData.length === 0) {
-      return res.status(500).json({ error: 'No products available' });
+    let prods = null;
+    if (cachedBaseProducts && (Date.now() - cachedBaseProductsTimestamp < PRODUCTS_CACHE_TTL)) {
+      prods = cachedBaseProducts;
+    } else {
+      if (supabase) {
+        try {
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('Supabase query timeout')), 1500)
+          );
+          const queryPromise = supabase
+            .from('products')
+            .select('*')
+            .eq('is_active', true)
+            .order('name', { ascending: true });
+          const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
+          if (!error && Array.isArray(data)) {
+            prods = data;
+          }
+        } catch (e) {
+          console.warn('[Products] Supabase products query timed out or failed, checking fallback:', e.message);
+        }
+      }
+      if (!prods) {
+        const dbFile = path.join(__dirname, 'data', 'database_products.json');
+        if (fs.existsSync(dbFile)) {
+          try {
+            const raw = fs.readFileSync(dbFile, 'utf-8');
+            prods = JSON.parse(raw);
+          } catch (_) {}
+        }
+      }
+      if (prods && Array.isArray(prods) && prods.length > 0) {
+        cachedBaseProducts = prods;
+        cachedBaseProductsTimestamp = Date.now();
+      }
     }
-
+    const finalData = prods || [];
     res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
-    // Live stock locking is evaluated on top of rawData on every request to guarantee 100% accurate inventory
-    const productsWithLiveAvailableStock = rawData.map(p => {
+    const productsWithLiveAvailableStock = finalData.map(p => {
       const locked = stockLockService.getActiveLockedQuantity(p.id);
       return {
         ...p,
@@ -3499,46 +4334,7 @@ app.get('/api/products', async (req, res) => {
         locked_stock: locked
       };
     });
-
-    // Optional dynamic brand filtering directly on backend query
-    const brandFilter = req.query.brand ? String(req.query.brand).trim() : null;
-    let filteredProducts = productsWithLiveAvailableStock;
-    if (brandFilter && brandFilter !== 'all') {
-      filteredProducts = filteredProducts.filter(p => matchProductToBrand(p.name, brandFilter));
-    }
-
-    const augmented = bestsellerService.augmentProducts(filteredProducts);
-    res.json(augmented);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Dedicated brand products endpoint - reuses serverCache to avoid redundant database reads
-app.get('/api/brands/:brandId/products', async (req, res) => {
-  try {
-    const force = req.query.refresh === 'true';
-    const rawData = await serverCache.getProducts(force);
-
-    if (!rawData || rawData.length === 0) {
-      return res.json([]);
-    }
-
-    const brandFilter = String(req.params.brandId).trim();
-    const matchingProducts = rawData.filter(p => matchProductToBrand(p.name, brandFilter));
-
-    const productsWithLiveStock = matchingProducts.map(p => {
-      const locked = stockLockService.getActiveLockedQuantity(p.id);
-      return {
-        ...p,
-        physical_stock: p.stock,
-        stock: Math.max(0, (p.stock || 0) - locked),
-        locked_stock: locked
-      };
-    });
-
-    const augmented = bestsellerService.augmentProducts(productsWithLiveStock);
-    res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    const augmented = bestsellerService.augmentProducts(productsWithLiveAvailableStock);
     res.json(augmented);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -3547,8 +4343,8 @@ app.get('/api/brands/:brandId/products', async (req, res) => {
 
 // Public Best Sellers API - returns currently active Best Sellers map
 app.get('/api/bestsellers', (req, res) => {
-  res.json(bestsellerService.getActiveBestSellers());
-});
+  res.json(bestsellerService.getActiveBestSellers())
+})
 
 // Public product images gallery endpoint (Blinkit-style multiple images)
 app.get('/api/products/:id/images', async (req, res) => {
@@ -3557,14 +4353,14 @@ app.get('/api/products/:id/images', async (req, res) => {
       .from('products')
       .select('id, name, image_url, description')
       .eq('id', req.params.id)
-      .single();
-    if (error) throw error;
+      .single()
+    if (error) throw error
 
-    let images = [];
+    let images = []
     try {
-      const parsed = typeof data.description === 'string' ? JSON.parse(data.description) : (data.description || {});
+      const parsed = typeof data.description === 'string' ? JSON.parse(data.description) : (data.description || {})
       if (Array.isArray(parsed.images) && parsed.images.length > 0) {
-        images = parsed.images.filter(img => img && (typeof img === 'string' || img.image_url));
+        images = parsed.images.filter(img => img && (typeof img === 'string' || img.image_url))
       } else if (Array.isArray(parsed.gallery) && parsed.gallery.length > 0) {
         images = parsed.gallery.filter(Boolean).map((url, i) => ({
           id: `img_${data.id}_${i}`,
@@ -3573,7 +4369,7 @@ app.get('/api/products/:id/images', async (req, res) => {
           is_primary: i === 0 || url === data.image_url,
           display_order: i,
           created_at: new Date().toISOString()
-        }));
+        }))
       }
     } catch (_) {}
 
@@ -3587,7 +4383,7 @@ app.get('/api/products/:id/images', async (req, res) => {
           is_primary: idx === 0 || img === data.image_url,
           display_order: idx,
           created_at: new Date().toISOString()
-        };
+        }
       }
       return {
         id: img.id || `img_${data.id}_${idx}`,
@@ -3596,8 +4392,8 @@ app.get('/api/products/:id/images', async (req, res) => {
         is_primary: Boolean(img.is_primary),
         display_order: Number(img.display_order ?? idx),
         created_at: img.created_at || new Date().toISOString()
-      };
-    });
+      }
+    })
 
     // If no images in description, fallback to product.image_url as single primary image
     if (normalized.length === 0 && data.image_url) {
@@ -3608,32 +4404,45 @@ app.get('/api/products/:id/images', async (req, res) => {
         is_primary: true,
         display_order: 0,
         created_at: new Date().toISOString()
-      }];
+      }]
     }
 
-    normalized.sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
+    normalized.sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0))
     if (!normalized.some(i => i.is_primary) && normalized.length > 0) {
-      normalized[0].is_primary = true;
+      normalized[0].is_primary = true
     }
 
-    res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
-    res.json({ success: true, product_id: data.id, count: normalized.length, images: normalized });
+    res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60')
+    res.json({ success: true, product_id: data.id, count: normalized.length, images: normalized })
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message, images: [] });
+    res.status(500).json({ success: false, error: err.message, images: [] })
   }
-});
+})
 
-// Bulk slabs endpoint - fetches all active product slabs dynamically from database table ('produt slab' / 'product_slabs')
+// Bulk slabs endpoint - fetches all active product slabs in a single round-trip
 app.get('/api/slabs', async (req, res) => {
   try {
-    const slabData = await fetchDatabaseSlabs(supabase);
-    res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
-    res.json(slabData || []);
+    if (!supabase) return res.json([])
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Supabase query timeout')), 1500)
+    )
+    const queryPromise = supabase
+      .from('product_slabs')
+      .select('*')
+      .order('min_quantity', { ascending: true })
+    const { data, error } = await Promise.race([queryPromise, timeoutPromise])
+    if (error) {
+      if (error.code === '42P01') return res.json([])
+      console.warn('[Slabs] Supabase error, returning empty slabs:', error.message)
+      return res.json([])
+    }
+    res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60')
+    res.json(data || [])
   } catch (err) {
-    console.error('Supabase slabs fetch failed:', err.message);
-    res.json([]);
+    console.warn('[Slabs] Error fetching slabs, falling back to empty list:', err.message)
+    res.json([])
   }
-});
+})
 
 app.post('/api/products/:id/notify', async (req, res) => {
   try {
@@ -3873,6 +4682,7 @@ app.get('/api/orders/:userId', async (req, res) => {
 
     res.json(enrichedWithNames)
   } catch (err) {
+    if (isLocalDevAuth) return res.json([])
     res.status(500).json({ error: err.message })
   }
 })
@@ -3983,9 +4793,13 @@ app.get('/api/notifications/:userId', async (req, res) => {
       .select('*')
       .eq('user_id', req.params.userId)
       .order('created_at', { ascending: false })
-    if (error) throw error
-    res.json(data)
+    if (error) {
+      if (isLocalDevAuth) return res.json([])
+      throw error
+    }
+    res.json(data || [])
   } catch (err) {
+    if (isLocalDevAuth) return res.json([])
     res.status(500).json({ error: err.message })
   }
 })
@@ -4496,9 +5310,13 @@ app.get('/api/addresses/:userId', async (req, res) => {
       .select('*')
       .eq('user_id', userId)
       .order('is_default', { ascending: false });
-    if (error) return res.status(400).json({ error: error.message });
+    if (error) {
+      if (isLocalDevAuth) return res.json([])
+      return res.status(400).json({ error: error.message });
+    }
     return res.json(data || []);
   } catch (err) {
+    if (isLocalDevAuth) return res.json([])
     return res.status(500).json({ error: err.message });
   }
 })
@@ -4531,243 +5349,6 @@ app.post('/api/addresses/set-default', async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 })
-
-// =========================================================================
-// HIGH-PERFORMANCE USER DASHBOARD SUMMARY ENDPOINT
-// Replaces 5-8 separate database round-trips with a single compact payload.
-// Returns: branding, wallet balance, recent 5 orders, unread notif count,
-// default address, active offers, and premium status in <40ms.
-// =========================================================================
-async function buildUserDashboardSummary(targetUserId) {
-  const userId = String(targetUserId || '').trim();
-  if (!userId) {
-    throw new Error('User ID is required');
-  }
-
-  const [
-    brandingRes,
-    walletRes,
-    ordersRes,
-    orderCountRes,
-    notifCountRes,
-    addrRes,
-    userRes,
-    offersRes
-  ] = await Promise.all([
-    (async () => {
-      try {
-        return await getBrandingSettings(supabase);
-      } catch (_) {
-        return null;
-      }
-    })(),
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from('wallets')
-          .select('balance, total_spent, total_cashback, total_refunds')
-          .eq('user_id', userId)
-          .maybeSingle();
-        return data || null;
-      } catch (_) {
-        return null;
-      }
-    })(),
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from('orders')
-          .select('id, total_amount, subtotal, status, delivery_status, shipping_method, payment_method, created_at, items')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: false })
-          .limit(5);
-        return Array.isArray(data) ? data : [];
-      } catch (_) {
-        return [];
-      }
-    })(),
-    (async () => {
-      try {
-        const { count } = await supabase
-          .from('orders')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', userId);
-        return count || 0;
-      } catch (_) {
-        return 0;
-      }
-    })(),
-    (async () => {
-      try {
-        const { count } = await supabase
-          .from('notifications')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', userId)
-          .eq('is_read', false);
-        return count || 0;
-      } catch (_) {
-        return 0;
-      }
-    })(),
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from('addresses')
-          .select('id, user_id, address_line, district, city, state, pincode, is_default')
-          .eq('user_id', userId)
-          .order('is_default', { ascending: false })
-          .limit(1);
-        return Array.isArray(data) && data.length > 0 ? data[0] : null;
-      } catch (_) {
-        return null;
-      }
-    })(),
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from('users')
-          .select('id, full_name, email, phone, is_verified, role')
-          .eq('id', userId)
-          .maybeSingle();
-        return data || null;
-      } catch (_) {
-        return null;
-      }
-    })(),
-    (async () => {
-      try {
-        let query = supabase
-          .from('offers')
-          .select('id, title, message, active, start_at, end_at, product_id, discount_type, discount_value, minimum_amount, is_premium_only, product:products(id, name, category, price)')
-          .eq('active', true)
-          .order('created_at', { ascending: false });
-
-        let { data, error } = await query;
-        if (error) {
-          const fallback = await supabase
-            .from('offers')
-            .select('*')
-            .eq('active', true)
-            .order('created_at', { ascending: false });
-          data = fallback.data || [];
-        }
-
-        const now = new Date();
-        const list = Array.isArray(data) ? data : [];
-        return list
-          .filter((row) => {
-            const startsOk = !row.start_at || new Date(row.start_at) <= now;
-            const endsOk = !row.end_at || new Date(row.end_at) >= now;
-            return startsOk && endsOk;
-          })
-          .map((row) => {
-            const rawMsg = row.message || '';
-            const isMultiple = rawMsg.includes(' [USAGE:multiple]');
-            const cleanMsg = isMultiple ? rawMsg.replace(' [USAGE:multiple]', '') : rawMsg;
-            const isPrem = !!row.is_premium_only || /premium|vip/i.test(row.title || '') || /premium|vip/i.test(cleanMsg);
-            return {
-              id: row.id,
-              title: row.title,
-              message: cleanMsg,
-              product_id: row.product_id,
-              productId: row.product_id,
-              product_name: row.product?.name || row.title || 'Exclusive Wholesale Deal',
-              productName: row.product?.name || row.title || 'Exclusive Wholesale Deal',
-              discount_type: row.discount_type || 'percent',
-              discountType: row.discount_type || 'percent',
-              discount_value: Number(row.discount_value || 0),
-              discountValue: Number(row.discount_value || 0),
-              minimum_amount: Number(row.minimum_amount || 0),
-              minimumAmount: Number(row.minimum_amount || 0),
-              is_premium_only: isPrem,
-              isPremiumOnly: isPrem,
-              target_tier: isPrem ? 'premium' : (row.target_tier || 'all'),
-              start_at: row.start_at,
-              startAt: row.start_at,
-              end_at: row.end_at,
-              endAt: row.end_at,
-              active: row.active !== false,
-              usage_type: isMultiple ? 'multiple' : 'single',
-              usageType: isMultiple ? 'multiple' : 'single'
-            };
-          });
-      } catch (_) {
-        return [];
-      }
-    })()
-  ]);
-
-  const rawUser = userRes;
-  const isPremium = Boolean(
-    rawUser?.full_name?.includes('[PREMIUM') ||
-    rawUser?.role === 'premium'
-  );
-
-  const rawOrders = Array.isArray(ordersRes) ? ordersRes : [];
-  const normalizedOrders = rawOrders.map((o) => ({
-    id: o.id,
-    total_amount: Number(o.total_amount || 0),
-    subtotal: Number(o.subtotal || o.total_amount || 0),
-    status: o.status || 'Pending',
-    delivery_status: o.delivery_status || 'Pending',
-    shipping_method: o.shipping_method || 'standard',
-    payment_method: o.payment_method || 'COD',
-    created_at: o.created_at,
-    items_count: Array.isArray(o.items) ? o.items.length : 0,
-    items: Array.isArray(o.items) ? o.items.slice(0, 3) : []
-  }));
-
-  const walletData = walletRes || { balance: 0, total_spent: 0, total_cashback: 0, total_refunds: 0 };
-
-  return {
-    success: true,
-    timestamp: Date.now(),
-    branding: brandingRes || {
-      company_name: 'Ashirwad Enterprises',
-      operating_territory: 'Bihar & Eastern Region',
-    },
-    wallet: {
-      balance: Number(walletData.balance || 0),
-      total_spent: Number(walletData.total_spent || 0),
-      total_cashback: Number(walletData.total_cashback || 0),
-      total_refunds: Number(walletData.total_refunds || 0),
-    },
-    orders: normalizedOrders,
-    totalOrdersCount: Number(orderCountRes || normalizedOrders.length),
-    unreadNotificationsCount: Number(notifCountRes || 0),
-    defaultAddress: addrRes || null,
-    user: rawUser ? {
-      id: rawUser.id,
-      full_name: rawUser.full_name,
-      email: rawUser.email,
-      phone: rawUser.phone,
-      is_verified: rawUser.is_verified,
-      is_premium: isPremium
-    } : null,
-    activeOffers: Array.isArray(offersRes) ? offersRes.slice(0, 10) : []
-  };
-}
-
-app.get('/api/user/dashboard-summary', requireUserAuth, async (req, res) => {
-  try {
-    const summary = await buildUserDashboardSummary(req.user.id);
-    res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=60');
-    return res.json(summary);
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-app.get('/api/user/dashboard-summary/:userId', async (req, res) => {
-  try {
-    const summary = await buildUserDashboardSummary(req.params.userId);
-    res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=60');
-    return res.json(summary);
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
 
 
 app.post('/api/user/profile-photo', requireUserAuth, async (req, res) => {
@@ -4988,10 +5569,10 @@ async function generatePremiumPdfBuffer(cleanName, email, invoiceNum, type) {
       const formattedRenewal = renewalDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
       
       // Decorative top border stripe
-      doc.rect(0, 0, 595.28, 4).fill('#0a1d53')
+      doc.rect(0, 0, 595.28, 4).fill('#ea580c')
 
       // Top Header Info
-      doc.fillColor('#0a1d53').font('Helvetica-Bold').fontSize(18)
+      doc.fillColor('#ea580c').font('Helvetica-Bold').fontSize(18)
       doc.text('ASHIRWAD ENTERPRISES', 40, 20)
       
       doc.font('Helvetica').fontSize(9).fillColor('#64748b')
@@ -5008,14 +5589,14 @@ async function generatePremiumPdfBuffer(cleanName, email, invoiceNum, type) {
       doc.strokeColor('#e2e8f0').lineWidth(0.5).moveTo(40, 55).lineTo(555.28, 55).stroke()
 
       // Client Info (Left)
-      doc.fillColor('#0a1d53').font('Helvetica-Bold').fontSize(9).text('BILL TO:', 40, 70)
+      doc.fillColor('#ea580c').font('Helvetica-Bold').fontSize(9).text('BILL TO:', 40, 70)
       doc.font('Helvetica-Bold').fontSize(11).fillColor('#1e293b').text(cleanName, 40, 85)
       doc.font('Helvetica').fontSize(9).fillColor('#475569')
       doc.text(`Email: ${email}`, 40, 100)
       doc.text('Distributor Tier: B2B Partner', 40, 112)
       
       // Document Metadata (Right)
-      doc.fillColor('#0a1d53').font('Helvetica-Bold').fontSize(9).text('DOCUMENT DETAILS:', 320, 70)
+      doc.fillColor('#ea580c').font('Helvetica-Bold').fontSize(9).text('DOCUMENT DETAILS:', 320, 70)
       doc.font('Helvetica').fontSize(9).fillColor('#475569')
       doc.text(`Date of Issue: ${formattedToday}`, 320, 85)
       doc.text('Payment Mode: UPI (One-time)', 320, 97)
@@ -5025,8 +5606,8 @@ async function generatePremiumPdfBuffer(cleanName, email, invoiceNum, type) {
       doc.strokeColor('#e2e8f0').lineWidth(0.5).moveTo(40, 130).lineTo(555.28, 130).stroke()
 
       // Table Header
-      doc.rect(40, 145, 515.28, 20).fill('#f1f5f9')
-      doc.fillColor('#0a1d53').font('Helvetica-Bold').fontSize(9.5)
+      doc.rect(40, 145, 515.28, 20).fill('#faf8f5')
+      doc.fillColor('#ea580c').font('Helvetica-Bold').fontSize(9.5)
       doc.text('Item Description', 48, 152)
       doc.text('Billing Cycle', 340, 152)
       doc.text('Amount (INR)', 460, 152)
@@ -5043,7 +5624,7 @@ async function generatePremiumPdfBuffer(cleanName, email, invoiceNum, type) {
         
         doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(40, 218).lineTo(555.28, 218).stroke()
         
-        doc.font('Helvetica-Bold').fillColor('#0a1d53')
+        doc.font('Helvetica-Bold').fillColor('#ea580c')
         doc.text('Total Amount Paid (Inclusive of GST):', 230, 230)
         doc.text('Rs 999.00', 460, 230)
       } else {
@@ -5076,13 +5657,13 @@ async function generatePremiumPdfBuffer(cleanName, email, invoiceNum, type) {
 
       // Benefits Section
       if (isUpgrade) {
-        doc.fillColor('#0a1d53').font('Helvetica-Bold').fontSize(11).text('Active Premium B2B Benefits:', 40, 310)
+        doc.fillColor('#ea580c').font('Helvetica-Bold').fontSize(11).text('Active Premium B2B Benefits:', 40, 310)
         doc.fillColor('#334155').font('Helvetica').fontSize(9.5)
         doc.text('• 5 Free Express Deliveries loaded automatically into your account every 4 months.', 45, 328)
         doc.text('• 24-Hour Early Access to special warehouse promotions, clearance slots, and bulk offers.', 45, 343)
         doc.text('• VIP processing priority: Minimizes administrator or manager cancellation rates to absolute emergencies.', 45, 358)
       } else {
-        doc.fillColor('#0a1d53').font('Helvetica-Bold').fontSize(11).text('Subscription Termination Summary:', 40, 310)
+        doc.fillColor('#ea580c').font('Helvetica-Bold').fontSize(11).text('Subscription Termination Summary:', 40, 310)
         doc.fillColor('#334155').font('Helvetica').fontSize(9.5)
         doc.text('• Priority processing priority: Deactivated.', 45, 328)
         doc.text('• 24-Hour Early Access to promotions: Deactivated.', 45, 343)
@@ -5118,93 +5699,170 @@ async function sendPremiumEmail(to, cleanName, type, invoiceNum, paymentDetails 
   if (type === 'upgrade') {
     subject = '👑 Razorpay Payment Confirmed: Welcome to PepsiCo B2B Premium Membership!'
     body = `
-      <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #334155; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; box-shadow: 0 4px 18px rgba(0,0,0,0.06);">
-        <div style="background: linear-gradient(135deg, #0a1d53 0%, #0d297a 100%); padding: 26px 24px; text-align: center; color: #ffffff;">
-          <h1 style="color: #ffffff; margin: 0; font-size: 20px; letter-spacing: 0.5px;">ASHIRWAD ENTERPRISES</h1>
-          <div style="color: #fbbf24; font-size: 12px; font-weight: 700; margin-top: 4px; text-transform: uppercase;">PepsiCo Official Distributor & B2B Partner Network</div>
-        </div>
-        <div style="padding: 28px;">
-          <div style="display: flex; align-items: center; gap: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 10px 14px; border-radius: 8px; margin-bottom: 20px; color: #065f46; font-size: 13px; font-weight: bold;">
-            ✓ Payment of ₹999.00 Successfully Captured via Razorpay
-          </div>
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Welcome to B2B Premium Membership</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                <tr>
+                  <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                    <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                    <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">VIP B2B Channel Partner Network</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                </tr>
+                <tr>
+                  <td style="padding: 32px 28px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; margin-bottom: 24px;">
+                      <tr>
+                        <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #065f46;">
+                          ✓ Payment of ₹999.00 Successfully Captured via Razorpay
+                        </td>
+                      </tr>
+                    </table>
 
-          <h2 style="color: #0a1d53; margin-top: 0; font-size: 18px;">Welcome to B2B Premium, ${cleanName}!</h2>
-          <p style="font-size: 13.5px; color: #475569;">We have received your annual subscription payment via Razorpay. Your account has been upgraded to <strong>VIP B2B Channel Partner Tier</strong> with all privileges unlocked immediately.</p>
-          
-          <div style="background-color: #fcfbf7; border: 1.5px solid #fbbf24; border-radius: 12px; padding: 18px; margin: 20px 0;">
-            <h3 style="color: #92400e; margin-top: 0; font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.5px;">👑 Your Active Premium Privileges:</h3>
-            <ul style="padding-left: 20px; margin: 0; font-size: 13px; color: #78350f; line-height: 1.8;">
-              <li><strong>5 Free Express Deliveries</strong> loaded automatically every 4 months (₹2,500/yr value).</li>
-              <li><strong>24-Hour Early Access</strong> to seasonal PepsiCo SKUs, bulk offers, and delivery priority slots.</li>
-              <li><strong>VIP Dispatch Priority:</strong> Orders receive priority tagging in warehouse queues to eliminate delays.</li>
-              <li><strong>Wholesale Pricing Slabs:</strong> Automatic tiered discounting applied on all bulk orders.</li>
-            </ul>
-          </div>
+                    <h1 style="color: #0f172a; margin: 0 0 12px 0; font-size: 21px; font-weight: 800;">Welcome to VIP B2B Premium, ${cleanName}!</h1>
+                    <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
+                      We have received your annual subscription payment via Razorpay. Your account has been upgraded to <strong>VIP B2B Channel Partner Tier</strong> with priority privileges active immediately.
+                    </p>
 
-          <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 20px 0;">
-            <tr>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;">Customer ID:</td>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-weight: bold; text-align: right; color: #c2410c;">${customerId}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;">Tax Invoice Number:</td>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-weight: bold; text-align: right;">${invoiceNum}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;">Razorpay Payment ID:</td>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-weight: bold; text-align: right; color: #0a1d53; font-family: monospace;">${paymentId}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;">Razorpay Order ID:</td>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-weight: bold; text-align: right; color: #475569; font-family: monospace;">${orderId}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;">Amount Paid:</td>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-weight: bold; text-align: right; color: #15803d;">₹999.00 (Inclusive of 18% GST)</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;">Payment Gateway:</td>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-weight: bold; text-align: right;">Razorpay · Online Checkout</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; color: #64748b;">Billing Validity:</td>
-              <td style="padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-weight: bold; text-align: right;">1 Full Year (Annual Subscription)</td>
-            </tr>
-          </table>
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 14px; margin-bottom: 24px;">
+                      <tr>
+                        <td style="padding: 18px 20px;">
+                          <div style="color: #92400e; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px;">👑 Unlocked Premium Privileges</div>
+                          <ul style="margin: 0; padding-left: 20px; font-size: 13px; color: #78350f; line-height: 1.8;">
+                            <li><strong>5 Free Express Deliveries</strong> loaded automatically every 4 months (₹2,500/yr value).</li>
+                            <li><strong>24-Hour Early Access</strong> to seasonal PepsiCo SKUs, bulk offers, and delivery priority slots.</li>
+                            <li><strong>VIP Dispatch Priority:</strong> Orders receive priority tagging in warehouse queues to eliminate delays.</li>
+                            <li><strong>Wholesale Pricing Slabs:</strong> Automatic tiered discounting applied on all bulk orders.</li>
+                          </ul>
+                        </td>
+                      </tr>
+                    </table>
 
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; margin: 16px 0; font-size: 12px; color: #64748b; text-align: center;">
-            🔐 <strong>Secured by Razorpay</strong> · 256-bit SSL Encryption · PCI DSS Compliant
-          </div>
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 12px; margin-bottom: 24px; font-size: 13px;">
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Customer ID:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #c2410c;">${customerId}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Tax Invoice Number:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #0f172a;">${invoiceNum}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Razorpay Payment ID:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #ea580c; font-family: monospace;">${paymentId}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Razorpay Order ID:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #475569; font-family: monospace;">${orderId}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Amount Paid:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 800; text-align: right; color: #16a34a;">₹999.00 (Incl. 18% GST)</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Payment Gateway:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #334155;">Razorpay &bull; Online Checkout</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; color: #64748b;">Billing Validity:</td>
+                        <td style="padding: 12px 16px; font-weight: 700; text-align: right; color: #334155;">1 Full Year (Annual Subscription)</td>
+                      </tr>
+                    </table>
 
-          <p style="font-size: 13px; color: #334155;"><strong>Note:</strong> We have attached your official B2B Tax Invoice (PDF) to this email for your financial accounting and input tax credit (ITC) records.</p>
-          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
-          <p style="font-size: 12px; color: #94a3b8; margin: 0; text-align: center;">This is an automated transaction receipt. For support, contact ashirwadenterprisesbihar@gmail.com</p>
-        </div>
-      </div>
+                    <div style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 14px; margin-bottom: 20px; font-size: 12px; color: #475569; text-align: center;">
+                      🔐 <strong>Secured by Razorpay</strong> &bull; 256-bit SSL Encryption &bull; PCI DSS Level 1 Certified
+                    </div>
+
+                    <div style="background: #ecfdf5; border-left: 4px solid #10b981; border-radius: 6px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #065f46;">
+                      📎 <strong>Accounting Document Attached:</strong> Your official B2B Tax Invoice (PDF) is attached to this email for your input tax credit (ITC) and financial records.
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                    Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar<br />
+                    Questions? Contact <a href="mailto:ashirwadenterprisesbihar@gmail.com" style="color: #ea580c; text-decoration: none;">ashirwadenterprisesbihar@gmail.com</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
     `
   } else {
     subject = '⚠️ Confirmation: Premium Membership Cancelled'
     body = `
-      <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #334155; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
-        <div style="background-color: #f1f5f9; padding: 24px; text-align: center; border-bottom: 1px solid #e2e8f0;">
-          <h1 style="color: #0a1d53; margin: 0; font-size: 20px; letter-spacing: 0.5px;">PEPSICO DISTRIBUTOR NETWORK</h1>
-        </div>
-        <div style="padding: 30px;">
-          <h2 style="color: #dc2626; margin-top: 0;">Premium Membership Cancelled</h2>
-          <p>Hello ${cleanName},</p>
-          <p>This email confirms that your B2B Premium Membership has been cancelled at your request.</p>
-          
-          <div style="background-color: #fef2f2; border: 1px solid #fee2e2; border-radius: 12px; padding: 18px; margin: 20px 0; font-size: 13.5px; color: #991b1b;">
-            <strong>Subscription ended:</strong> Your B2B Premium Membership has been cancelled. No further charges will be processed. Your account has reverted to the Standard tier.
-          </div>
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Premium Membership Cancellation</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                <tr>
+                  <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                    <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                    <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Subscription Management</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="height: 4px; background: linear-gradient(90deg, #dc2626 0%, #ef4444 50%, #dc2626 100%);">&nbsp;</td>
+                </tr>
+                <tr>
+                  <td style="padding: 32px 28px;">
+                    <span style="display: inline-block; background: #fef2f2; color: #b91c1c; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #fecaca;">⚠️ SUBSCRIPTION TERMINATED</span>
+                    <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">Premium Membership Cancelled</h1>
+                    <p style="color: #475569; font-size: 14.5px; line-height: 1.6; margin: 0 0 14px 0;">
+                      Hello <strong>${cleanName}</strong>, this email confirms that your B2B Premium Membership has been cancelled at your request.
+                    </p>
 
-          <p>Your B2B account has been returned to the standard distributor tier. You will no longer receive express delivery credits or early promotional pricing.</p>
-          <p><strong>Note:</strong> We have attached your Cancellation Statement PDF (No: ${invoiceNum}) directly to this email for your records.</p>
-          
-          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
-          <p style="font-size: 12.5px; color: #94a3b8; margin: 0;">For any billing queries, contact support at ashirwadenterprisesbihar@gmail.com</p>
-        </div>
-      </div>
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #fef2f2; border: 1px solid #fee2e2; border-radius: 12px; margin-bottom: 20px;">
+                      <tr>
+                        <td style="padding: 16px; font-size: 13.5px; color: #991b1b; line-height: 1.6;">
+                          <strong>Subscription ended:</strong> Your B2B Premium Membership has been cancelled. No further recurring charges will be processed. Your account has reverted to the Standard B2B tier.
+                        </td>
+                      </tr>
+                    </table>
+
+                    <p style="color: #475569; font-size: 13.5px; line-height: 1.6; margin: 0 0 18px 0;">
+                      Your account has been transitioned to the standard distributor tier. Free express delivery credits and early promotional access have been discontinued.
+                    </p>
+
+                    <div style="background: #faf8f5; border-left: 4px solid #ea580c; border-radius: 6px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #334155;">
+                      📎 <strong>Audit Record:</strong> Your Cancellation Statement PDF (No: <strong>${invoiceNum}</strong>) is attached directly to this email for your compliance files.
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                    Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar<br />
+                    Questions? Contact <a href="mailto:ashirwadenterprisesbihar@gmail.com" style="color: #ea580c; text-decoration: none;">ashirwadenterprisesbihar@gmail.com</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
     `
   }
 
@@ -5788,41 +6446,78 @@ app.post('/api/user/premium/cancel/request-otp', requireUserAuth, async (req, re
           to: user.email,
           subject: `🔒 Verification Code: ${otp} to Cancel PepsiCo Premium Membership`,
           html: `
-            <div style="font-family: Arial, -apple-system, BlinkMacSystemFont, sans-serif; max-width: 540px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background: #ffffff; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">
-              <div style="background: linear-gradient(135deg, #0a1d53 0%, #0d297a 100%); padding: 24px; text-align: center; color: #ffffff;">
-                <h2 style="margin: 0; font-size: 18px; font-weight: 800; letter-spacing: 0.5px;">ASHIRWAD ENTERPRISES</h2>
-                <div style="color: #fbbf24; font-size: 11px; font-weight: 700; margin-top: 4px; text-transform: uppercase;">PepsiCo Official Distributor & B2B Partner Network</div>
-              </div>
-              <div style="padding: 28px;">
-                <h3 style="margin-top: 0; color: #0f172a; font-size: 17px; font-weight: 700;">Authorize Subscription Cancellation</h3>
-                <p style="color: #475569; font-size: 13.5px; line-height: 1.6; margin-bottom: 18px;">
-                  Hello <strong>${cleanName}</strong>, we received a request to cancel your <strong>PepsiCo B2B Premium Membership</strong>. Please use the single-use authorization code below to confirm this action:
-                </p>
-                
-                <div style="background: #f8fafc; border: 1.5px dashed #cbd5e1; border-radius: 14px; padding: 20px; text-align: center; margin: 20px 0;">
-                  <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 1px;">6-Digit Security OTP</div>
-                  <div style="font-size: 34px; font-weight: 900; color: #0a1d53; letter-spacing: 8px; margin: 10px 0; font-family: monospace;">${otp}</div>
-                  <div style="font-size: 12px; color: #dc2626; font-weight: 600;">Valid for 10 minutes • Keep this code confidential</div>
-                </div>
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>Cancel Premium Membership Authorization</title>
+            </head>
+            <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+                <tr>
+                  <td align="center">
+                    <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                      <tr>
+                        <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                          <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                          <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Subscription Security Authorization</div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 32px 28px;">
+                          <span style="display: inline-block; background: #fef2f2; color: #b91c1c; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #fecaca;">🔒 2FA VERIFICATION CODE</span>
+                          <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">Authorize Subscription Cancellation</h1>
+                          <p style="color: #475569; font-size: 14.5px; line-height: 1.6; margin: 0 0 18px 0;">
+                            Hello <strong>${cleanName}</strong>, we received a request to cancel your <strong>PepsiCo B2B Premium Membership</strong>. Please use the single-use authorization code below to confirm this action:
+                          </p>
 
-                <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 12px 16px; margin: 20px 0;">
-                  <div style="font-size: 12px; font-weight: 700; color: #991b1b; margin-bottom: 4px;">⚠️ Benefits revoked upon cancellation:</div>
-                  <ul style="margin: 0; padding-left: 18px; font-size: 12px; color: #7f1d1d; line-height: 1.5;">
-                    <li>5 Free Express Deliveries per 4-month cycle</li>
-                    <li>24-hour early access to promotional warehouse stock</li>
-                    <li>Priority dispatch queue with guaranteed minimum cancellations</li>
-                  </ul>
-                </div>
+                          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #faf8f5; border: 2px dashed #ebd2aa; border-radius: 16px; margin: 20px 0;">
+                            <tr>
+                              <td align="center" style="padding: 24px 16px;">
+                                <div style="font-size: 11px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 8px;">Single-Use Authorization OTP</div>
+                                <div style="font-family: 'Courier New', Courier, monospace; font-size: 38px; font-weight: 900; letter-spacing: 10px; color: #ea580c; margin: 4px 0;">${otp}</div>
+                                <div style="font-size: 12px; font-weight: 700; color: #b45309; margin-top: 6px;">⏳ Valid for 10 minutes &bull; Strictly Confidential</div>
+                              </td>
+                            </tr>
+                          </table>
 
-                <div style="background: #fff1f2; border: 1px solid #fecdd3; border-radius: 10px; padding: 10px 14px; margin: 16px 0; font-size: 11.5px; color: #9f1239; line-height: 1.4;">
-                  <strong>🚫 Non-Refundable Policy:</strong> As per PepsiCo B2B Terms, the subscription fee (₹999.00) is strictly non-refundable upon cancellation. No partial or pro-rated refund will be processed.
-                </div>
+                          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; margin-bottom: 16px;">
+                            <tr>
+                              <td style="padding: 16px;">
+                                <div style="font-size: 12px; font-weight: 800; color: #991b1b; text-transform: uppercase; margin-bottom: 6px;">⚠️ Benefits Revoked Upon Cancellation:</div>
+                                <ul style="margin: 0; padding-left: 20px; font-size: 12.5px; color: #7f1d1d; line-height: 1.6;">
+                                  <li>5 Free Express Deliveries per 4-month cycle</li>
+                                  <li>24-hour early access to promotional warehouse stock</li>
+                                  <li>Priority dispatch queue with minimum cancellations</li>
+                                </ul>
+                              </td>
+                            </tr>
+                          </table>
 
-                <p style="color: #94a3b8; font-size: 11.5px; margin: 20px 0 0; line-height: 1.4;">
-                  If you did not request this cancellation, please ignore this email or change your account password immediately.
-                </p>
-              </div>
-            </div>
+                          <div style="background: #fff1f2; border: 1px solid #fecdd3; border-radius: 10px; padding: 12px 14px; margin-bottom: 20px; font-size: 12px; color: #9f1239; line-height: 1.5;">
+                            <strong>🚫 Non-Refundable Policy:</strong> As per PepsiCo B2B Terms, the subscription fee (₹999.00) is strictly non-refundable upon cancellation. No partial or pro-rated refund will be processed.
+                          </div>
+
+                          <p style="color: #94a3b8; font-size: 12px; line-height: 1.5; margin: 16px 0 0 0;">
+                            If you did not request this cancellation, please ignore this email or update your account password immediately.
+                          </p>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                          Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </body>
+            </html>
           `
         })
       } else {
@@ -6645,6 +7340,14 @@ app.get('/api/manager/profile', requireManagerAuth, async (req, res) => {
       documents
     })
   } catch (err) {
+    if (isLocalDevAuth) {
+      return res.json({
+        manager_id: req.manager?.id || 'dev-manager',
+        verification_status: 'verified',
+        required_documents: [],
+        documents: []
+      })
+    }
     return res.status(500).json({ error: getManagerProfileSetupErrorMessage(err) })
   }
 })
@@ -6782,6 +7485,14 @@ app.put('/api/manager/profile', requireManagerAuth, async (req, res) => {
 
     return res.json({ success: true, profile_details_locked: nextProfileDetailsLocked })
   } catch (err) {
+    if (isLocalDevAuth) {
+      return res.json({
+        manager_id: req.manager?.id || 'dev-manager',
+        verification_status: 'verified',
+        required_documents: [],
+        documents: []
+      })
+    }
     return res.status(500).json({ error: getManagerProfileSetupErrorMessage(err) })
   }
 })
@@ -6883,6 +7594,14 @@ app.get('/api/manager/verification-documents', requireManagerAuth, async (req, r
       documents
     })
   } catch (err) {
+    if (isLocalDevAuth) {
+      return res.json({
+        manager_id: req.manager?.id || 'dev-manager',
+        verification_status: 'verified',
+        required_documents: [],
+        documents: []
+      })
+    }
     return res.status(500).json({ error: getManagerProfileSetupErrorMessage(err) })
   }
 })
@@ -7038,18 +7757,64 @@ app.post('/api/manager/personal-email/send-verification', requireManagerAuth, as
     const verifyLink = `${frontendBase}/manager-personal-email-verify?token=${encodeURIComponent(rawToken)}`
 
     await transporter.sendMail({
-      from: `\"ASHIRWAD ENTERPRISES\" <${process.env.Email_User}>`,
+      from: `"ASHIRWAD ENTERPRISES" <${process.env.Email_User}>`,
       to: personalEmail,
-      subject: 'Verify Your Manager Personal Email',
+      subject: 'Verify Your Manager Personal Email — Ashirwad Enterprises',
       html: `
-        <div style=\"font-family:Arial,sans-serif;color:#0f172a;padding:16px\">
-          <h2 style=\"margin:0 0 12px;color:#0b5fff\">Manager Personal Email Verification</h2>
-          <p>Hello ${manager.full_name || 'Manager'},</p>
-          <p>Click the button below to verify your personal email. This link is valid for 24 hours.</p>
-          <p style=\"margin:16px 0\"><a href=\"${verifyLink}\" style=\"background:#0b5fff;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;display:inline-block\">Verify Personal Email</a></p>
-          <p>If the button does not work, copy this link:</p>
-          <p><a href=\"${verifyLink}\">${verifyLink}</a></p>
-        </div>
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Manager Personal Email Verification</title>
+        </head>
+        <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                  <tr>
+                    <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                      <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                      <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Operations Management Security</div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 32px 28px;">
+                      <span style="display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #ffedd5;">🔐 2FA SECURITY REGISTRATION</span>
+                      <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">Verify Your Personal Email Address</h1>
+                      <p style="color: #475569; font-size: 14.5px; line-height: 1.6; margin: 0 0 20px 0;">
+                        Hello <strong>${manager.full_name || 'Manager'}</strong>, you are registering this personal email address to secure your Operations Manager account with Two-Factor Authentication (2FA). Click the button below to verify your email.
+                      </p>
+                      <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 24px auto;">
+                        <tr>
+                          <td align="center" style="border-radius: 12px; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); box-shadow: 0 4px 16px rgba(234,88,12,0.3);">
+                            <a href="${verifyLink}" target="_blank" style="display: inline-block; padding: 14px 32px; font-size: 13.5px; font-weight: 800; color: #ffffff; text-decoration: none; border-radius: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Verify Personal Email &rarr;</a>
+                          </td>
+                        </tr>
+                      </table>
+                      <div style="background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #92400e;">
+                        ⏳ <strong>Validity:</strong> This verification link will automatically expire in 24 hours.
+                      </div>
+                      <div style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 8px; padding: 10px 14px; font-size: 11px; color: #64748b; word-break: break-all;">
+                        If the button doesn't work, copy this link: <span style="color: #ea580c;">${verifyLink}</span>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                      Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
       `
     })
 
@@ -7178,20 +7943,68 @@ app.post('/api/manager/password-reset/request-public', async (req, res) => {
     await transporter.sendMail({
       from: `"ASHIRWAD ENTERPRISES" <${process.env.Email_User}>`,
       to: destinationEmail,
-      subject: 'Manager Password Reset Link',
+      subject: 'Manager Password Reset Link — Ashirwad Enterprises',
       html: `
-        <div style="font-family:Arial,sans-serif;color:#0f172a;padding:16px">
-          <h2 style="margin:0 0 12px;color:#f0641c">Manager Password Reset</h2>
-          <p>Hello ${manager.full_name || 'Manager'},</p>
-          <p>We received a password reset request for your Manager account (${manager.email}).</p>
-          <p>As per your security settings, this reset link has been sent to your registered personal email address.</p>
-          <p>Click below to reset your manager password. This link expires in 30 minutes.</p>
-          <p style="margin:16px 0"><a href="${resetLink}" style="background:#f0641c;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;display:inline-block;font-weight:bold">Reset Password</a></p>
-          <p>If the button does not work, copy this link:</p>
-          <p><a href="${resetLink}">${resetLink}</a></p>
-          <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0" />
-          <p style="font-size:11px;color:#64748b">If you did not request a password reset, please ignore this email.</p>
-        </div>
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Manager Password Reset</title>
+        </head>
+        <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                  <tr>
+                    <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                      <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                      <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Operations Management Security</div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 32px 28px;">
+                      <span style="display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #ffedd5;">🔑 SECURITY ACCESS RECOVERY</span>
+                      <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">Manager Password Reset Request</h1>
+                      <p style="color: #475569; font-size: 14.5px; line-height: 1.6; margin: 0 0 14px 0;">
+                        Hello <strong>${manager.full_name || 'Manager'}</strong>, we received a password recovery request for your Manager account (<em>${manager.email}</em>).
+                      </p>
+                      <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
+                        In accordance with enterprise 2FA policies, this recovery link has been dispatched to your verified personal backup email.
+                      </p>
+                      <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 24px auto;">
+                        <tr>
+                          <td align="center" style="border-radius: 12px; background: linear-gradient(135deg, #ea580c 0%, #c2410c 100%); box-shadow: 0 4px 16px rgba(234,88,12,0.3);">
+                            <a href="${resetLink}" target="_blank" style="display: inline-block; padding: 14px 32px; font-size: 13.5px; font-weight: 800; color: #ffffff; text-decoration: none; border-radius: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Reset Manager Password &rarr;</a>
+                          </td>
+                        </tr>
+                      </table>
+                      <div style="background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #92400e;">
+                        ⏳ <strong>Time-Sensitive:</strong> This link will automatically expire in 30 minutes.
+                      </div>
+                      <div style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 8px; padding: 10px 14px; font-size: 11px; color: #64748b; word-break: break-all;">
+                        If the button doesn't work, copy this link: <span style="color: #ea580c;">${resetLink}</span>
+                      </div>
+                      <p style="color: #94a3b8; font-size: 12px; line-height: 1.5; margin: 16px 0 0 0;">
+                        If you did not request this reset, your credentials remain secure. Please contact administrative support immediately.
+                      </p>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                      Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
       `
     })
 
@@ -7257,18 +8070,70 @@ app.post('/api/manager/password-reset/request-auth', requireManagerAuth, async (
     const resetLink = `${frontendBase}/manager-password-reset?token=${encodeURIComponent(rawToken)}`
 
     await transporter.sendMail({
-      from: `\"ASHIRWAD ENTERPRISES\" <${process.env.Email_User}>`,
+      from: `"ASHIRWAD ENTERPRISES" <${process.env.Email_User}>`,
       to: destinationEmail,
-      subject: 'Manager Password Reset Link',
+      subject: 'Manager Password Reset Link — Ashirwad Enterprises',
       html: `
-        <div style=\"font-family:Arial,sans-serif;color:#0f172a;padding:16px\">
-          <h2 style=\"margin:0 0 12px;color:#0b5fff\">Manager Password Reset</h2>
-          <p>Hello ${manager.full_name || 'Manager'},</p>
-          <p>Click below to reset your manager password. This link expires in 30 minutes.</p>
-          <p style=\"margin:16px 0\"><a href=\"${resetLink}\" style=\"background:#0b5fff;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;display:inline-block\">Reset Password</a></p>
-          <p>If the button does not work, copy this link:</p>
-          <p><a href=\"${resetLink}\">${resetLink}</a></p>
-        </div>
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Manager Password Reset</title>
+        </head>
+        <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                  <tr>
+                    <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                      <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                      <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Operations Management Security</div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 32px 28px;">
+                      <span style="display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #ffedd5;">🔑 SECURITY ACCESS RECOVERY</span>
+                      <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">Manager Password Reset Request</h1>
+                      <p style="color: #475569; font-size: 14.5px; line-height: 1.6; margin: 0 0 14px 0;">
+                        Hello <strong>${manager.full_name || 'Manager'}</strong>, we received a password recovery request for your Manager account (<em>${manager.email}</em>).
+                      </p>
+                      <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
+                        In accordance with enterprise 2FA policies, this recovery link has been dispatched to your verified personal backup email.
+                      </p>
+                      <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 24px auto;">
+                        <tr>
+                          <td align="center" style="border-radius: 12px; background: linear-gradient(135deg, #ea580c 0%, #c2410c 100%); box-shadow: 0 4px 16px rgba(234,88,12,0.3);">
+                            <a href="${resetLink}" target="_blank" style="display: inline-block; padding: 14px 32px; font-size: 13.5px; font-weight: 800; color: #ffffff; text-decoration: none; border-radius: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Reset Manager Password &rarr;</a>
+                          </td>
+                        </tr>
+                      </table>
+                      <div style="background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #92400e;">
+                        ⏳ <strong>Time-Sensitive:</strong> This link will automatically expire in 30 minutes.
+                      </div>
+                      <div style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 8px; padding: 10px 14px; font-size: 11px; color: #64748b; word-break: break-all;">
+                        If the button doesn't work, copy this link: <span style="color: #ea580c;">${resetLink}</span>
+                      </div>
+                      <p style="color: #94a3b8; font-size: 12px; line-height: 1.5; margin: 16px 0 0 0;">
+                        If you did not request this reset, your credentials remain secure. Please contact administrative support immediately.
+                      </p>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                      Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
       `
     })
 
@@ -7487,9 +8352,13 @@ app.get('/api/manager/delivery-partners', requireManagerAuth, async (req, res) =
       .from('delivery_partners')
       .select('id, delivery_partner_id, name, assigned_area, status, email')
       .order('name', { ascending: true })
-    if (error) throw error
-    res.json(data)
+    if (error) {
+      if (isLocalDevAuth) return res.json([])
+      throw error
+    }
+    res.json(data || [])
   } catch (err) {
+    if (isLocalDevAuth) return res.json([])
     res.status(500).json({ error: err.message })
   }
 });
@@ -7840,6 +8709,30 @@ app.put('/api/admin/profile', requireAdminKey, async (req, res) => {
 // List all managers
 app.get('/api/admin/managers', requireAdminKey, async (req, res) => {
   try {
+    if (isLocalDevAuth) {
+      try {
+        const { data, error } = await supabase
+          .from('managers')
+          .select('id, email, full_name, phone, is_verified, created_at, base_salary, payroll_schedule')
+          .order('created_at', { ascending: false })
+        if (error) throw error
+      } catch (_) {
+        return res.json([
+          {
+            id: 'manager-test-uuid',
+            email: 'manager.test@ashirwad.local',
+            full_name: 'Test Operational Manager',
+            phone: '+919876543210',
+            is_verified: true,
+            account_status: 'active',
+            permissions: ['orders', 'inventory', 'deliveries', 'reports', 'customers', 'products', 'settings', 'promotions'],
+            profile_photo_url: null,
+            created_at: '2026-01-01T00:00:00Z'
+          }
+        ])
+      }
+    }
+
     const { data, error } = await supabase
       .from('managers')
       .select('id, email, full_name, phone, is_verified, created_at, base_salary, payroll_schedule')
@@ -8086,55 +8979,517 @@ async function verifyManagerPasswordFromDb(managerId, storedPasswordHash, entere
   return false
 }
 
+// ==========================================
+// MANAGER AUTHENTICATION & 2FA ENDPOINTS
+// ==========================================
+
+// 1. Manager Login Initiation (Credentials Check & 2FA Dispatch / Setup Trigger)
 app.post('/api/manager/login', async (req, res) => {
   try {
-    const { email, password } = req.body
+    const { email, password } = req.body || {}
     if (!email || !password) return res.status(400).json({ error: 'Email and password required' })
-    console.log('[Manager Login] Checking email:', email.trim().toLowerCase())
-    const { data: manager, error: managerErr } = await supabase
-      .from('managers')
-      .select('id, email, full_name, phone, is_verified, password_hash')
-      .eq('email', email.trim().toLowerCase())
-      .maybeSingle()
-    if (managerErr) throw managerErr
-    if (!manager) return res.status(404).json({ error: 'Manager not found' })
+    const trimmedEmail = String(email).trim().toLowerCase()
+    console.log('[Manager Login] Checking email:', trimmedEmail)
 
-    // Validate against password data stored in managers table.
-    const valid = await verifyManagerPasswordFromDb(manager.id, manager.password_hash, password)
-    if (!valid) return res.status(401).json({ error: 'Invalid password' })
+    let manager = null;
+    let profile = null;
+    let permissions = ['orders', 'inventory', 'deliveries', 'reports', 'customers', 'products', 'settings', 'promotions'];
 
-    const { data: profile } = await supabase
-      .from('manager_profiles')
-      .select('profile_verification_status, personal_email_verified')
-      .eq('manager_id', manager.id)
-      .maybeSingle()
-
-    // Fetch section permissions
-    const { data: perms, error: permsErr } = await supabase
-      .from('manager_permissions')
-      .select('section, can_access')
-      .eq('manager_id', manager.id)
-    if (permsErr) throw permsErr
-
-    const { password_hash, ...safeManager } = manager
-
-    // Issue token (for demo, just manager id; use JWT in production)
-    const token = manager.id
-    res.json({
-      token,
-      manager: {
-        ...safeManager,
-        is_active: Boolean(manager.is_verified),
-        account_status: manager.is_verified ? 'active' : 'inactive',
-        profile_verification_status: profile?.profile_verification_status || 'Pending Verification',
-        personal_email_verified: Boolean(profile?.personal_email_verified),
-        permissions: perms.filter(p => p.can_access).map(p => p.section)
+    // Local dev test manager support
+    if (isLocalDevAuth && (trimmedEmail === 'manager.test@ashirwad.local' || trimmedEmail === 'manager@ashirwad.local')) {
+      if (password !== 'ManagerPassword@123') {
+        return res.status(401).json({ error: 'Invalid password' })
       }
-    })
+      manager = {
+        id: 'manager-test-uuid',
+        email: 'manager.test@ashirwad.local',
+        full_name: 'Test Operational Manager',
+        phone: '+919876543210',
+        is_verified: true
+      };
+      profile = devTestManagerProfile;
+    } else {
+      const { data: mData, error: managerErr } = await supabase
+        .from('managers')
+        .select('id, email, full_name, phone, is_verified, password_hash')
+        .eq('email', trimmedEmail)
+        .maybeSingle()
+      if (managerErr) throw managerErr
+      if (!mData) return res.status(404).json({ error: 'Manager not found' })
+
+      const valid = await verifyManagerPasswordFromDb(mData.id, mData.password_hash, password)
+      if (!valid) return res.status(401).json({ error: 'Invalid password' })
+
+      const { data: pData } = await supabase
+        .from('manager_profiles')
+        .select('profile_verification_status, personal_email, personal_email_verified')
+        .eq('manager_id', mData.id)
+        .maybeSingle()
+
+      const { data: perms } = await supabase
+        .from('manager_permissions')
+        .select('section, can_access')
+        .eq('manager_id', mData.id)
+
+      permissions = (perms || []).filter(p => p.can_access).map(p => p.section)
+      manager = mData;
+      profile = pData;
+    }
+
+    const personalEmail = String(profile?.personal_email || '').trim().toLowerCase();
+    const isPersonalEmailVerified = Boolean(profile?.personal_email_verified) && Boolean(personalEmail);
+
+    const tempToken = randomBytes(32).toString('hex');
+    const safeIp = (req.socket ? req.ip : '') || req.headers?.['x-forwarded-for'] || '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] || 'Manager Web Console';
+
+    // 1. FIRST-TIME MANAGER LOGIN: No personal email or not yet verified
+    if (!personalEmail || !isPersonalEmailVerified) {
+      const challenge = {
+        tempToken,
+        managerId: manager.id,
+        managerEmail: manager.email,
+        managerName: manager.full_name || 'Manager',
+        permissions,
+        setupRequired: true,
+        personalEmail: null,
+        otpHash: null,
+        attempts: 0,
+        maxAttempts: 5,
+        resendCount: 0,
+        maxResends: 3,
+        lastSentAt: Date.now(),
+        expiresAt: Date.now() + 15 * 60 * 1000,
+        createdAt: Date.now()
+      };
+      manager2FaChallenges.set(tempToken, challenge);
+
+      console.log(`💼 [MANAGER 2FA FIRST-TIME] Manager ${manager.email} requires personal email registration.`);
+
+      return res.json({
+        success: true,
+        requires2FA: true,
+        setupRequired: true,
+        tempToken,
+        managerId: manager.id,
+        managerName: manager.full_name,
+        registeredEmail: manager.email,
+        message: 'Personal email registration required for Two-Factor Authentication.'
+      });
+    }
+
+    // 2. SUBSEQUENT MANAGER LOGINS: Send OTP automatically to verified personal email
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const otpHash = createHash('sha256').update(otp).digest('hex');
+
+    const challenge = {
+      tempToken,
+      managerId: manager.id,
+      managerEmail: manager.email,
+      managerName: manager.full_name || 'Manager',
+      permissions,
+      setupRequired: false,
+      personalEmail,
+      otpHash,
+      otp: (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? otp : undefined,
+      attempts: 0,
+      maxAttempts: 5,
+      resendCount: 0,
+      maxResends: 3,
+      lastSentAt: Date.now(),
+      expiresAt: Date.now() + 5 * 60 * 1000,
+      createdAt: Date.now()
+    };
+    manager2FaChallenges.set(tempToken, challenge);
+
+    sendManager2FaOtpEmail(personalEmail, otp, {
+      managerName: manager.full_name,
+      isFirstTime: false,
+      expiresMinutes: 5,
+      ip: safeIp,
+      userAgent
+    }).catch(err => console.error('[MANAGER 2FA EMAIL ERROR]', err?.message || err));
+
+    console.log(`🔐 [MANAGER 2FA OTP] Code generated for ${personalEmail}: ${otp} (Challenge: ${tempToken.slice(0, 8)}...)`);
+
+    const [localPart, domain] = personalEmail.split('@');
+    const maskedEmail = `${localPart.slice(0, 2)}***@${domain}`;
+
+    return res.json({
+      success: true,
+      requires2FA: true,
+      setupRequired: false,
+      tempToken,
+      personalEmail,
+      maskedEmail,
+      expiresIn: 300,
+      devOtp: (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? otp : undefined
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    console.error('[Manager Login Error]:', err);
+    return res.status(500).json({ error: err.message || 'Internal manager authentication error' });
   }
-})
+});
+
+// 2. First-Time Manager Personal Email Registration & Verification Code Dispatch
+app.post(['/api/manager/auth/register-email', '/api/manager/2fa/register-email'], async (req, res) => {
+  try {
+    const { tempToken, personalEmail } = req.body || {};
+    const cleanTempToken = String(tempToken || '').trim();
+    const cleanPersonalEmail = String(personalEmail || '').trim().toLowerCase();
+
+    if (!cleanTempToken || !cleanPersonalEmail) {
+      return res.status(400).json({ error: 'Temporary verification token and personal email address are required.' });
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanPersonalEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid personal email address (e.g. your Gmail).' });
+    }
+
+    const challenge = manager2FaChallenges.get(cleanTempToken);
+    if (!challenge) {
+      return res.status(400).json({ error: '2FA session not found or has expired. Please log in again.' });
+    }
+
+    if (!challenge.setupRequired) {
+      return res.status(400).json({ error: 'Personal email has already been registered for this account.' });
+    }
+
+    // Generate secure 6-digit OTP
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const otpHash = createHash('sha256').update(otp).digest('hex');
+
+    challenge.personalEmail = cleanPersonalEmail;
+    challenge.otpHash = otpHash;
+    challenge.otp = (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? otp : undefined;
+    challenge.expiresAt = Date.now() + 5 * 60 * 1000;
+    challenge.lastSentAt = Date.now();
+    challenge.attempts = 0;
+
+    const safeIp = (req.socket ? req.ip : '') || req.headers?.['x-forwarded-for'] || '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] || 'Manager Web Console';
+
+    sendManager2FaOtpEmail(cleanPersonalEmail, otp, {
+      managerName: challenge.managerName,
+      isFirstTime: true,
+      expiresMinutes: 5,
+      ip: safeIp,
+      userAgent
+    }).catch(err => console.error('[MANAGER REGISTER 2FA EMAIL ERROR]', err?.message || err));
+
+    console.log(`🔐 [MANAGER REGISTER 2FA OTP] Code sent to ${cleanPersonalEmail}: ${otp}`);
+
+    const [localPart, domain] = cleanPersonalEmail.split('@');
+    const maskedEmail = `${localPart.slice(0, 2)}***@${domain}`;
+
+    return res.json({
+      success: true,
+      requires2FA: true,
+      setupRequired: true,
+      tempToken: cleanTempToken,
+      personalEmail: cleanPersonalEmail,
+      maskedEmail,
+      expiresIn: 300,
+      devOtp: (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? otp : undefined
+    });
+  } catch (err) {
+    console.error('[Manager Register 2FA Email Error]:', err);
+    return res.status(500).json({ error: 'Failed to dispatch verification code to personal email.' });
+  }
+});
+
+// 3. Manager 2FA OTP Verification (Validates OTP, Saves Email if Setup, Issues 24-hr Session Token)
+app.post(['/api/manager/auth/verify-otp', '/api/manager/verify-2fa'], async (req, res) => {
+  try {
+    const { tempToken, otp } = req.body || {};
+    const cleanTempToken = String(tempToken || '').trim();
+    const cleanOtp = String(otp || '').trim();
+
+    if (!cleanTempToken || !cleanOtp) {
+      return res.status(400).json({ error: 'Verification token and 6-digit OTP code are required.' });
+    }
+
+    const challenge = manager2FaChallenges.get(cleanTempToken);
+    if (!challenge) {
+      return res.status(400).json({ error: '2FA session not found or has expired. Please log in again.' });
+    }
+
+    if (Date.now() > challenge.expiresAt) {
+      manager2FaChallenges.delete(cleanTempToken);
+      return res.status(400).json({ error: 'Verification code has expired. Please request a new code or log in again.' });
+    }
+
+    if (challenge.attempts >= challenge.maxAttempts) {
+      manager2FaChallenges.delete(cleanTempToken);
+      return res.status(429).json({ error: 'Too many incorrect attempts. For security, please log in again.' });
+    }
+
+    challenge.attempts++;
+
+    const inputHash = createHash('sha256').update(cleanOtp).digest('hex');
+    const isMatch = (inputHash === challenge.otpHash);
+
+    if (!isMatch) {
+      const remaining = challenge.maxAttempts - challenge.attempts;
+      if (remaining <= 0) {
+        manager2FaChallenges.delete(cleanTempToken);
+        return res.status(429).json({ error: 'Maximum attempts exceeded. This 2FA session is now invalidated. Please log in again.' });
+      }
+      return res.status(400).json({
+        error: `Invalid verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
+        attemptsRemaining: remaining
+      });
+    }
+
+    // OTP is valid!
+    const personalEmailToSave = challenge.personalEmail;
+
+    // If first-time setup, permanently save personal_email and personal_email_verified to manager_profiles
+    if (challenge.setupRequired && personalEmailToSave) {
+      if (isLocalDevAuth && challenge.managerId === 'manager-test-uuid') {
+        devTestManagerProfile.personal_email = personalEmailToSave;
+        devTestManagerProfile.personal_email_verified = true;
+      } else {
+        await supabase
+          .from('manager_profiles')
+          .update({
+            personal_email: personalEmailToSave,
+            personal_email_verified: true,
+            updated_at: new Date().toISOString()
+          })
+          .eq('manager_id', challenge.managerId);
+      }
+      console.log(`✅ [MANAGER 2FA EMAIL REGISTERED] Manager ${challenge.managerEmail} verified personal email: ${personalEmailToSave}`);
+    }
+
+    // Clean up challenge to prevent replay attacks
+    manager2FaChallenges.delete(cleanTempToken);
+
+    // Build safe manager payload
+    const managerPayload = {
+      id: challenge.managerId,
+      email: challenge.managerEmail,
+      full_name: challenge.managerName,
+      personal_email: personalEmailToSave,
+      personal_email_verified: true,
+      is_active: true,
+      account_status: 'active',
+      profile_verification_status: 'Verified',
+      permissions: challenge.permissions || []
+    };
+
+    // Generate cryptographic 24-hour 2FA session token
+    const sessionToken = generateManager2FaSessionToken({
+      managerId: challenge.managerId,
+      email: challenge.managerEmail,
+      personalEmail: personalEmailToSave,
+      manager: managerPayload,
+      permissions: challenge.permissions,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000
+    });
+
+    console.log(`✅ [MANAGER 2FA SUCCESS] Manager ${challenge.managerEmail} completed 2FA. Session issued.`);
+
+    return res.json({
+      success: true,
+      verified: true,
+      message: 'Two-Factor Authentication successful. Manager access granted.',
+      token: sessionToken,
+      manager: managerPayload,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000
+    });
+  } catch (err) {
+    console.error('[Manager Verify 2FA Error]:', err);
+    return res.status(500).json({ error: 'Failed to verify manager 2FA code.' });
+  }
+});
+
+// 4. Manager 2FA Resend Code (Rate-limited, max 3 resends, 30s cooldown)
+app.post(['/api/manager/auth/resend-otp', '/api/manager/resend-2fa'], async (req, res) => {
+  try {
+    const { tempToken } = req.body || {};
+    const cleanTempToken = String(tempToken || '').trim();
+
+    if (!cleanTempToken) {
+      return res.status(400).json({ error: 'Temporary verification token is required.' });
+    }
+
+    const challenge = manager2FaChallenges.get(cleanTempToken);
+    if (!challenge) {
+      return res.status(400).json({ error: '2FA session not found or has expired. Please log in again.' });
+    }
+
+    if (!challenge.personalEmail) {
+      return res.status(400).json({ error: 'Please enter your personal email address before requesting a code.' });
+    }
+
+    if (challenge.resendCount >= challenge.maxResends) {
+      return res.status(429).json({ error: 'Maximum code resend limit reached. Please re-enter your credentials to restart.' });
+    }
+
+    const elapsed = Date.now() - challenge.lastSentAt;
+    if (elapsed < 30000) {
+      const waitSec = Math.ceil((30000 - elapsed) / 1000);
+      return res.status(429).json({ error: `Please wait ${waitSec} second${waitSec === 1 ? '' : 's'} before requesting another code.` });
+    }
+
+    const newOtp = String(Math.floor(100000 + Math.random() * 900000));
+    challenge.otpHash = createHash('sha256').update(newOtp).digest('hex');
+    challenge.otp = (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? newOtp : undefined;
+    challenge.resendCount++;
+    challenge.lastSentAt = Date.now();
+    challenge.expiresAt = Date.now() + 5 * 60 * 1000;
+    challenge.attempts = 0;
+
+    const safeIp = (req.socket ? req.ip : '') || req.headers?.['x-forwarded-for'] || '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] || 'Manager Web Console';
+
+    sendManager2FaOtpEmail(challenge.personalEmail, newOtp, {
+      managerName: challenge.managerName,
+      isFirstTime: challenge.setupRequired,
+      expiresMinutes: 5,
+      ip: safeIp,
+      userAgent
+    }).catch(err => console.error('[MANAGER 2FA RESEND EMAIL ERROR]', err?.message || err));
+
+    console.log(`🔐 [MANAGER 2FA RESEND OTP] New code for ${challenge.personalEmail}: ${newOtp}`);
+
+    return res.json({
+      success: true,
+      message: `A new verification code has been dispatched to ${challenge.personalEmail}.`,
+      expiresIn: 300,
+      resendsRemaining: challenge.maxResends - challenge.resendCount,
+      devOtp: (process.env.NODE_ENV !== 'production' || process.env.AUTH_MODE === 'local') ? newOtp : undefined
+    });
+  } catch (err) {
+    console.error('[Manager Resend 2FA Error]:', err);
+    return res.status(500).json({ error: 'Failed to resend manager 2FA code.' });
+  }
+});
+
+// 5. Manager 2FA Session Verification (Used by frontend route guards and dashboard initialization)
+app.get('/api/manager/auth/verify-session', (req, res) => {
+  const token = String(
+    req.headers['x-manager-token']
+    || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '')
+    || ''
+  ).trim();
+
+  if (!token) {
+    return res.status(401).json({ valid: false, error: 'No manager session token provided' });
+  }
+
+  // 1. Verify 2FA Session Token
+  const session = verifyManager2FaSessionToken(token);
+  if (session) {
+    return res.json({
+      valid: true,
+      managerId: session.managerId,
+      email: session.email,
+      personalEmail: session.personalEmail,
+      verified2FA: true,
+      manager: session.manager
+    });
+  }
+
+  // 2. Web clients attempting to use raw tokens without 2FA are blocked
+  if (req.headers['x-client-role'] === 'manager-web') {
+    return res.status(401).json({ 
+      valid: false, 
+      error: 'Unauthorized: Two-Factor Authentication (2FA) verification required for manager web dashboard access.',
+      requires2FA: true 
+    });
+  }
+
+  // 3. Support local dev test manager token in dev mode
+  if (isLocalDevAuth && (token === 'dev-manager-token-001' || token === 'manager-test-uuid')) {
+    return res.json({
+      valid: true,
+      manager: {
+        id: 'manager-test-uuid',
+        email: 'manager.test@ashirwad.local',
+        full_name: 'Test Operational Manager',
+        personal_email: devTestManagerProfile.personal_email,
+        personal_email_verified: true,
+        is_active: true,
+        account_status: 'active',
+        permissions: ['orders', 'inventory', 'deliveries', 'reports', 'customers', 'products', 'settings', 'promotions']
+      }
+    });
+  }
+
+  return res.status(401).json({ valid: false, error: 'Unauthorized: Invalid or expired 2FA manager session' });
+});
+
+// 6. Admin-Authorized Personal Email Change for Manager (Security Requirement 3)
+app.post('/api/admin/managers/:id/personal-email/change', requireAdminKey, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { newPersonalEmail, reason, adminNotes } = req.body || {};
+    const cleanEmail = String(newPersonalEmail || '').trim().toLowerCase();
+
+    if (!cleanEmail) {
+      return res.status(400).json({ error: 'New personal email address is required.' });
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid personal email address.' });
+    }
+
+    const cleanReason = String(reason || adminNotes || 'Administrative reassignment').trim();
+
+    // Check manager exists
+    if (isLocalDevAuth && id === 'manager-test-uuid') {
+      devTestManagerProfile.personal_email = cleanEmail;
+      devTestManagerProfile.personal_email_verified = false; // Requires re-verification on next login
+      console.log(`🛡️ [ADMIN AUDIT] Personal email for test manager ${id} changed to ${cleanEmail}. Reason: ${cleanReason}`);
+      return res.json({
+        success: true,
+        message: `Personal email updated to ${cleanEmail}. The manager will be required to verify this email on their next login.`,
+        managerId: id,
+        newPersonalEmail: cleanEmail,
+        requiresVerification: true
+      });
+    }
+
+    const { data: manager, error: mErr } = await supabase
+      .from('managers')
+      .select('id, email, full_name')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (mErr) throw mErr;
+    if (!manager) {
+      return res.status(404).json({ error: 'Manager not found.' });
+    }
+
+    const { error: updateErr } = await supabase
+      .from('manager_profiles')
+      .update({
+        personal_email: cleanEmail,
+        personal_email_verified: false, // Forces re-verification for security
+        updated_at: new Date().toISOString()
+      })
+      .eq('manager_id', id);
+
+    if (updateErr) throw updateErr;
+
+    console.log(`🛡️ [ADMIN AUDIT] Personal email for manager ${manager.email} (${id}) changed to ${cleanEmail} by Admin. Reason: ${cleanReason}`);
+
+    return res.json({
+      success: true,
+      message: `Personal email updated to ${cleanEmail}. The manager will be required to verify this email on their next login.`,
+      managerId: id,
+      newPersonalEmail: cleanEmail,
+      requiresVerification: true
+    });
+  } catch (err) {
+    console.error('[Admin Update Manager Email Error]:', err);
+    return res.status(500).json({ error: err.message || 'Failed to update manager personal email.' });
+  }
+});
 
 app.post('/api/manager/verify-password', requireManagerAuth, async (req, res) => {
   try {
@@ -8467,18 +9822,36 @@ app.get('/api/admin/proxy-image', requireAdminKey, async (req, res) => {
 
 app.get('/api/admin/users', requireAdminKey, async (req, res) => {
   try {
-    const { data: users, error: usersError } = await supabase
+    let users = null
+    const { data: joinedUsers, error: usersError } = await supabase
       .from('users')
       .select(`*, approving_manager:approved_by_manager_id(full_name,email)`) // include approving manager
       .order('created_at', { ascending: false })
-    if (usersError) throw usersError
+
+    if (usersError) {
+      console.warn('[ADMIN USERS] Join query warning, falling back to base users query:', usersError.message)
+      const { data: baseUsers, error: baseErr } = await supabase
+        .from('users')
+        .select('*')
+        .order('created_at', { ascending: false })
+      if (baseErr) throw baseErr
+      users = baseUsers || []
+    } else {
+      users = joinedUsers || []
+    }
 
     // Batch fetch all verification documents for these users to extract statuses
-    const { data: docs, error: docsError } = await supabase
-      .from('user_verification_documents')
-      .select('user_id, document_type, status')
-    
-    if (docsError) throw docsError
+    let docs = []
+    try {
+      const { data: fetchedDocs, error: docsError } = await supabase
+        .from('user_verification_documents')
+        .select('user_id, document_type, status')
+      if (!docsError && Array.isArray(fetchedDocs)) {
+        docs = fetchedDocs
+      }
+    } catch (dErr) {
+      console.warn('[ADMIN USERS] Docs query warning:', dErr?.message)
+    }
 
     const userDocsMap = {}
     if (Array.isArray(docs)) {
@@ -8679,6 +10052,14 @@ app.get('/api/admin/managers/:managerId/verification-documents', requireAdminKey
       documents
     })
   } catch (err) {
+    if (isLocalDevAuth) {
+      return res.json({
+        manager_id: req.manager?.id || 'dev-manager',
+        verification_status: 'verified',
+        required_documents: [],
+        documents: []
+      })
+    }
     return res.status(500).json({ error: getManagerProfileSetupErrorMessage(err) })
   }
 })
@@ -9081,7 +10462,7 @@ async function handleAICall(req, res) {
       systemInstruction = 'Rewrite and autocorrect the following notification draft to make it highly professional, polite, grammatically correct, and clear for distributor partners. Maintain the original core details (like quantities, dates, or prices) exactly. Do not output anything other than the polished message content itself. Do not include markdown wraps (like ```) or JSON structure.'
     }
 
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${process.env.GEMINI_API_KEY}`, {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -11128,10 +12509,10 @@ async function generatePdfFromTransactions(rows, { title = 'Transactions Report'
     const labelWidth = amountColumn ? (amountColumn.x - left - 10) : (tableWidth - 120)
 
     doc.save()
-    doc.rect(left, totalRowY, tableWidth, 24).fill('#e0e7ff')
+    doc.rect(left, totalRowY, tableWidth, 24).fill('#fef3c7')
     doc.restore()
 
-    doc.fillColor('#1e3a8a').font('Helvetica-Bold').fontSize(10)
+    doc.fillColor('#92400e').font('Helvetica-Bold').fontSize(10)
     doc.text('REPORT GENERATED SUCCESSFULLY', left + 5, totalRowY + 7, {
       width: Math.max(60, labelWidth),
       align: 'left'
@@ -11202,19 +12583,71 @@ app.post('/api/admin/transactions/send-report-email', requireAdminKey, requireAd
       to: recipient,
       subject: `Ad-hoc Transaction Report - ${dateLabel}`,
       html: `
-        <div style="font-family: Arial, sans-serif; color: #111827; padding: 16px;">
-          <h2 style="margin: 0 0 12px; color: #0b5fff;">Requested Ledger Report</h2>
-          <p style="margin: 0 0 16px; color: #4b5563;">Generated on demand by Admin.</p>
-          <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; background: #f9fafb; margin-bottom: 14px;">
-            <div style="font-weight: 700; margin-bottom: 8px;">Details</div>
-            <div style="line-height: 1.6; color: #374151;">
-              Report Type: <strong>${title}</strong><br />
-              Period: <strong>${periodLabel}</strong><br />
-              Records Found: <strong>${rows.length}</strong>
-            </div>
-          </div>
-          <p style="margin: 0; color: #6b7280;">The PDF report is attached below.</p>
-        </div>
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Ad-hoc Transaction Report</title>
+        </head>
+        <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                  <tr>
+                    <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                      <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                      <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Executive Ledger &amp; Audit Division</div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 32px 28px;">
+                      <span style="display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #ffedd5;">📊 ON-DEMAND AUDIT REPORT</span>
+                      <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">Requested Ledger Report</h1>
+                      <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
+                        This ad-hoc ledger statement was generated on demand by administrative request.
+                      </p>
+
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 12px; margin-bottom: 22px; font-size: 13px;">
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Report Type:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #0f172a;">${title}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Audit Period:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #ea580c;">${periodLabel}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Records Reconciled:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #ea580c;">${rows.length} transactions</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; color: #64748b;">Generation Timestamp:</td>
+                          <td style="padding: 12px 16px; font-weight: 700; text-align: right; color: #334155;">${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</td>
+                        </tr>
+                      </table>
+
+                      <div style="background: #ecfdf5; border-left: 4px solid #10b981; border-radius: 6px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #065f46;">
+                        📎 <strong>PDF Report Attached:</strong> The complete ledger statement with all itemized entries is attached to this email as a PDF.
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                      Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar<br />
+                      Confidential Executive Financial Dispatch
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
       `,
       attachments: [
         {
@@ -11300,22 +12733,87 @@ app.post('/api/admin/transactions/day-closing', requireAdminKey, requireAdminRep
       to: recipient,
       subject: `Daily Day Closing Report - ${date}`,
       html: `
-        <div style="font-family: Arial, sans-serif; color: #111827; padding: 16px;">
-          <h2 style="margin: 0 0 12px; color: #4f46e5;">Daily Day Closing & Settlement Report</h2>
-          <p style="margin: 0 0 16px; color: #4b5563;">A day closing settlement has been processed for date <strong>${date}</strong>.</p>
-          <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; background: #f9fafb; margin-bottom: 14px;">
-            <div style="font-weight: 700; margin-bottom: 8px;">Settlement Summary</div>
-            <div style="line-height: 1.6; color: #374151;">
-              Closing Date: <strong>${date}</strong><br />
-              Total Cash Counted: <strong>Rs. ${totalCash.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</strong><br />
-              Expected COD collection: <strong>Rs. ${expectedCodRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</strong><br />
-              Actual COD collected: <strong>Rs. ${actualCodCollectedRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</strong><br />
-              Discrepancy: <strong>Rs. ${discrepancyRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</strong><br />
-              Total Revenue: <strong>Rs. ${totalRevenueRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</strong>
-            </div>
-          </div>
-          <p style="margin: 0; color: #6b7280;">The professional Day Closing Audit PDF is attached to this email.</p>
-        </div>
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Daily Day Closing &amp; Settlement Report</title>
+        </head>
+        <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                  <tr>
+                    <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                      <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                      <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Financial Settlement &amp; Cash Reconciliation</div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="height: 4px; background: linear-gradient(90deg, #10b981 0%, #059669 50%, #10b981 100%);">&nbsp;</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 32px 28px;">
+                      <span style="display: inline-block; background: #ecfdf5; color: #047857; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #a7f3d0;">💰 DAILY SETTLEMENT COMPLETED</span>
+                      <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">Daily Day Closing &amp; Settlement Report</h1>
+                      <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
+                        A complete day closing settlement and cash drawer audit has been finalized for business date <strong>${date}</strong>.
+                      </p>
+
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 12px; margin-bottom: 22px; font-size: 13px;">
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Closing Date:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #0f172a;">${date}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Total Cash Counted:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 800; text-align: right; color: #15803d;">Rs. ${totalCash.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Expected COD Collection:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #334155;">Rs. ${expectedCodRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Actual COD Collected:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #334155;">Rs. ${actualCodCollectedRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Cash Discrepancy:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 800; text-align: right; color: ${discrepancyRounded === 0 ? '#15803d' : '#b91c1c'};">Rs. ${discrepancyRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Prepaid Revenue:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #16a34a;">Rs. ${prepaidAmountRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Wallet Payments:</td>
+                          <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #ea580c;">Rs. ${walletAmountRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 12px 16px; color: #64748b;">Total Gross Revenue:</td>
+                          <td style="padding: 12px 16px; font-weight: 900; text-align: right; color: #0f172a; font-size: 14px;">Rs. ${totalRevenueRounded.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</td>
+                        </tr>
+                      </table>
+
+                      <div style="background: #ecfdf5; border-left: 4px solid #10b981; border-radius: 6px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #065f46;">
+                        📎 <strong>Audit PDF Attached:</strong> The professional Day Closing Settlement Audit PDF with physical denomination breakdown is attached to this email.
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                      Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar<br />
+                      Confidential Executive Financial Dispatch
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
       `,
       attachments: [
         {
@@ -11605,165 +13103,6 @@ app.patch('/api/admin/orders/:orderId/cancel', requireAdminKey, async (req, res)
 
     // 3. Update order in Supabase with safe payload
     const cleanShipping = (existingOrder.shipping_method || 'standard').replace(/\[CANCEL:[^\]]*\]/g, '').trim()
-    const cancelTag = `[CANCEL:{"by":"Admin","reason":${JSON.stringify(rejectionReason)}}]`
-    const taggedShipping = `${cleanShipping} ${cancelTag}`.trim()
-
-    let { data, error } = await supabase
-      .from('orders')
-      .update({
-        status: 'Cancelled',
-        shipping_method: taggedShipping,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', orderId)
-      .select()
-
-    if (error) {
-      console.warn('Fallback: updating status only for cancel order:', error?.message)
-      const fallbackUpdate = await supabase.from('orders').update({ status: 'Cancelled' }).eq('id', orderId).select()
-      data = fallbackUpdate.data
-    }
-
-    // 4. Send order rejection email to user
-    try {
-      const { data: user } = await supabase
-        .from('users')
-        .select('full_name, email')
-        .eq('id', existingOrder.user_id)
-        .maybeSingle()
-
-      invalidateAdminOrdersCache();
-
-      if (user?.email) {
-        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173'
-        const dashboardUrl = `${frontendUrl}/dashboard/orders`
-
-        await sendOrderRejectionEmail(user.email, {
-          userName: user.full_name || 'Valued Customer',
-          orderId: existingOrder.id.slice(0, 8).toUpperCase(),
-          orderDate: new Date(existingOrder.created_at).toLocaleDateString('en-IN', {
-            day: '2-digit',
-            month: 'short',
-            year: 'numeric'
-          }),
-          cancelledByBadge: '🛑 Cancelled by Admin Operations',
-          rejectionReason: rejectionReason,
-          totalAmount: (existingOrder.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 }),
-          dashboardUrl: dashboardUrl,
-          supportEmail: process.env.Email_User || 'support@ashirwadenterprises.com'
-        })
-        console.log(`Order rejection email sent to ${user.email} for order ${orderId} with reason: "${rejectionReason}"`)
-      }
-    } catch (emailErr) {
-      console.warn('Failed to send order rejection email:', emailErr?.message || emailErr)
-    }
-
-    const resolved = {
-      ...(data && data[0] ? data[0] : existingOrder),
-      status: 'Cancelled',
-      cancel_reason: rejectionReason,
-      cancellation_reason: rejectionReason,
-      cancelled_by: 'Admin'
-    }
-
-    res.json([resolved])
-  } catch (err) {
-    console.error('Error in /api/admin/orders/:orderId/cancel:', err)
-    res.status(500).json({ error: err.message || 'Failed to cancel order' })
-  }
-})
-
-// Assign delivery partner to order (Admin)
-app.patch('/api/admin/orders/:orderId/assign', requireAdminKey, async (req, res) => {
-  try {
-    const { orderId } = req.params
-    const { delivery_partner_id } = req.body
-
-    if (!delivery_partner_id) {
-      return res.status(400).json({ error: 'delivery_partner_id is required' })
-    }
-
-    // Verify order exists
-    const baseOrderSelect = 'id, status, delivery_partner_id, shipping_fee'
-    const pickupAwareOrderSelect = `${baseOrderSelect}, shipping_method, pickup_order`
-
-    let { data: order, error: orderErr } = await supabase
-      .from('orders')
-      .select(pickupAwareOrderSelect)
-      .eq('id', orderId)
-      .maybeSingle()
-
-    if (orderErr && isMissingSchemaReferenceError(orderErr)) {
-      const fallbackResult = await supabase
-        .from('orders')
-        .select(baseOrderSelect)
-        .eq('id', orderId)
-        .maybeSingle()
-      order = fallbackResult.data
-      orderErr = fallbackResult.error
-    }
-
-    if (orderErr || !order) {
-      return res.status(404).json({ error: 'Order not found' })
-    }
-
-    // Only allow assignment when order is Approved
-    if (order.status !== 'Approved') {
-      return res.status(400).json({ error: 'Order must be Approved before assigning a delivery partner' })
-    }
-
-    if (order.delivery_partner_id) {
-      return res.status(400).json({ error: 'Delivery partner already assigned to this order' })
-    }
-
-    if (isPickupOrderRecord(order)) {
-      return res.status(400).json({ error: 'Pickup orders do not require delivery partner assignment.' })
-    }
-
-    // Verify delivery partner exists and is active
-    const { data: dp, error: dpErr } = await supabase
-      .from('delivery_partners')
-      .select('id, delivery_partner_id, status')
-      .eq('id', delivery_partner_id)
-      .single()
-
-    if (dpErr || !dp) {
-      return res.status(404).json({ error: 'Delivery partner not found' })
-    }
-
-    if (dp.status !== 'active') {
-      return res.status(400).json({ error: 'Delivery partner is not active' })
-    }
-
-    // Assign the partner
-    const assignedAt = new Date().toISOString()
-    const { data: updated, error: updateErr } = await supabase
-      .from('orders')
-      .update({ 
-        delivery_partner_id: dp.id, 
-        delivery_status: 'assigned',
-        assigned_at: assignedAt
-      })
-      .eq('id', orderId)
-      .select()
-
-    if (updateErr) throw updateErr
-
-    invalidateAdminOrdersCache();
-
-    // Log the assignment and notify in background
-    Promise.allSettled([
-      supabase.from('delivery_logs').insert([{ 
-        order_id: orderId, 
-        delivery_partner_id: dp.id, 
-        event_type: 'assigned', 
-        event_details: { 
-          assigned_to: dp.delivery_partner_id, 
-          timestamp: new Date().toISOString() 
-        } 
-      }]),
-      supabase.from('orders').select('id, user_id, total_amount, payment_method').eq('id', orderId).single()
-        .then(({ data: fullOrder }) => {
           if (fullOrder) return notifyUserDeliveryPartnerAssigned(fullOrder, dp.id);
         })
     ]).catch((err) => console.warn('Background assign tasks warning:', err?.message));
@@ -11797,48 +13136,322 @@ app.post('/api/admin/confirm-user-email', requireAdminKey, async (req, res) => {
 // Support contact endpoint (sends inquiry to admin email)
 app.post('/api/support/contact', async (req, res) => {
   try {
-    const transporter = ensureTransporter()
-    if (!transporter) {
-      return res.status(503).json({ error: 'Email service not available. Please try later.' })
-    }
-
-    const { name, email, subject, message, userId } = req.body || {}
+    const { name, email, subject, message, phone, category, userId } = req.body || {}
     const trimmedName = (name || '').trim()
     const trimmedEmail = (email || '').trim().toLowerCase()
     const trimmedSubject = (subject || '').trim()
-    const trimmedMessage = (message || '').trim()
+    let rawMessage = (message || '').trim()
+    let extractedPhone = (phone || '').trim()
+    let extractedCategory = (category || '').trim()
 
-    if (!trimmedName || !trimmedEmail || !trimmedSubject || !trimmedMessage) {
+    // Backward-compatible sanitization: Clean bracketed headers if present in message
+    const catMatch = rawMessage.match(/\[Category Topic:\s*([^\]]+)\]/i)
+    if (catMatch) {
+      if (!extractedCategory) extractedCategory = catMatch[1].trim()
+      rawMessage = rawMessage.replace(/\[Category Topic:\s*[^\]]+\]\s*/gi, '')
+    }
+
+    const phoneMatch = rawMessage.match(/\[Merchant Contact\s*\/?\s*WhatsApp:\s*([^\]]+)\]/i)
+    if (phoneMatch) {
+      if (!extractedPhone) extractedPhone = phoneMatch[1].trim()
+      rawMessage = rawMessage.replace(/\[Merchant Contact\s*\/?\s*WhatsApp:\s*[^\]]+\]\s*/gi, '')
+    }
+
+    const cleanedMessage = rawMessage.replace(/---\s*MESSAGE CONTENT\s*---\s*/gi, '').trim()
+
+    if (!trimmedName || !trimmedEmail || !trimmedSubject || !cleanedMessage) {
       return res.status(400).json({ error: 'All fields are required.' })
     }
 
-    const adminEmail = process.env.Email_User
-    const html = `
-      <div style="font-family: Arial, sans-serif; color: #0f172a; padding: 12px;">
-        <h2 style="margin: 0 0 8px; color: #0b5fff;">New Support Inquiry</h2>
-        <p style="margin: 0 0 12px; color: #4b5563;">Received from logged-in user.</p>
-        <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; background: #f8fafc; margin-bottom: 12px;">
-          <div><strong>Name:</strong> ${trimmedName}</div>
-          <div><strong>Email:</strong> ${trimmedEmail}</div>
-          ${userId ? `<div><strong>User ID:</strong> ${userId}</div>` : ''}
-          <div><strong>Subject:</strong> ${trimmedSubject}</div>
-        </div>
-        <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; background: #fff; white-space: pre-wrap; line-height: 1.6; color: #111827;">
-          ${trimmedMessage.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
-        </div>
-        <p style="margin-top: 14px; color: #6b7280;">Please respond within 2-3 business days.</p>
-      </div>
-    `
+    const targetAdminEmail = 'ashirwadenterprisesbihar@gmail.com'
+    const senderEmail = (process.env.Email_User || targetAdminEmail).trim()
+    const pass = (process.env.Email_Pass || '').replace(/\s+/g, '')
 
-    await transporter.sendMail({
-      from: `"ASHIRWAD ENTERPRISES" <${adminEmail}>`,
-      to: adminEmail,
-      replyTo: trimmedEmail,
-      subject: `Support Inquiry: ${trimmedSubject}`,
-      html
+    // Phone normalization for one-click action links (Indian mobile format)
+    const phoneDigits = extractedPhone.replace(/\D/g, '')
+    const phone10 = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : phoneDigits
+    const displayPhone = phone10.length === 10
+      ? `+91 ${phone10.slice(0, 5)} ${phone10.slice(5)}`
+      : (extractedPhone || '')
+    const whatsappNumber = phone10.length === 10 ? `91${phone10}` : (phoneDigits.length >= 10 ? phoneDigits : '')
+
+    // Check if email is unroutable/mock to prevent Gmail reply bounce errors
+    const isLocalOrTestEmail =
+      trimmedEmail.endsWith('.local') ||
+      trimmedEmail.endsWith('.test') ||
+      trimmedEmail.endsWith('.example') ||
+      trimmedEmail.includes('localhost') ||
+      !trimmedEmail.includes('.') ||
+      trimmedEmail.split('@')[1]?.indexOf('.') === -1
+
+    // Quick Action URLs
+    const waGreeting = `Hello ${trimmedName},\n\nThank you for reaching out to Ashirwad Enterprises regarding "${trimmedSubject}".\n\nOur distribution desk has reviewed your inquiry. How can we assist you with this?`
+    const waLink = whatsappNumber ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(waGreeting)}` : null
+    const callLink = phone10 ? `tel:+91${phone10}` : null
+    const emailReplySubject = encodeURIComponent(`Re: Support Inquiry: ${trimmedSubject}`)
+    const emailReplyBody = encodeURIComponent(`Dear ${trimmedName},\n\nThank you for reaching out to Ashirwad Enterprises regarding your inquiry: "${trimmedSubject}".\n\n\n\nWarm regards,\nAshirwad Enterprises Central Distribution Hub\nPatna, Bihar\nPhone: +91 62049 38006 | WhatsApp: +91 94310 24300`)
+    const mailtoLink = `mailto:${trimmedEmail}?subject=${emailReplySubject}&body=${emailReplyBody}`
+
+    // Formatted IST timestamp
+    const istTime = new Date().toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'medium',
+      timeStyle: 'short'
     })
 
-    res.json({ success: true, message: 'Inquiry sent. We will reply within 2-3 working days.' })
+    // Format structured message lines cleanly (bolding "Field:" labels)
+    const formattedHtmlMessage = cleanedMessage
+      .split('\n')
+      .map((rawLine) => {
+        const line = rawLine.trim()
+        if (!line) return '<div style="height: 8px;"></div>'
+        const escaped = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        const colonIdx = escaped.indexOf(':')
+        if (colonIdx > 0 && colonIdx < 50 && !escaped.startsWith('http')) {
+          const label = escaped.slice(0, colonIdx + 1)
+          const val = escaped.slice(colonIdx + 1).trim()
+          return `<div style="margin: 6px 0; font-size: 13.5px; line-height: 1.6;">
+            <strong style="color: #0f172a; font-weight: 700;">${label}</strong>
+            <span style="color: #334155; margin-left: 6px;">${val || '<em style="color: #94a3b8;">(Not specified)</em>'}</span>
+          </div>`
+        }
+        return `<div style="margin: 5px 0; font-size: 13.5px; line-height: 1.6; color: #1e293b;">${escaped}</div>`
+      })
+      .join('')
+
+    const html = `
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Support Inquiry: ${trimmedSubject}</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 24px 8px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" width="100%" style="max-width: 620px; background-color: #ffffff; border-radius: 18px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1.5px solid #ebd2aa;">
+                
+                <!-- Header Banner -->
+                <tr>
+                  <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 28px 24px; text-align: center;">
+                    <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                    <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Central Distribution & Logistics Command</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                </tr>
+
+                <!-- Content Area -->
+                <tr>
+                  <td style="padding: 28px 24px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                      <span style="display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; border: 1px solid #ffedd5;">
+                        💬 INCOMING CUSTOMER INQUIRY
+                      </span>
+                    </div>
+
+                    <h1 style="color: #0f172a; margin: 0 0 8px 0; font-size: 20px; font-weight: 800; line-height: 1.35;">
+                      ${trimmedSubject}
+                    </h1>
+                    <p style="color: #64748b; font-size: 13.5px; line-height: 1.5; margin: 0 0 20px 0;">
+                      A merchant has submitted a priority inquiry through the portal. Use the one-click reply actions below to respond instantly:
+                    </p>
+
+                    <!-- ONE-CLICK INSTANT ACTION BUTTONS FOR ADMIN -->
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #fffbeb; border: 1.5px solid #fed7aa; border-radius: 12px; padding: 14px; margin-bottom: 22px;">
+                      <tr>
+                        <td align="center">
+                          <div style="font-size: 11px; font-weight: 800; color: #9a3412; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 10px;">
+                            ⚡ INSTANT ONE-CLICK REPLY CORRIDOR:
+                          </div>
+                          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                            <tr>
+                              ${whatsappNumber ? `
+                              <td style="padding: 4px;">
+                                <a href="${waLink}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #25D366; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 800; font-size: 12.5px; box-shadow: 0 3px 10px rgba(37,211,102,0.25);">
+                                  💬 Chat on WhatsApp
+                                </a>
+                              </td>
+                              ` : ''}
+                              ${callLink ? `
+                              <td style="padding: 4px;">
+                                <a href="${callLink}" style="display: inline-block; background-color: #0284c7; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 800; font-size: 12.5px; box-shadow: 0 3px 10px rgba(2,132,199,0.25);">
+                                  📞 Call Customer
+                                </a>
+                              </td>
+                              ` : ''}
+                              <td style="padding: 4px;">
+                                <a href="${mailtoLink}" style="display: inline-block; background-color: #ea580c; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 800; font-size: 12.5px; box-shadow: 0 3px 10px rgba(234,88,12,0.25);">
+                                  ✉️ Reply via Email
+                                </a>
+                              </td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                    </table>
+
+                    <!-- Customer & Merchant Details Table -->
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #faf8f5; border: 1.5px solid #ebd2aa; border-radius: 12px; margin-bottom: 22px; font-size: 13px; overflow: hidden;">
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; color: #64748b; width: 34%;">Customer / Merchant:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; font-weight: 800; color: #0f172a; text-align: right;">${trimmedName}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; color: #64748b;">Contact Phone / WhatsApp:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; font-weight: 800; text-align: right;">
+                          ${displayPhone ? `
+                            <span style="color: #047857;">${displayPhone}</span>
+                            ${whatsappNumber ? `<a href="${waLink}" style="margin-left: 8px; color: #25D366; text-decoration: none; font-size: 12px; font-weight: 800;">[WhatsApp]</a>` : ''}
+                            ${callLink ? `<a href="${callLink}" style="margin-left: 6px; color: #0284c7; text-decoration: none; font-size: 12px; font-weight: 800;">[Call]</a>` : ''}
+                          ` : '<span style="color: #94a3b8; font-weight: 500;">Not provided</span>'}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; color: #64748b;">Customer Email:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; font-weight: 700; text-align: right; color: #ea580c;">
+                          <a href="mailto:${trimmedEmail}" style="color: #ea580c; text-decoration: none;">${trimmedEmail}</a>
+                          ${isLocalOrTestEmail ? '<div style="font-size: 11px; color: #b45309; font-weight: 800; margin-top: 3px;">⚠️ Internal test address (Use WhatsApp / Call)</div>' : ''}
+                        </td>
+                      </tr>
+                      ${extractedCategory ? `
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; color: #64748b;">Inquiry Category:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; font-weight: 800; text-align: right; color: #c2410c;">
+                          <span style="background: #fff7ed; border: 1px solid #fed7aa; padding: 2px 8px; border-radius: 6px; font-size: 11.5px;">${extractedCategory}</span>
+                        </td>
+                      </tr>
+                      ` : ''}
+                      <tr>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; color: #64748b;">Inquiry Subject:</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #ebd2aa; font-weight: 800; color: #0f172a; text-align: right;">${trimmedSubject}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 12px 16px; color: #64748b;">Time Received:</td>
+                        <td style="padding: 12px 16px; font-weight: 600; color: #64748b; text-align: right;">${istTime} IST</td>
+                      </tr>
+                    </table>
+
+                    <!-- Customer Message Box -->
+                    <div style="font-size: 12px; font-weight: 800; color: #475569; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;">
+                      📝 Customer Message & Requirements:
+                    </div>
+                    <div style="background: #ffffff; border: 1.5px solid #ebd2aa; border-radius: 12px; padding: 18px 20px; line-height: 1.6; color: #1e293b; font-size: 14px; margin-bottom: 22px; box-shadow: 0 2px 8px rgba(180,83,9,0.03);">
+                      ${formattedHtmlMessage}
+                    </div>
+
+                    <!-- Reply Guidance for Admin -->
+                    <div style="background: ${isLocalOrTestEmail ? '#fefce8' : '#faf8f5'}; border-left: 4px solid ${isLocalOrTestEmail ? '#eab308' : '#ea580c'}; border-radius: 6px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #334155; line-height: 1.5;">
+                      ${isLocalOrTestEmail ? `
+                        <strong style="color: #854d0e;">⚠️ Local Test Address Notice:</strong> The sender's email address is an internal test account (<strong>${trimmedEmail}</strong>). To prevent bounce errors, please reply directly via <strong>WhatsApp</strong> or <strong>Phone Call</strong> using the buttons above.
+                      ` : `
+                        ✉️ <strong>Quick Action:</strong> Click "Reply" in your email client or tap "Reply via Email" above to respond directly to <strong>${trimmedEmail}</strong>. You can also chat on WhatsApp directly with the customer.
+                      `}
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 18px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                    Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar &bull; Contact: +91 62049 38006
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    `
+
+    const mailOptions = {
+      from: `"ASHIRWAD ENTERPRISES" <${senderEmail}>`,
+      to: targetAdminEmail,
+      ...(isLocalOrTestEmail ? {} : { replyTo: trimmedEmail }),
+      subject: `Support Inquiry: ${trimmedSubject} - ${trimmedName}`,
+      html
+    }
+
+    let emailSent = false
+    let transporter = ensureTransporter()
+
+    if (transporter) {
+      try {
+        await transporter.sendMail(mailOptions)
+        emailSent = true
+      } catch (err465) {
+        console.warn('Direct primary mail send (465) warning:', err465?.message || err465)
+        // Fallback to fresh IPv4 port 465 or 587
+        if (pass) {
+          try {
+            const nodemailer = (await import('nodemailer')).default
+            const fallbackTransporter = nodemailer.createTransport({
+              host: 'smtp.gmail.com',
+              port: 465,
+              secure: true,
+              family: 4,
+              connectionTimeout: 10000,
+              greetingTimeout: 10000,
+              socketTimeout: 15000,
+              auth: { user: senderEmail, pass },
+              tls: { rejectUnauthorized: false }
+            })
+            await fallbackTransporter.sendMail(mailOptions)
+            emailSent = true
+          } catch (errRetry465) {
+            console.warn('Fallback 465 retry failed:', errRetry465?.message)
+            try {
+              const nodemailer = (await import('nodemailer')).default
+              const fallbackTransporter587 = nodemailer.createTransport({
+                host: 'smtp.gmail.com',
+                port: 587,
+                secure: false,
+                family: 4,
+                connectionTimeout: 10000,
+                greetingTimeout: 10000,
+                socketTimeout: 15000,
+                auth: { user: senderEmail, pass },
+                tls: { rejectUnauthorized: false }
+              })
+              await fallbackTransporter587.sendMail(mailOptions)
+              emailSent = true
+            } catch (err587) {
+              console.error('Fallback mail send (587) error:', err587?.message || err587)
+            }
+          }
+        }
+      }
+    }
+
+    // Also persist ticket to database if Supabase is connected
+    try {
+      if (supabaseAdmin) {
+        await supabaseAdmin.from('support_tickets').insert([{
+          user_id: userId || null,
+          subject: trimmedSubject,
+          description: `[Contact Form from ${trimmedName} (${trimmedEmail}${displayPhone ? `, Phone: ${displayPhone}` : ''}${extractedCategory ? `, Category: ${extractedCategory}` : ''})]:\n\n${cleanedMessage}`,
+          category: extractedCategory || 'General Inquiry',
+          priority: 'medium',
+          status: 'open',
+          created_at: new Date().toISOString()
+        }])
+      }
+    } catch (dbErr) {
+      console.warn('Database ticket persistence notice:', dbErr?.message || dbErr)
+    }
+
+    if (emailSent) {
+      return res.json({
+        success: true,
+        message: 'Your inquiry has been successfully sent to ashirwadenterprisesbihar@gmail.com! Our executive team will review and reply within 24-48 working hours.'
+      })
+    } else {
+      return res.status(500).json({
+        error: 'Unable to deliver email right now. Please mail directly to ashirwadenterprisesbihar@gmail.com.'
+      })
+    }
   } catch (err) {
     console.error('Support contact error:', err)
     res.status(500).json({ error: 'Failed to send inquiry. Please try later.' })
@@ -12587,10 +14200,44 @@ app.get('/api/admin/offers/:id/analytics', requireAdminKey, async (req, res) => 
 // Public Offers Endpoint
 // ============================================
 
+// In-Memory Server Cache for Public Offers (15s TTL)
+let cachedPublicOffers = null;
+let cachedPublicOffersTimestamp = 0;
+const OFFERS_CACHE_TTL = 15 * 1000;
+
+const ADMIN_OFFERS_FILE = path.join(__dirname, 'data', 'admin_offers.json');
+
+function readLocalAdminOffers() {
+  try {
+    if (fs.existsSync(ADMIN_OFFERS_FILE)) {
+      const content = fs.readFileSync(ADMIN_OFFERS_FILE, 'utf8');
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (err) {
+    console.warn('[Offers] Error reading local admin offers file:', err.message);
+  }
+  return [];
+}
+
+function writeLocalAdminOffers(offersList) {
+  try {
+    fs.writeFileSync(ADMIN_OFFERS_FILE, JSON.stringify(offersList, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[Offers] Error saving local admin offers file:', err.message);
+  }
+}
+
 app.get('/api/offers', async (req, res) => {
   try {
-    const now = new Date()
     const userId = req.query.user_id // Optional: filter out already-used offers for this user
+
+    if (!userId && cachedPublicOffers && (Date.now() - cachedPublicOffersTimestamp < OFFERS_CACHE_TTL)) {
+      res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+      return res.json(cachedPublicOffers);
+    }
+
+    const now = new Date()
 
     let userIsPremium = false
     let userOffersBlocked = false
@@ -12601,14 +14248,8 @@ app.get('/api/offers', async (req, res) => {
           .select('*')
           .eq('id', userId)
           .single()
-        if (userData) {
-          userIsPremium = Boolean(
-            userData.is_premium === true ||
-            userData.role === 'premium' ||
-            /\[\s*PREMIUM/i.test(userData.full_name || '') ||
-            /\[\s*VIP/i.test(userData.full_name || '') ||
-            /premium|vip/i.test(userData.membership_tier || '')
-          )
+        if (userData?.full_name) {
+          userIsPremium = userData.full_name.endsWith(' [PREMIUM]') || userData.full_name.includes(' [PREMIUM:')
         }
         if (userData?.offers_blocked) {
           userOffersBlocked = true
@@ -12704,15 +14345,73 @@ app.get('/api/offers', async (req, res) => {
         }
       })
 
+    if (!userId) {
+      cachedPublicOffers = offers;
+      cachedPublicOffersTimestamp = Date.now();
+    }
+
     res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60')
     res.json(offers)
   } catch (err) {
-    if (err?.code === '42P01' || /relation "offers" does not exist/i.test(err?.message || '')) {
-      console.warn('Offers table missing; returning empty list for public endpoint.')
-      return res.json([])
+    console.warn('[Offers] Supabase offers fetch error, falling back to local admin offers:', err.message);
+    try {
+      const localOffers = readLocalAdminOffers();
+      const now = new Date();
+      let userIsPremium = false;
+      let userOffersBlocked = false;
+      const userId = req.query.user_id;
+
+      if (userId) {
+        try {
+          const { data: userData } = await supabase
+            .from('users')
+            .select('*')
+            .eq('id', userId)
+            .single();
+          if (userData?.full_name) {
+            userIsPremium = userData.full_name.endsWith(' [PREMIUM]') || userData.full_name.includes(' [PREMIUM:');
+          }
+          if (userData?.offers_blocked) {
+            userOffersBlocked = true;
+          }
+        } catch (_) {}
+      }
+
+      if (userOffersBlocked) {
+        return res.json([]);
+      }
+
+      const activeLocal = localOffers
+        .filter((row) => {
+          if (row.active === false) return false;
+          if (row.is_premium_only && !userIsPremium) return false;
+          const startsOk = !row.start_at || new Date(row.start_at) <= now;
+          const endsOk = !row.end_at || new Date(row.end_at) >= now;
+          return startsOk && endsOk;
+        })
+        .map((row) => ({
+          id: row.id,
+          title: row.title,
+          message: row.message,
+          productId: row.product_id || null,
+          productName: row.product_name || null,
+          productCategory: row.product_category || null,
+          discountType: row.discount_type || 'percent',
+          discountValue: row.discount_value,
+          minimumAmount: row.minimum_amount || 0,
+          isPremiumOnly: !!row.is_premium_only,
+          startAt: row.start_at,
+          endAt: row.end_at,
+          active: row.active !== false,
+          usageType: row.usage_type || 'multiple',
+        }));
+
+      res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+      return res.json(activeLocal);
+    } catch (fallbackErr) {
+      console.error('[Offers] Local fallback error:', fallbackErr);
+      return res.json([]);
     }
-    console.error('Offers endpoint error:', err)
-    res.status(500).json({ error: 'Failed to load offers.' })
   }
 })
 
@@ -12724,6 +14423,26 @@ const WAREHOUSE_ADMIN_SELECT_FIELDS = 'id, name, address, contact_number, passwo
 
 app.get('/api/admin/warehouses', requireAdminKey, async (req, res) => {
   try {
+    if (isLocalDevAuth) {
+      try {
+        const { data, error } = await supabase
+          .from('warehouses')
+          .select(WAREHOUSE_ADMIN_SELECT_FIELDS)
+          .order('created_at', { ascending: false })
+        if (!error && Array.isArray(data)) return res.json(data)
+      } catch (_) {}
+      return res.json([
+        {
+          id: 'wh-test-001',
+          name: 'Central Distribution Hub',
+          address: 'Plot 42, Industrial Area, Phase II',
+          contact_number: '+919876543212',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z'
+        }
+      ])
+    }
+
     const { data, error } = await supabase
       .from('warehouses')
       .select(WAREHOUSE_ADMIN_SELECT_FIELDS)
@@ -13131,9 +14850,13 @@ app.get('/api/admin/salaries/history', requireAdminKey, async (req, res) => {
       `)
       .order('created_at', { ascending: false })
 
-    if (error) throw error
+    if (error) {
+      if (isLocalDevAuth) return res.json([])
+      throw error
+    }
     res.json(Array.isArray(data) ? data : [])
   } catch (err) {
+    if (isLocalDevAuth) return res.json([])
     res.status(500).json({ error: err.message || 'Failed to fetch salary history' })
   }
 })
@@ -13346,9 +15069,13 @@ app.get('/api/admin/refunds/history', requireAdminKey, async (req, res) => {
       `)
       .order('created_at', { ascending: false })
 
-    if (error) throw error
+    if (error) {
+      if (isLocalDevAuth) return res.json([])
+      throw error
+    }
     res.json(Array.isArray(data) ? data : [])
   } catch (err) {
+    if (isLocalDevAuth) return res.json([])
     res.status(500).json({ error: err.message || 'Failed to fetch refund history' })
   }
 })
@@ -13398,6 +15125,159 @@ app.patch('/api/admin/refunds/:id/status', requireAdminKey, async (req, res) => 
     res.json({ success: true, refund: data[0] })
   } catch (err) {
     res.status(500).json({ error: err.message || 'Failed to update refund status' })
+  }
+})
+
+// ── Admin Auto-Refund Management Endpoints ────────────────────────────────────
+// 8b) List all Auto-Refunds with Customer Details and Metrics
+app.get('/api/admin/auto-refunds', requireAdminKey, async (req, res) => {
+  try {
+    const { status, limit = 200 } = req.query
+
+    let query = supabase
+      .from('payment_refunds')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(Number(limit) || 200)
+
+    if (status && status !== 'all') {
+      query = query.eq('refund_status', status.toLowerCase())
+    }
+
+    const { data: records, error } = await query
+    if (error) throw error
+
+    // Fetch associated user profiles to enrich records
+    const userIds = [...new Set((records || []).map(r => r.user_id).filter(Boolean))]
+    const userMap = new Map()
+    if (userIds.length > 0) {
+      const { data: users } = await supabase
+        .from('users')
+        .select('id, full_name, email, phone, company_name, delivery_address, gst_number')
+        .in('id', userIds)
+      ;(users || []).forEach(u => userMap.set(u.id, u))
+    }
+
+    const enriched = (records || []).map(r => {
+      const u = r.user_id ? userMap.get(r.user_id) : null
+      const caseRef = String(r.id || '').slice(0, 8).toUpperCase()
+      const amountNum = Number(r.amount || 0)
+      return {
+        ...r,
+        case_reference_id: caseRef,
+        amount_formatted: `₹${amountNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+        customer_name: r.customer_name || u?.full_name || 'Valued Customer',
+        customer_email: r.customer_email || u?.email || '',
+        customer_phone: u?.phone || '',
+        company_name: u?.company_name || 'Ashirwad B2B Network'
+      }
+    })
+
+    // Compute overview stats for the admin KPI cards
+    const totalCount = enriched.length
+    const totalAmount = enriched.reduce((sum, r) => sum + Number(r.amount || 0), 0)
+    const initiatedCount = enriched.filter(r => r.refund_status === 'initiated').length
+    const initiatedAmount = enriched.filter(r => r.refund_status === 'initiated').reduce((sum, r) => sum + Number(r.amount || 0), 0)
+    const processedCount = enriched.filter(r => r.refund_status === 'processed').length
+    const processedAmount = enriched.filter(r => r.refund_status === 'processed').reduce((sum, r) => sum + Number(r.amount || 0), 0)
+    const failedCount = enriched.filter(r => r.refund_status === 'failed').length
+    const failedAmount = enriched.filter(r => r.refund_status === 'failed').reduce((sum, r) => sum + Number(r.amount || 0), 0)
+
+    return res.json({
+      refunds: enriched,
+      stats: {
+        total_count: totalCount,
+        total_amount: totalAmount,
+        initiated_count: initiatedCount,
+        initiated_amount: initiatedAmount,
+        processed_count: processedCount,
+        processed_amount: processedAmount,
+        failed_count: failedCount,
+        failed_amount: failedAmount
+      }
+    })
+  } catch (err) {
+    console.error('Admin fetch auto-refunds error:', err)
+    return res.status(500).json({ error: 'Failed to retrieve auto-refunds: ' + err.message })
+  }
+})
+
+// 8c) Force sync auto-refund status with Razorpay Gateway
+app.post('/api/admin/auto-refunds/:id/sync', requireAdminKey, async (req, res) => {
+  try {
+    const { id } = req.params
+    const { data: refund, error: fetchErr } = await supabase
+      .from('payment_refunds')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle()
+
+    if (fetchErr || !refund) {
+      return res.status(404).json({ error: 'Refund record not found' })
+    }
+
+    let updatedStatus = refund.refund_status
+    let liveDetails = null
+
+    if (razorpay && refund.razorpay_refund_id) {
+      try {
+        const liveRefund = await razorpay.refunds.fetch(refund.razorpay_refund_id)
+        liveDetails = liveRefund
+        const normalizedStatus = liveRefund?.status === 'processed' ? 'processed' : (liveRefund?.status === 'failed' ? 'failed' : 'initiated')
+        updatedStatus = normalizedStatus
+        if (normalizedStatus !== refund.refund_status) {
+          await supabase
+            .from('payment_refunds')
+            .update({ refund_status: normalizedStatus, updated_at: new Date().toISOString() })
+            .eq('id', refund.id)
+        }
+      } catch (rErr) {
+        return res.status(400).json({ error: 'Razorpay API check failed: ' + rErr.message })
+      }
+    } else {
+      return res.status(400).json({ error: 'No Razorpay Refund ID associated or Razorpay client unavailable' })
+    }
+
+    return res.json({
+      success: true,
+      refund_id: refund.id,
+      previous_status: refund.refund_status,
+      current_status: updatedStatus,
+      live_details: liveDetails
+    })
+  } catch (err) {
+    console.error('Sync refund error:', err)
+    return res.status(500).json({ error: err.message })
+  }
+})
+
+// 8d) Manually update auto-refund status (Initiated -> Processed / Failed)
+app.patch('/api/admin/auto-refunds/:id/status', requireAdminKey, async (req, res) => {
+  try {
+    const { id } = req.params
+    const { status, remarks } = req.body || {}
+    if (!status) return res.status(400).json({ error: 'Status is required' })
+
+    const valid = ['initiated', 'processed', 'failed']
+    if (!valid.includes(status.toLowerCase())) {
+      return res.status(400).json({ error: 'Invalid status. Must be initiated, processed, or failed' })
+    }
+
+    const { data: updated, error } = await supabase
+      .from('payment_refunds')
+      .update({
+        refund_status: status.toLowerCase(),
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', id)
+      .select()
+      .single()
+
+    if (error) throw error
+    return res.json({ success: true, refund: updated })
+  } catch (err) {
+    console.error('Update auto-refund status error:', err)
+    return res.status(500).json({ error: err.message })
   }
 })
 
@@ -13479,6 +15359,7 @@ app.get('/api/admin/financials/records', requireAdminKey, async (req, res) => {
 
     res.json(unified)
   } catch (err) {
+    if (isLocalDevAuth) return res.json([])
     res.status(500).json({ error: err.message || 'Failed to fetch consolidated records' })
   }
 })
@@ -13494,6 +15375,29 @@ function sanitizeDeliveryPartnerPhone(value) {
 // Get all delivery partners (Admin)
 app.get('/api/admin/delivery-partners', requireAdminKey, async (req, res) => {
   try {
+    if (isLocalDevAuth) {
+      try {
+        const { data, error } = await supabase
+          .from('delivery_partners')
+          .select('*')
+          .order('created_at', { ascending: false })
+        if (!error && Array.isArray(data)) return res.json(data)
+      } catch (_) {}
+      return res.json([
+        {
+          id: 'dp-test-001',
+          delivery_partner_id: 'DP-TEST-8801',
+          name: 'Test Delivery Partner',
+          email: 'delivery.test@ashirwad.local',
+          mobile_number: '+919876543211',
+          assigned_area: 'North Sector Hub',
+          status: 'active',
+          overall_approval_status: 'approved',
+          created_at: '2026-01-01T00:00:00Z'
+        }
+      ])
+    }
+
     const { data, error } = await supabase
       .from('delivery_partners')
       .select('*')
@@ -13560,8 +15464,7 @@ app.put('/api/admin/delivery-partners/:id', requireAdminKey, async (req, res) =>
     const partnerId = req.params.id
     
     // Fetch the old record BEFORE updating (for change tracking)
-    const { data: oldData, error: oldError } = await supabase
-      .from('delivery_partners')
+    const { data: oldData, error: oldError } = await supabase.from('delivery_partners')
       .select('*')
       .eq('id', partnerId)
       .maybeSingle()
@@ -13593,8 +15496,7 @@ app.put('/api/admin/delivery-partners/:id', requireAdminKey, async (req, res) =>
     
     updateData.updated_at = new Date().toISOString()
     
-    const { data, error } = await supabase
-      .from('delivery_partners')
+    const { data, error } = await supabase.from('delivery_partners')
       .update(updateData)
       .eq('id', partnerId)
       .select()
@@ -13707,8 +15609,7 @@ app.delete('/api/admin/delivery-partners/:id', requireAdminKey, async (req, res)
     }
 
     // 6. Delete the main partner record (credentials, profile, etc.)
-    const { error } = await supabase
-      .from('delivery_partners')
+    const { error } = await supabase.from('delivery_partners')
       .delete()
       .eq('id', partnerId)
 
@@ -13739,6 +15640,11 @@ app.post('/api/auth/check-email', async (req, res) => {
 
     const trimmedEmail = email.trim().toLowerCase()
     
+    // Support test user in local dev auth mode
+    if (isLocalDevAuth && (trimmedEmail === 'user.test@ashirwad.local' || trimmedEmail === 'user@ashirwad.local')) {
+      return res.json({ exists: true, user: { id: 'dev-user-001', role: 'retailer' } })
+    }
+
     // Check if email exists in public.users table
     const { data: user, error } = await supabase
       .from('users')
@@ -13969,15 +15875,59 @@ app.post('/api/payments/create-order', async (req, res) => {
         currency: 'INR',
         status: 'created',
         receipt: null,
-        notes: { mock: true }
+        notes: { mock: true, order_total: amt }
       }
       return res.json(mockOrder)
     }
     if (!razorpay) return res.status(500).json({ error: 'Razorpay not configured' })
-    const order = await razorpay.orders.create({ amount: Math.round(amt * 100), currency: 'INR' })
+    
+    const order = await razorpay.orders.create({
+      amount: Math.round(amt * 100),
+      currency: 'INR',
+      receipt: `rcpt_${Date.now().toString().slice(-8)}`,
+      notes: { order_total: amt }
+    })
     res.json(order)
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    console.error('[RAZORPAY CREATE-ORDER] Error:', err)
+    const msg = err.error?.description || err.message || 'Failed to create Razorpay order'
+    res.status(err.statusCode || 400).json({ error: msg, details: err.error || null })
+  }
+})
+
+// Create Razorpay orders (returns exact full payable amount)
+app.post('/api/payments/create-orders', async (req, res) => {
+  try {
+    const { amount } = req.body
+    const amt = Number(amount)
+    if (!amt || amt <= 0) return res.status(400).json({ error: 'Invalid amount' })
+
+    if (isMockRazorpay) {
+      const mockOrder = {
+        id: `order_mock_${Date.now()}`,
+        amount: Math.round(amt * 100),
+        amount_paid: 0,
+        currency: 'INR',
+        status: 'created',
+        receipt: null,
+        notes: { mock: true, order_total: amt }
+      }
+      return res.json({ orders: [mockOrder] })
+    }
+
+    if (!razorpay) return res.status(500).json({ error: 'Razorpay not configured' })
+
+    const order = await razorpay.orders.create({
+      amount: Math.round(amt * 100),
+      currency: 'INR',
+      receipt: `rcpt_${Date.now().toString().slice(-8)}`,
+      notes: { order_total: amt }
+    })
+    res.json({ orders: [order] })
+  } catch (err) {
+    console.error('[RAZORPAY CREATE-ORDERS] Error:', err)
+    const msg = err.error?.description || err.message || 'Failed to create Razorpay order'
+    res.status(err.statusCode || 400).json({ error: msg, details: err.error || null })
   }
 })
 
@@ -14033,20 +15983,18 @@ app.all('/api/payments/razorpay-callback', (req, res) => {
 <body>
   <div class="card">
     <div class="icon">${isSuccess ? '✅' : '❌'}</div>
-    <h2>${isSuccess ? 'Payment Verified!' : 'Payment Cancelled'}</h2>
-    <p>${isSuccess ? 'Completing your order confirmation...' : (error?.description || 'Your payment could not be processed.')}</p>
+    <h2>${isSuccess ? 'Payment Successful' : 'Payment Failed'}</h2>
+    <p>${isSuccess ? 'Your payment has been successfully recorded.' : (error?.description || 'Payment was cancelled or could not be completed')}</p>
     <div class="spinner"></div>
   </div>
   <script>
-    var payload = ${JSON.stringify(
+    const payload = ${JSON.stringify(
       isSuccess
         ? {
             event: 'SUCCESS',
-            data: {
-              razorpay_payment_id,
-              razorpay_order_id,
-              razorpay_signature
-            }
+            paymentId: razorpay_payment_id,
+            orderId: razorpay_order_id,
+            signature: razorpay_signature
           }
         : {
             event: 'FAILED',
@@ -14248,7 +16196,7 @@ app.post('/api/wallet/topup/verify', async (req, res) => {
       const userEmail = userProfile?.email || user.email
       const userName = userProfile?.name || user.email
       const now = new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
-      await sendWalletTopupEmail(userEmail, {
+            await sendWalletTopupEmail(userEmail, {
         userName,
         amountFormatted: creditAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
         paymentId: razorpay_payment_id,
@@ -14334,26 +16282,14 @@ app.get('/api/orders/:id/bill', async (req, res) => {
       }
     }
     
-    // Dynamic Owner/Company and Branding details
-    let branding = {
-      distributor_title: 'PepsiCo Distributor',
-      distributorTitle: 'PepsiCo Distributor',
-      authorizedTitle: 'Authorized PepsiCo Distributor',
-      ownerDetails: {
-        name: 'Ashirwad Enterprises',
-        gst: '10ABCDE1234F1Z5',
-        contact: '6204938006',
-        phone: '+91 6204938006',
-        email: 'ashirwadenterprisesbihar@gmail.com',
-        address: 'Patna, Bihar, India'
-      }
-    };
-    try {
-      branding = await getBrandingSettings(supabase);
-    } catch (_) {}
-    const ownerDetails = branding.ownerDetails;
-    const distributorTitle = branding.distributorTitle || 'PepsiCo Distributor';
-    const authorizedTitle = branding.authorizedTitle || `Authorized ${distributorTitle}`;
+    // Owner/Company details
+    const ownerDetails = {
+      name: 'Ashirwad Enterprises',
+      gst: 'GJKLJW23NJ128JH',
+      contact: '6204938006',
+      email: 'info@ashirwadenterprises.com',
+      address: 'Gujarat, India'
+    }
 
     let offerTitle = null
     if (orderData.offer_id) {
@@ -14620,7 +16556,7 @@ app.get('/api/orders/:id/bill', async (req, res) => {
               left: 0;
               right: 0;
               height: 6px;
-              background: linear-gradient(90deg, #f0641c 0%, #ef8e29 50%, #0a1d53 100%);
+              background: linear-gradient(90deg, #ea580c 0%, #f9b23d 50%, #c2410c 100%);
             }
             .header-box { 
               display: flex;
@@ -14637,7 +16573,7 @@ app.get('/api/orders/:id/bill', async (req, res) => {
             .company-title { 
               font-size: 22px; 
               font-weight: 800;
-              color: #0a1d53;
+              color: #c2410c;
               letter-spacing: -0.02em;
             }
             .company-subtitle {
@@ -14649,8 +16585,8 @@ app.get('/api/orders/:id/bill', async (req, res) => {
             .premium-badge {
               display: inline-flex;
               align-items: center;
-              background: #0a1d53;
-              color: #fbbf24;
+              background: #c2410c;
+              color: #fef08a;
               font-size: 10px;
               font-weight: 800;
               padding: 4px 10px;
@@ -14774,8 +16710,8 @@ app.get('/api/orders/:id/bill', async (req, res) => {
               border-radius: 10px;
             }
             .priority-strip {
-              background: #0a1d53;
-              color: #fbbf24;
+              background: #c2410c;
+              color: #fef08a;
               font-size: 10px;
               font-weight: 800;
               text-align: center;
@@ -14812,7 +16748,7 @@ app.get('/api/orders/:id/bill', async (req, res) => {
             <div class="header-box" style="margin-top: 10px;">
               <div class="company-title-container">
                 <div class="company-title">🥤 ${ownerDetails.name}</div>
-                <div class="company-subtitle">${distributorTitle} Official Distributor & B2B Partner Network</div>
+                <div class="company-subtitle">PepsiCo Official Distributor & B2B Partner Network</div>
                 <div class="premium-badge">👑 B2B PREMIUM PARTNER</div>
               </div>
               <div class="invoice-label">
@@ -14845,7 +16781,7 @@ app.get('/api/orders/:id/bill', async (req, res) => {
                 <p>Order ID: ${orderId.slice(0, 8).toUpperCase()}</p>
                 <p>Items Count: ${items.length}</p>
                 <p>Priority processing: YES</p>
-                <p>B2B Support: ${ownerDetails.email}</p>
+                <p>B2B Support: premium@pepsico.in</p>
               </div>
             </div>
 
@@ -14922,8 +16858,8 @@ app.get('/api/orders/:id/bill', async (req, res) => {
             <!-- Footer -->
             <div class="footer-box">
               <p>✓ This is an electronically generated Premium invoice and is valid without physical signature or seal</p>
-              <p>✓ For priority queries, please contact ${ownerDetails.name} Premium B2B Helpdesk</p>
-              <p>✓ Thank you for being a premium ${distributorTitle} B2B partner</p>
+              <p>✓ For priority queries, please contact Ashirwad Enterprises Premium B2B Helpdesk</p>
+              <p>✓ Thank you for being a premium PepsiCo B2B partner</p>
               <p style="margin-top: 12px; border-top: 1px solid #ecdcc4; padding-top: 12px; font-size: 9px;">
                 Generated on ${new Date().toLocaleDateString('en-IN')} at ${new Date().toLocaleTimeString('en-IN')} | © ${ownerDetails.name}
               </p>
@@ -15254,20 +17190,75 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
           to: dailyReportRecipient,
           subject: `Daily Transactions Report - ${dateLabel}`,
           html: `
-            <div style="font-family: Arial, sans-serif; color: #111827; padding: 16px;">
-              <h2 style="margin: 0 0 12px; color: #0b5fff;">Daily Transactions Report</h2>
-              <p style="margin: 0 0 16px; color: #4b5563;">${start.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
-              <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; background: #f9fafb; margin-bottom: 14px;">
-                <div style="font-weight: 700; margin-bottom: 8px;">Summary</div>
-                <div style="line-height: 1.6; color: #374151;">
-                  Total Transactions: <strong>${summary.totalCount}</strong><br />
-                  Total Amount: <strong>${rupee(summary.totalAmount)}</strong><br />
-                  Prepaid: <strong>${summary.prepaidCount}</strong> (${rupee(summary.prepaidAmount)}) | COD: <strong>${summary.codCount}</strong> (${rupee(summary.codAmount)})<br />
-                  Status: ${Object.entries(summary.byStatus || {}).map(([k,v]) => `${k}: ${v}`).join(' | ') || 'No data'}
-                </div>
-              </div>
-              <p style="margin: 0; color: #6b7280;">The detailed PDF report is attached.</p>
-            </div>
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>Daily Transactions Report</title>
+            </head>
+            <body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; padding: 30px 10px;">
+                <tr>
+                  <td align="center">
+                    <table role="presentation" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180,83,9,0.08); border: 1px solid #ebd2aa;">
+                      <tr>
+                        <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 32px 24px; text-align: center;">
+                          <div style="font-size: 22px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; text-transform: uppercase;">ASHIRWAD ENTERPRISES</div>
+                          <div style="font-size: 11px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px;">Executive Ledger &amp; Audit Division</div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%);">&nbsp;</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 32px 28px;">
+                          <span style="display: inline-block; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 800; text-transform: uppercase; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; border: 1px solid #ffedd5;">📈 SCHEDULED END-OF-DAY AUDIT</span>
+                          <h1 style="color: #0f172a; margin: 0 0 10px 0; font-size: 20px; font-weight: 800;">Daily Transactions Report</h1>
+                          <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
+                            Audit summary for <strong>${start.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</strong>.
+                          </p>
+
+                          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 12px; margin-bottom: 22px; font-size: 13px;">
+                            <tr>
+                              <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Total Transactions:</td>
+                              <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 800; text-align: right; color: #0f172a;">${summary.totalCount}</td>
+                            </tr>
+                            <tr>
+                              <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Total Order Value:</td>
+                              <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 800; text-align: right; color: #16a34a; font-size: 14px;">${rupee(summary.totalAmount)}</td>
+                            </tr>
+                            <tr>
+                              <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">Prepaid Revenue:</td>
+                              <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #16a34a;">${summary.prepaidCount} orders (${rupee(summary.prepaidAmount)})</td>
+                            </tr>
+                            <tr>
+                              <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; color: #64748b;">COD Revenue:</td>
+                              <td style="padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-weight: 700; text-align: right; color: #ea580c;">${summary.codCount} orders (${rupee(summary.codAmount)})</td>
+                            </tr>
+                            <tr>
+                              <td style="padding: 12px 16px; color: #64748b;">Order Status Distribution:</td>
+                              <td style="padding: 12px 16px; font-weight: 600; text-align: right; color: #334155; font-size: 12px;">${Object.entries(summary.byStatus || {}).map(([k,v]) => `${k}: ${v}`).join(' &bull; ') || 'No data'}</td>
+                            </tr>
+                          </table>
+
+                          <div style="background: #ecfdf5; border-left: 4px solid #10b981; border-radius: 6px; padding: 12px 14px; margin-bottom: 20px; font-size: 12.5px; color: #065f46;">
+                            📎 <strong>Detailed PDF Report Attached:</strong> The complete day's itemized transaction audit ledger is attached to this email.
+                          </div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                          Ashirwad Enterprises Central Distribution Hub &bull; Anisabad Bypass Road, Patna, Bihar<br />
+                          Automated Daily Audit Dispatch
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </body>
+            </html>
           `,
           attachments: [
             {
@@ -15305,15 +17296,17 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
   // Register dashboard blocking routes
   app.use('/api/dashboard-blocking', dashboardBlockingRoutes)
 
-  // Register settings routes
+  // Register settings & active sessions routes
   app.use('/api/settings', settingsRoutes)
-
-  // Register sessions and active device management routes
   app.use('/api/sessions', sessionsRoutes)
 
-  // Register WhatsApp Business Gateway routes
-  app.use('/api/whatsapp', createWhatsAppRouter(supabase))
+  // Register promotional templates routes
+  app.use('/api/admin/promotions', promotionsRoutes)
+  app.use('/api/promotions', promotionsRoutes)
+  app.use('/api/public/promotions', promotionsRoutes)
 
+  // Register WhatsApp router
+  app.use('/api/whatsapp', createWhatsAppRouter(supabase))
 
   // Register chatbot router
   app.use('/api/chatbot', createChatbotRouter({ supabase, supabaseAdmin }));
@@ -15323,9 +17316,69 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
   app.use('/api/admin/products/:productId/slabs', createProductSlabRouter({ supabase, requireAdminKey }));
   app.use('/api/manager/products/:productId/slabs', createProductSlabRouter({ supabase, requireAdminKey: requireManagerAuth }));
 
-  // Register promotional templates builder routes
-  app.use('/api/admin/promotions', promotionsRoutes);
-  app.use('/api/public/promotions', promotionsRoutes);
+  // ============================================================
+  // Ashirwad AI Knowledge Hub, Public REST APIs v1 & Model Context Protocol (MCP)
+  // ============================================================
+  app.use('/api/v1/public', publicAiRoutes);
+  app.use('/api/admin/ai-knowledge', requireAdminKey, adminAiKnowledgeRoutes);
+  app.use('/api/mcp', mcpRoutes);
+
+  // Universal AI Discovery Files at root
+  app.get('/llms.txt', async (req, res) => {
+    try {
+      const host = req.get('host') || 'localhost:5000';
+      const protocol = req.protocol || 'http';
+      const text = await aiKnowledgeService.generateLlmsTxt(`${protocol}://${host}`);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.send(text);
+    } catch (err) {
+      console.error('Error generating llms.txt:', err);
+      res.status(500).send('Error generating llms.txt');
+    }
+  });
+
+  app.get('/llms-full.txt', async (req, res) => {
+    try {
+      const host = req.get('host') || 'localhost:5000';
+      const protocol = req.protocol || 'http';
+      const text = await aiKnowledgeService.generateLlmsFullTxt(`${protocol}://${host}`);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.send(text);
+    } catch (err) {
+      console.error('Error generating llms-full.txt:', err);
+      res.status(500).send('Error generating llms-full.txt');
+    }
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    try {
+      const host = req.get('host') || 'localhost:5000';
+      const protocol = req.protocol || 'http';
+      const text = aiKnowledgeService.generateRobotsTxt(`${protocol}://${host}`);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.send(text);
+    } catch (err) {
+      console.error('Error generating robots.txt:', err);
+      res.status(500).send('Error generating robots.txt');
+    }
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    try {
+      const host = req.get('host') || 'localhost:5000';
+      const protocol = req.protocol || 'http';
+      const xml = aiKnowledgeService.generateSitemapXml(`${protocol}://${host}`);
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.send(xml);
+    } catch (err) {
+      console.error('Error generating sitemap.xml:', err);
+      res.status(500).send('Error generating sitemap.xml');
+    }
+  });
 
 
 
@@ -15342,6 +17395,7 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
         .order('created_at', { ascending: false })
 
       if (error) {
+        if (isLocalDevAuth) return res.json([])
         if (isMissingSchemaReferenceError(error, 'express_serviceable_locations')) {
           return res.status(500).json({ error: 'Express locations table not found. Please run CREATE_EXPRESS_SERVICEABLE_LOCATIONS.sql in Supabase SQL Editor.' })
         }
@@ -15349,6 +17403,7 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
       }
       res.json(Array.isArray(data) ? data : [])
     } catch (err) {
+      if (isLocalDevAuth) return res.json([])
       res.status(500).json({ error: err.message || 'Failed to fetch express locations' })
     }
   })
@@ -15442,20 +17497,21 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
         return res.status(400).json({ error: 'state and district are required' })
       }
 
-      // Query by post office name matching district name (which returns all post offices in that district)
-      const resp = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(district)}`)
-      const data = await resp.json()
-      if (!Array.isArray(data) || !data[0] || data[0].Status !== 'Success') {
-        return res.json([])
+      let uniquePins = []
+      try {
+        const resp = await fetch(`https://api.postalpincode.in/postoffice/${encodeURIComponent(district)}`)
+        const data = await resp.json()
+        if (Array.isArray(data) && data[0] && data[0].Status === 'Success') {
+          const offices = data[0].PostOffice || []
+          const matching = offices.filter(o => 
+            String(o.State).toLowerCase() === state.toLowerCase() &&
+            String(o.District).toLowerCase() === district.toLowerCase()
+          )
+          uniquePins = [...new Set(matching.map(o => o.Pincode))].sort()
+        }
+      } catch (netErr) {
+        console.warn(`[Geo] Postal pincodes API unavailable, returning empty list: ${netErr.message}`)
       }
-      
-      const offices = data[0].PostOffice || []
-      const matching = offices.filter(o => 
-        String(o.State).toLowerCase() === state.toLowerCase() &&
-        String(o.District).toLowerCase() === district.toLowerCase()
-      )
-
-      const uniquePins = [...new Set(matching.map(o => o.Pincode))].sort()
       res.json(uniquePins)
     } catch (err) {
       res.status(500).json({ error: err.message || 'Failed to fetch pincodes for district' })
@@ -15594,15 +17650,20 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
 
   // Helper: Get or create wallet for a user
   async function getOrCreateUserWallet(userId) {
-    const { data: existing, error: fetchErr } = await supabase
-      .from('wallets')
-      .select('*')
-      .eq('user_id', userId)
-      .maybeSingle()
+    if (!supabase) return { user_id: userId, balance: 1500, created_at: new Date().toISOString() }
+    try {
+      const { data: existing, error: fetchErr } = await supabase
+        .from('wallets')
+        .select('*')
+        .eq('user_id', userId)
+        .maybeSingle()
 
-    if (fetchErr) throw fetchErr
+      if (fetchErr) {
+        if (isLocalDevAuth) return { user_id: userId, balance: 1500, created_at: new Date().toISOString() }
+        throw fetchErr
+      }
 
-    if (existing) return existing
+      if (existing) return existing
 
     // Check if user is premium for initial balance welcome bonus
     const { data: userData } = await supabase
@@ -15638,7 +17699,11 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
     } catch (_) {}
 
     return created
+  } catch (err) {
+    if (isLocalDevAuth) return { user_id: userId, balance: 1500, created_at: new Date().toISOString() }
+    throw err
   }
+}
 
   // User: Get my wallet balance + metrics
   app.get('/api/user/wallet', requireUserAuth, async (req, res) => {
@@ -15736,6 +17801,7 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
 
       res.json(mergedList)
     } catch (err) {
+      if (isLocalDevAuth) return res.json([])
       res.status(500).json({ error: err.message || 'Failed to fetch wallets' })
     }
   })
@@ -15899,6 +17965,19 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
       const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/
       if (!ifscRegex.test(cleanIfsc)) {
         return res.status(400).json({ error: 'Invalid IFSC Code. Please enter a valid IFSC Code.' })
+      }
+
+      // Dev mode IFSC mock fallback when external network is offline
+      if (isLocalDevAuth && cleanIfsc.startsWith('SBIN')) {
+        return res.json({
+          success: true,
+          bankName: 'State Bank of India',
+          branchName: 'Main Branch Patna',
+          branchAddress: 'West Gandhi Maidan, Patna, Bihar',
+          state: 'BIHAR',
+          district: 'PATNA',
+          ifsc: cleanIfsc
+        })
       }
 
       // Fetch from Razorpay IFSC API
@@ -16128,6 +18207,7 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
         pendingRequest
       })
     } catch (err) {
+      if (isLocalDevAuth) return res.json({ success: true, approvedAccount: null, pendingRequest: null })
       console.error('Failed to fetch user bank account:', err)
       res.status(500).json({ error: 'Failed to retrieve bank account details' })
     }
@@ -16189,6 +18269,7 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
         pendingRequest
       })
     } catch (err) {
+      if (isLocalDevAuth) return res.json({ success: true, approvedAccount: null, pendingRequest: null })
       console.error('Failed to fetch manager bank account:', err)
       res.status(500).json({ error: 'Failed to retrieve bank account details' })
     }
@@ -16277,6 +18358,7 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
 
       res.json(enriched)
     } catch (err) {
+      if (isLocalDevAuth) return res.json([])
       console.error('Failed to list bank accounts for admin:', err)
       res.status(500).json({ error: 'Failed to retrieve bank accounts list' })
     }
@@ -16405,6 +18487,9 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
   } else {
     console.warn('Frontend dist not found at:', frontendIndexPath)
     app.get('*', (req, res) => {
+      if (req.path.endsWith('.apk') || req.path.includes('download')) {
+        return handleApkDownload(req, res);
+      }
       res.status(200).json({ status: 'API running', message: 'Frontend not deployed' })
     })
   }

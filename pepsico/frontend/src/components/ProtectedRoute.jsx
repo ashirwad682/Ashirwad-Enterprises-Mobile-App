@@ -32,6 +32,7 @@ export default function ProtectedRoute({ children }) {
             if (val && val.valid === false) {
               await supabase.auth.signOut()
               localStorage.removeItem('user_profile')
+              localStorage.removeItem('pep_session_id')
               sessionStorage.setItem('session_revoked_notice', val.reason || 'Logged out due to new login on another device')
               setUser(null)
               setChecking(false)
@@ -63,6 +64,7 @@ export default function ProtectedRoute({ children }) {
         if (val && val.valid === false) {
           await supabase.auth.signOut()
           localStorage.removeItem('user_profile')
+          localStorage.removeItem('pep_session_id')
           sessionStorage.setItem('session_revoked_notice', val.reason || 'Logged out due to new login on another device')
           if (mounted) setUser(null)
         }

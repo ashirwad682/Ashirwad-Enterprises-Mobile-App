@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { apiUrl } from '../../api/client'
 
 const API_BASE = import.meta.env.VITE_API_BASE 
   ? import.meta.env.VITE_API_BASE.replace(/\/$/, '') 
@@ -19,7 +20,7 @@ export default function ChatbotQueriesTab({ adminKey }) {
     if (showLoading) setLoading(true)
     setIsRefreshing(true)
     try {
-      const res = await fetch(`${API_BASE}/api/chatbot/admin/queries`, {
+      const res = await fetch(apiUrl('/api/chatbot/admin/queries'), {
         headers: {
           'x-admin-key': adminKey || '',
           'Content-Type': 'application/json'
@@ -44,7 +45,7 @@ export default function ChatbotQueriesTab({ adminKey }) {
     if (e) e.stopPropagation()
     if (!window.confirm('Are you sure you want to delete this inquiry record?')) return
     try {
-      const res = await fetch(`${API_BASE}/api/chatbot/admin/queries/${id}`, {
+      const res = await fetch(apiUrl(`/api/chatbot/admin/queries/${id}`), {
         method: 'DELETE',
         headers: {
           'x-admin-key': adminKey || '',
@@ -63,7 +64,7 @@ export default function ChatbotQueriesTab({ adminKey }) {
   const handleClearAllQueries = async () => {
     if (!window.confirm('Are you sure you want to clear ALL logged inquiries? This will purge historical records.')) return
     try {
-      const res = await fetch(`${API_BASE}/api/chatbot/admin/queries/clear`, {
+      const res = await fetch(apiUrl('/api/chatbot/admin/queries/clear'), {
         method: 'POST',
         headers: {
           'x-admin-key': adminKey || '',

@@ -1,220 +1,195 @@
-<!DOCTYPE html>
-<html lang="en">
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Order Cancellation Notice</title>
-  <style>
-    body {
-      margin: 0;
-      padding: 0;
-      font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      background: linear-gradient(135deg, #be123c, #4c0519, #1e293b);
-      background-size: 300% 300%;
-      animation: gradientBG 10s ease infinite;
-    }
-
-    .wrapper {
-      max-width: 540px;
-      margin: 50px auto;
-      background: #ffffff;
-      border-radius: 24px;
-      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.4);
-      overflow: hidden;
-      animation: fadeIn 0.8s ease-out;
-      text-align: center;
-    }
-
-    .status-header {
-      background: #fff1f2;
-      padding: 20px;
-      color: #be123c;
-      font-weight: 800;
-      font-size: 13px;
-      letter-spacing: 2px;
-      text-transform: uppercase;
-      border-bottom: 1px solid #ffe4e6;
-    }
-
-    .content {
-      padding: 40px 30px;
-    }
-
-    h2 {
-      color: #1e293b;
-      margin: 0 0 10px 0;
-      font-size: 24px;
-    }
-
-    .divider {
-      width: 50px;
-      height: 4px;
-      background: linear-gradient(90deg, #be123c, #fb7185);
-      margin: 15px auto 25px auto;
-      border-radius: 4px;
-    }
-
-    .ai-badge {
-      display: inline-block;
-      padding: 6px 14px;
-      background: #ecfdf5;
-      color: #047857;
-      font-weight: 800;
-      font-size: 12px;
-      border-radius: 20px;
-      border: 1px solid #a7f3d0;
-      margin-bottom: 20px;
-    }
-
-    .order-info {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 16px;
-      padding: 20px;
-      margin-bottom: 25px;
-      text-align: left;
-    }
-
-    .info-row {
-      display: flex;
-      justify-content: space-between;
-      margin-bottom: 8px;
-      font-size: 14px;
-    }
-
-    .info-label { color: #64748b; }
-    .info-value { color: #1e293b; font-weight: 600; font-family: monospace; }
-
-    .reason-card {
-      background: #fff7ed;
-      border-left: 4px solid #ea580c;
-      padding: 20px;
-      border-radius: 12px;
-      text-align: left;
-      margin-bottom: 30px;
-    }
-
-    .reason-title {
-      color: #c2410c;
-      font-weight: 800;
-      font-size: 14px;
-      margin-bottom: 6px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .next-steps {
-      text-align: left;
-      background: #f0fdf4;
-      padding: 20px;
-      border-radius: 16px;
-      margin-bottom: 30px;
-      border: 1px solid #bbf7d0;
-    }
-
-    .next-steps h4 {
-      margin: 0 0 10px 0;
-      color: #166534;
-      font-size: 15px;
-    }
-
-    .next-steps ul {
-      margin: 0;
-      padding-left: 20px;
-      color: #15803d;
-      font-size: 13px;
-      line-height: 1.6;
-    }
-
-    .cta-button {
-      display: inline-block;
-      background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%);
-      color: #ffffff !important;
-      text-decoration: none;
-      padding: 14px 28px;
-      border-radius: 12px;
-      font-weight: 800;
-      font-size: 14px;
-      box-shadow: 0 4px 14px rgba(240, 100, 28, 0.25);
-    }
-
-    .footer {
-      background: #f1f5f9;
-      padding: 25px;
-      font-size: 12px;
-      color: #94a3b8;
-    }
-
-    @keyframes gradientBG {
-      0% { background-position: 0% 50%; }
-      50% { background-position: 100% 50%; }
-      100% { background-position: 0% 50%; }
-    }
-
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(20px); }
-      to { opacity: 1; transform: translateY(0); }
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
+  <title>Order Cancellation Notice — Ashirwad Enterprises</title>
+  <style type="text/css">
+    body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }
+    body { height: 100% !important; margin: 0 !important; padding: 0 !important; width: 100% !important; }
+    @media only screen and (max-width: 600px) {
+      .email-container { width: 100% !important; max-width: 100% !important; border-radius: 0 !important; }
+      .mobile-padding { padding-left: 20px !important; padding-right: 20px !important; }
     }
   </style>
 </head>
-<body>
-  <div class="wrapper">
-    <div class="status-header">Order Cancellation Confirmed</div>
-    
-    <div class="content">
-      <h2>Hi {{userName}},</h2>
-      <div class="divider"></div>
+<body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; width: 100%; margin: 0; padding: 40px 10px;">
+    <tr>
+      <td align="center">
+        <!--[if (gte mso 9)|(IE)]>
+        <table align="center" border="0" cellspacing="0" cellpadding="0" width="600">
+        <tr>
+        <td align="center" valign="top" width="600">
+        <![endif]-->
+        <table role="presentation" class="email-container" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 580px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(234, 88, 12, 0.08); border: 1px solid #ebd2aa;">
+          
+          <!-- BRAND HEADER: Ashirwad Saffron -->
+          <tr>
+            <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 36px 30px 30px; text-align: center;">
+              <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto 12px auto;">
+                <tr>
+                  <td style="background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.32); border-radius: 99px; padding: 4px 14px; font-size: 11px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: #ffffff;">
+                    ORDER CANCELLATION NOTICE
+                  </td>
+                </tr>
+              </table>
+              <div style="font-size: 24px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; margin: 0; line-height: 1.2; text-transform: uppercase;">
+                {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}
+              </div>
+              <div style="font-size: 12px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 6px;">
+                {{#if authorizedTitle}}{{authorizedTitle}}{{else}}Authorized Distribution Partner{{/if}}
+              </div>
+            </td>
+          </tr>
+          <!-- CRIMSON ACCENT STRIP -->
+          <tr>
+            <td style="height: 4px; background: linear-gradient(90deg, #dc2626 0%, #ef4444 50%, #dc2626 100%); font-size: 0; line-height: 0;">&nbsp;</td>
+          </tr>
 
-      {{#if cancelledByBadge}}
-      <div class="ai-badge" style="background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;">{{cancelledByBadge}}</div>
-      {{else}}
-      <div class="ai-badge">🤖 Verified &amp; Processed by Operations</div>
-      {{/if}}
+          <!-- BODY -->
+          <tr>
+            <td class="mobile-padding" style="padding: 38px 36px 32px; text-align: left;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td>
+                    <div style="display: inline-block; width: 44px; height: 44px; line-height: 44px; border-radius: 12px; background: #fef2f2; border: 1px solid #fee2e2; text-align: center; font-size: 22px; margin-bottom: 16px;">
+                      🛑
+                    </div>
+                    <h1 style="color: #1c1917; margin: 0 0 8px 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em;">
+                      Order #{{orderId}} Cancelled
+                    </h1>
+                    
+                    {{#if cancelledByBadge}}
+                    <div style="margin-bottom: 16px;">
+                      <span style="display: inline-block; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; padding: 4px 12px; border-radius: 99px;">
+                        {{cancelledByBadge}}
+                      </span>
+                    </div>
+                    {{else}}
+                    <div style="margin-bottom: 16px;">
+                      <span style="display: inline-block; background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; padding: 4px 12px; border-radius: 99px;">
+                        🤖 Verified &amp; Processed by Operations
+                      </span>
+                    </div>
+                    {{/if}}
 
-      <p style="color: #4b5563; font-size: 15px; margin-bottom: 25px;">
-        Order <strong>#{{orderId}}</strong> has been cancelled. Please find the audit summary and cancellation reason below:
-      </p>
+                    <p style="color: #57534e; font-size: 15px; line-height: 1.6; margin: 0 0 24px 0;">
+                      Hello <strong>{{userName}}</strong>, order <strong>#{{orderId}}</strong> has been cancelled. Please find the audit summary and cancellation remarks below:
+                    </p>
 
-      <div class="order-info">
-        <div class="info-row">
-          <span class="info-label">Order Reference:</span>
-          <span class="info-value">#{{orderId}}</span>
-        </div>
-        <div class="info-row">
-          <span class="info-label">Transaction Date:</span>
-          <span class="info-value">{{orderDate}}</span>
-        </div>
-        <div class="info-row">
-          <span class="info-label">Order Total Value:</span>
-          <span class="info-value">₹{{totalAmount}}</span>
-        </div>
-      </div>
+                    <!-- ORDER SUMMARY CARD -->
+                    <div style="background: #fdfbf7; border: 1px solid #ebd2aa; border-radius: 14px; padding: 20px; margin: 0 0 20px 0;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                        <tr>
+                          <td style="padding: 4px 0; font-size: 13px; color: #78716c; font-weight: 600;">Order Reference:</td>
+                          <td align="right" style="padding: 4px 0; font-size: 13.5px; color: #1c1917; font-family: 'Courier New', Courier, monospace; font-weight: 700;">#{{orderId}}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 4px 0; font-size: 13px; color: #78716c; font-weight: 600;">Transaction Date:</td>
+                          <td align="right" style="padding: 4px 0; font-size: 13px; color: #1c1917; font-weight: 600;">{{orderDate}}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 4px 0; font-size: 13px; color: #78716c; font-weight: 600;">Order Total:</td>
+                          <td align="right" style="padding: 4px 0; font-size: 15px; color: #b91c1c; font-weight: 800;">₹{{totalAmount}}</td>
+                        </tr>
+                      </table>
+                    </div>
 
-      <div class="reason-card">
-        <div class="reason-title">🛑 Cancellation Reason &amp; Remarks</div>
-        <p style="margin: 0; color: #991b1b; font-size: 15px; font-weight: 700; line-height: 1.5;">
-          {{rejectionReason}}
-        </p>
-      </div>
+                    <!-- REASON CARD -->
+                    <div style="background: #fff7ed; border: 1.5px solid #fed7aa; border-left: 4px solid #ea580c; border-radius: 14px; padding: 18px 20px; margin: 0 0 24px 0;">
+                      <div style="font-size: 12px; font-weight: 800; color: #c2410c; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">
+                        Cancellation Reason &amp; Remarks:
+                      </div>
+                      <div style="font-size: 14px; font-weight: 700; color: #9a3412; line-height: 1.5;">
+                        {{rejectionReason}}
+                      </div>
+                    </div>
 
-      <div class="next-steps">
-        <h4>What Happens Next?</h4>
-        <ul>
-          <li>For prepaid orders, 100% of your payment is credited directly to your B2B {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}} Wallet.</li>
-          <li>For Cash on Delivery (COD) orders, no wallet settlement is required.</li>
-          <li>Central warehouse dispatch queue and shipment logs have been updated.</li>
-        </ul>
-      </div>
+                    <!-- WHAT HAPPENS NEXT -->
+                    <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 14px; padding: 18px 20px; margin: 0 0 24px 0;">
+                      <div style="font-size: 13px; font-weight: 800; color: #166534; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;">
+                        Financial &amp; Logistics Settlement:
+                      </div>
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                        <tr>
+                          <td style="padding: 4px 0; font-size: 13px; color: #15803d; line-height: 1.5;">
+                            &bull; <strong>Prepaid / Wallet Orders:</strong> 100% of your payment is credited directly to your B2B {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}} Wallet.
+                          </td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 4px 0; font-size: 13px; color: #15803d; line-height: 1.5;">
+                            &bull; <strong>Cash on Delivery (COD):</strong> No wallet settlement required; invoice voided.
+                          </td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 4px 0; font-size: 13px; color: #15803d; line-height: 1.5;">
+                            &bull; <strong>Inventory Reallocation:</strong> Reserved stock released back to central warehouse.
+                          </td>
+                        </tr>
+                      </table>
+                    </div>
 
-      <a href="{{dashboardUrl}}" class="cta-button">Go to Dashboard</a>
-    </div>
+                    <!-- CTA BUTTON: Saffron Gradient -->
+                    <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto 20px auto;">
+                      <tr>
+                        <td align="center" style="border-radius: 12px; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); box-shadow: 0 4px 16px rgba(234, 88, 12, 0.35);">
+                          <a href="{{dashboardUrl}}" target="_blank" style="display: inline-block; padding: 14px 32px; font-size: 14px; font-weight: 800; color: #ffffff; text-decoration: none; border-radius: 12px; letter-spacing: 0.5px; text-transform: uppercase;">
+                            Go to Partner Dashboard &rarr;
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
 
-    <div class="footer">
-      <strong>{{#if companyName}}{{companyName}}{{else}}ASHIRWAD ENTERPRISES{{/if}} — {{#if distributorUpper}}{{distributorUpper}}{{else}}PEPSICO DISTRIBUTOR{{/if}} LOGISTICS</strong><br>
-      Support: <a href="mailto:{{supportEmail}}" style="color: #64748b;">{{supportEmail}}</a><br>
-      © 2026 | Automated AI Support Engine Notification
-    </div>
-  </div>
+                    <p style="color: #a8a29e; font-size: 12.5px; line-height: 1.5; margin: 0;">
+                      If you have questions regarding this cancellation, please contact your account manager or reply to <a href="mailto:{{supportEmail}}" style="color: #ea580c; text-decoration: none; font-weight: 700;">{{supportEmail}}</a>.
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- FOOTER -->
+          <tr>
+            <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 26px 30px; text-align: center;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" style="font-size: 13px; font-weight: 800; color: #1c1917; text-transform: uppercase; letter-spacing: 0.5px;">
+                    {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 12px; color: #78716c; line-height: 1.6; padding-top: 4px;">
+                    Central FMCG &amp; Beverage Wholesale Logistics Hub<br />
+                    Anisabad Bypass Road, Patna, Bihar — 800002
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 12px; color: #57534e; padding-top: 8px;">
+                    Support: <a href="mailto:{{#if supportEmail}}{{supportEmail}}{{else}}ashirwadenterprisesbihar@gmail.com{{/if}}" style="color: #ea580c; text-decoration: none; font-weight: 700;">{{#if supportEmail}}{{supportEmail}}{{else}}ashirwadenterprisesbihar@gmail.com{{/if}}</a> &bull; Phone: <strong style="color: #1c1917;">{{#if supportPhone}}{{supportPhone}}{{else}}+91 6204938006{{/if}}</strong>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 11px; color: #a8a29e; padding-top: 12px; border-top: 1px solid #f1ede6; margin-top: 12px; line-height: 1.4;">
+                    &copy; 2026 {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}. All rights reserved.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+        </table>
+        <!--[if (gte mso 9)|(IE)]>
+        </td>
+        </tr>
+        </table>
+        <![endif]-->
+      </td>
+    </tr>
+  </table>
 </body>
 </html>

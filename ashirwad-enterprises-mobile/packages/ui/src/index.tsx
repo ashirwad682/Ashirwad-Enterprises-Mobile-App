@@ -20,7 +20,7 @@ export const AshirwadLiquidBackground: React.FC<{
   const { theme } = useTheme();
 
   return (
-    <View style={[{ flex: 1, backgroundColor: theme.background, position: 'relative' }, style]}>
+    <View style={[{ flex: 1, backgroundColor: 'transparent', position: 'relative' }, style]}>
       {/* ✦ Liquid Glass Ambient Luminous Blooms (Floating brand light underneath translucent glass) */}
       <View
         pointerEvents="none"

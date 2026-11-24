@@ -17,7 +17,14 @@ export default function Ashirwad3DLoader({
   compact = false,
   minHeight = '420px',
   delayMs = 120, // Anti-flicker threshold: only render if loading exceeds 120ms
-  fullscreen = false
+  fullscreen = false,
+  showText = true,
+  showProgressBar = true,
+  padding = null,
+  isSpeaking = false,
+  isListening = false,
+  isThinking = false,
+  onClick = null
 }) {
   const [shouldRender, setShouldRender] = useState(delayMs <= 0)
 
@@ -43,6 +50,7 @@ export default function Ashirwad3DLoader({
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.96 }}
         transition={{ duration: 0.35, ease: 'easeOut' }}
+        onClick={onClick}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -50,7 +58,7 @@ export default function Ashirwad3DLoader({
           justifyContent: 'center',
           minHeight: fullscreen ? '100vh' : minHeight,
           width: '100%',
-          padding: compact ? '20px 16px' : '36px 24px',
+          padding: padding !== null ? padding : (compact ? '20px 16px' : '36px 24px'),
           position: fullscreen ? 'fixed' : 'relative',
           top: fullscreen ? 0 : 'auto',
           left: fullscreen ? 0 : 'auto',
@@ -62,7 +70,8 @@ export default function Ashirwad3DLoader({
           WebkitBackdropFilter: fullscreen ? 'blur(16px)' : 'none',
           perspective: 1200,
           WebkitPerspective: 1200,
-          boxSizing: 'border-box'
+          boxSizing: 'border-box',
+          cursor: onClick ? 'pointer' : 'default'
         }}
         role="status"
         aria-live="polite"
@@ -129,9 +138,21 @@ export default function Ashirwad3DLoader({
               width: compact ? 200 : 280,
               height: compact ? 200 : 280,
               borderRadius: '50%',
-              background: 'radial-gradient(circle, rgba(220, 38, 38, 0.18) 0%, rgba(245, 158, 11, 0.12) 35%, rgba(10, 29, 83, 0) 70%)',
+              background: isSpeaking
+                ? 'radial-gradient(circle, rgba(234, 88, 12, 0.28) 0%, rgba(2, 132, 199, 0.2) 35%, rgba(10, 29, 83, 0) 70%)'
+                : isListening
+                  ? 'radial-gradient(circle, rgba(16, 185, 129, 0.25) 0%, rgba(56, 189, 248, 0.18) 35%, rgba(10, 29, 83, 0) 70%)'
+                  : isThinking
+                    ? 'radial-gradient(circle, rgba(245, 158, 11, 0.3) 0%, rgba(220, 38, 38, 0.2) 35%, rgba(10, 29, 83, 0) 70%)'
+                    : 'radial-gradient(circle, rgba(220, 38, 38, 0.18) 0%, rgba(245, 158, 11, 0.12) 35%, rgba(10, 29, 83, 0) 70%)',
               filter: 'blur(20px)',
-              animation: 'pulseAura 3s ease-in-out infinite',
+              animation: isSpeaking
+                ? 'pulseAura 1.8s ease-in-out infinite'
+                : isThinking
+                  ? 'pulseAura 1.2s ease-in-out infinite'
+                  : isListening
+                    ? 'pulseAura 2.2s ease-in-out infinite'
+                    : 'pulseAura 3s ease-in-out infinite',
               pointerEvents: 'none',
               zIndex: 0
             }}
@@ -148,7 +169,13 @@ export default function Ashirwad3DLoader({
               justifyContent: 'center',
               transformStyle: 'preserve-3d',
               WebkitTransformStyle: 'preserve-3d',
-              animation: 'sealFloat3D 4.5s ease-in-out infinite'
+              animation: isSpeaking
+                ? 'sealFloat3D 2.5s ease-in-out infinite'
+                : isThinking
+                  ? 'sealFloat3D 1.8s ease-in-out infinite'
+                  : isListening
+                    ? 'sealFloat3D 3.5s ease-in-out infinite'
+                    : 'sealFloat3D 4.5s ease-in-out infinite'
             }}
           >
             {/* 3D Gyroscopic Orbital Ring (Gold/Amber) */}
@@ -160,7 +187,13 @@ export default function Ashirwad3DLoader({
                 borderRadius: '50%',
                 border: '2px dashed rgba(245, 158, 11, 0.65)',
                 boxShadow: '0 0 20px rgba(245, 158, 11, 0.3)',
-                animation: 'orbitGyroX 10s linear infinite',
+                animation: isSpeaking
+                  ? 'orbitGyroX 4.5s linear infinite'
+                  : isThinking
+                    ? 'orbitGyroX 2.2s linear infinite'
+                    : isListening
+                      ? 'orbitGyroX 6s linear infinite'
+                      : 'orbitGyroX 10s linear infinite',
                 pointerEvents: 'none'
               }}
             />
@@ -175,7 +208,13 @@ export default function Ashirwad3DLoader({
                 border: '2px solid rgba(2, 132, 199, 0.4)',
                 borderTopColor: '#38bdf8',
                 borderBottomColor: '#0284c7',
-                animation: 'orbitGyroY 7s linear infinite',
+                animation: isSpeaking
+                  ? 'orbitGyroY 3.5s linear infinite'
+                  : isThinking
+                    ? 'orbitGyroY 1.8s linear infinite'
+                    : isListening
+                      ? 'orbitGyroY 5s linear infinite'
+                      : 'orbitGyroY 7s linear infinite',
                 pointerEvents: 'none'
               }}
             />
@@ -428,89 +467,93 @@ export default function Ashirwad3DLoader({
           />
 
           {/* Brand Text & Live Status Message */}
-          <div style={{ marginTop: 18, textAlign: 'center', display: 'grid', gap: 6 }}>
-            <div
-              className="ashirwad-3d-title"
-              style={{
-                fontSize: compact ? 15 : 18,
-                fontWeight: 900,
-                letterSpacing: '0.12em',
-                textTransform: 'uppercase',
-                filter: 'drop-shadow(0 2px 4px rgba(220, 38, 38, 0.15))'
-              }}
-            >
-              Ashirwad Enterprises
-            </div>
-
-            <div
-              style={{
-                fontSize: compact ? 10 : 11,
-                fontWeight: 700,
-                color: '#64748b',
-                letterSpacing: '0.14em',
-                textTransform: 'uppercase'
-              }}
-            >
-              {subMessage}
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                marginTop: 4,
-                fontSize: compact ? 13 : 14,
-                fontWeight: 600,
-                color: '#1e293b'
-              }}
-            >
-              <span
+          {showText && (
+            <div style={{ marginTop: 18, textAlign: 'center', display: 'grid', gap: 6 }}>
+              <div
+                className="ashirwad-3d-title"
                 style={{
-                  display: 'inline-block',
-                  width: 7,
-                  height: 7,
-                  borderRadius: '50%',
-                  background: '#dc2626',
-                  boxShadow: '0 0 8px #dc2626'
+                  fontSize: compact ? 15 : 18,
+                  fontWeight: 900,
+                  letterSpacing: '0.12em',
+                  textTransform: 'uppercase',
+                  filter: 'drop-shadow(0 2px 4px rgba(220, 38, 38, 0.15))'
                 }}
-              />
-              <span>{message}</span>
+              >
+                Ashirwad Enterprises
+              </div>
+
+              <div
+                style={{
+                  fontSize: compact ? 10 : 11,
+                  fontWeight: 700,
+                  color: '#64748b',
+                  letterSpacing: '0.14em',
+                  textTransform: 'uppercase'
+                }}
+              >
+                {subMessage}
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  marginTop: 4,
+                  fontSize: compact ? 13 : 14,
+                  fontWeight: 600,
+                  color: '#1e293b'
+                }}
+              >
+                <span
+                  style={{
+                    display: 'inline-block',
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: '#dc2626',
+                    boxShadow: '0 0 8px #dc2626'
+                  }}
+                />
+                <span>{message}</span>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* High-Tech Shimmering Progress Bar */}
-          <div
-            style={{
-              width: compact ? 160 : 220,
-              height: 4,
-              background: '#e2e8f0',
-              borderRadius: 999,
-              overflow: 'hidden',
-              marginTop: 14,
-              position: 'relative',
-              boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.05)'
-            }}
-          >
-            <motion.div
-              animate={{
-                x: ['-100%', '100%']
-              }}
-              transition={{
-                duration: 1.3,
-                repeat: Infinity,
-                ease: 'easeInOut'
-              }}
+          {showProgressBar && (
+            <div
               style={{
-                width: '55%',
-                height: '100%',
-                background: 'linear-gradient(90deg, #0284c7 0%, #dc2626 50%, #f59e0b 100%)',
+                width: compact ? 160 : 220,
+                height: 4,
+                background: '#e2e8f0',
                 borderRadius: 999,
-                boxShadow: '0 0 8px rgba(220, 38, 38, 0.6)'
+                overflow: 'hidden',
+                marginTop: 14,
+                position: 'relative',
+                boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.05)'
               }}
-            />
-          </div>
+            >
+              <motion.div
+                animate={{
+                  x: ['-100%', '100%']
+                }}
+                transition={{
+                  duration: 1.3,
+                  repeat: Infinity,
+                  ease: 'easeInOut'
+                }}
+                style={{
+                  width: '55%',
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #0284c7 0%, #dc2626 50%, #f59e0b 100%)',
+                  borderRadius: 999,
+                  boxShadow: '0 0 8px rgba(220, 38, 38, 0.6)'
+                }}
+              />
+            </div>
+          )}
         </div>
       </motion.div>
     </AnimatePresence>

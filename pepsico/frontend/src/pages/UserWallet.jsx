@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { fetchUserWallet, fetchUserWalletHistory } from '../api/client'
 import { useMediaQuery } from '../lib/useMediaQuery'
+import Ashirwad3DLoader from '../components/Ashirwad3DLoader'
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5001'
 
@@ -78,9 +79,32 @@ function getTxTypeDetails(tx) {
 export default function UserWallet({ userId }) {
   const navigate = useNavigate()
   const isMobile = useMediaQuery('(max-width: 900px)')
-  const [wallet, setWallet] = useState(null)
-  const [transactions, setTransactions] = useState([])
-  const [loading, setLoading] = useState(true)
+
+  // Read instant cached wallet if available (stale-while-revalidate pattern)
+  const [wallet, setWallet] = useState(() => {
+    try {
+      const stored = sessionStorage.getItem(`ashirwad_wallet_${userId || 'current'}`)
+      return stored ? JSON.parse(stored) : null
+    } catch (_) {
+      return null
+    }
+  })
+  const [transactions, setTransactions] = useState(() => {
+    try {
+      const stored = sessionStorage.getItem(`ashirwad_wallet_tx_${userId || 'current'}`)
+      return stored ? JSON.parse(stored) : []
+    } catch (_) {
+      return []
+    }
+  })
+  const [loading, setLoading] = useState(() => {
+    try {
+      const stored = sessionStorage.getItem(`ashirwad_wallet_${userId || 'current'}`)
+      return !stored
+    } catch (_) {
+      return true
+    }
+  })
   const [error, setError] = useState('')
   const [filter, setFilter] = useState('all')
 
@@ -93,22 +117,33 @@ export default function UserWallet({ userId }) {
 
   const loadWallet = useCallback(async () => {
     try {
-      setLoading(true)
+      if (!wallet) setLoading(true)
       setError('')
       const { data: { session } } = await supabase.auth.getSession()
       if (!session?.access_token) throw new Error('Not authenticated')
+      const effectiveUid = userId || session.user?.id
       const [w, txns] = await Promise.all([
-        fetchUserWallet(session.access_token),
-        fetchUserWalletHistory(session.access_token)
+        fetchUserWallet(session.access_token, effectiveUid),
+        fetchUserWalletHistory(session.access_token, effectiveUid)
       ])
-      setWallet(w)
-      setTransactions(txns)
+      if (w) {
+        setWallet(w)
+        try {
+          sessionStorage.setItem(`ashirwad_wallet_${userId || 'current'}`, JSON.stringify(w))
+        } catch (_) {}
+      }
+      if (Array.isArray(txns)) {
+        setTransactions(txns)
+        try {
+          sessionStorage.setItem(`ashirwad_wallet_tx_${userId || 'current'}`, JSON.stringify(txns))
+        } catch (_) {}
+      }
     } catch (err) {
-      setError(err.message)
+      if (!wallet) setError(err.message)
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [userId, wallet])
 
   useEffect(() => { loadWallet() }, [loadWallet])
 
@@ -226,11 +261,15 @@ export default function UserWallet({ userId }) {
     }
   }
 
-  if (loading) {
+  if (loading && !wallet) {
     return (
-      <div style={{ padding: '40px', textAlign: 'center', color: '#64748b', fontFamily: 'Inter, system-ui, sans-serif' }}>
-        <div style={{ fontSize: '32px', marginBottom: '12px' }}>💳</div>
-        <div>Loading your wallet...</div>
+      <div style={{ padding: '60px 16px', minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%' }}>
+        <Ashirwad3DLoader
+          message="Loading your wallet & balance…"
+          subMessage="SYNCHRONIZING ENTERPRISE CREDITS & LEDGER"
+          minHeight="420px"
+          delayMs={0}
+        />
       </div>
     )
   }

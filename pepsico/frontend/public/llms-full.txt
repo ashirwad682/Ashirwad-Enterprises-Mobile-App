@@ -1,0 +1,340 @@
+# Ashirwad Enterprises Central Distribution Pvt. Ltd. - Comprehensive Knowledge Hub
+
+**Document Type:** Universal AI Context Specification (LLMS-Full)  
+**Version:** 2.4.0  
+**Generated At:** 2026-11-12T18:56:15.892Z  
+**Publisher:** Ashirwad Enterprises Central IT & Logistics Desk  
+**Integrity:** Verified by authorized enterprise database records  
+**Access Classification:** Public Read-Only Grounding
+
+---
+
+## 1. Executive Summary & Company Profile
+
+**Ashirwad Enterprises Central Distribution Pvt. Ltd.** is the authorized central FMCG distributor and premier beverage wholesaler headquartered in Patna, Bihar. Operating across 38+ districts of Bihar, the enterprise acts as the principal distribution conduit connecting manufacturing plants to retail merchants, department stores, modern trade outlets, and hospitality businesses.
+
+- **Legal Entity:** Ashirwad Enterprises Central Distribution Pvt. Ltd.
+- **Trade Certification:** Authorized FMCG Franchisee & Central Distribution Depot
+- **Headquarters Depot:** Patna Central Distribution Hub, Anisabad Bypass Road, Patna - 800002, Bihar, India
+- **Secondary Logistics Depot:** Phagwara Industrial Corridor Transit Node
+- **Operating Experience:** 20+ Consecutive Years in Bihar FMCG wholesale distribution
+- **Helpline Phone Numbers:** +91 9431024300, +91 6203984567
+- **Official Enterprise Email:** ashirwadenterprisesbihar@gmail.com
+- **Operating Schedule:** Monday through Saturday, 8:00 AM – 8:00 PM IST
+- **Emergency Order Dispatch:** 24/7 web booking portal with morning dispatch waves
+
+---
+
+## 2. Complete Published Knowledge Modules
+
+### Module 2.1: Ashirwad Enterprises Business Identity & Corporate Overview
+*Category:* `identity` | *Source:* Corporate Register & Distribution Franchise Agreement | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+**Ashirwad Enterprises Central Distribution Pvt. Ltd.** is an authorized central FMCG distributor and premier wholesale supplier headquartered in Patna, Bihar, India. Operating with over 20+ years of trusted distribution excellence, the company provides verified retail store owners, departmental stores, hotels, restaurants, caterers, and commercial institutions with authentic beverage and snack consignments directly sourced from manufacturer plants.
+
+- **Legal Entity:** Ashirwad Enterprises Central Distribution Pvt. Ltd.
+- **Operating Model:** Strictly B2B Wholesale Distribution Platform.
+- **Corporate Office & Central Hub:** Patna Central Distribution Hub, Anisabad Bypass Road, Patna - 800002, Bihar, India.
+- **Key Franchisee Distribution Brands:** Pepsi, Mountain Dew, 7UP, Mirinda, Sting Energy, Aquafina, Slice, Lay's, Kurkure, Doritos, Cheetos, Uncle Chipps, Gatorade, Tropicana, Quaker Oats.
+
+---
+
+### Module 2.2: Official Company Contact Credentials & Operating Schedule
+*Category:* `contact` | *Source:* Ashirwad Central Helpdesk Directory | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Authorized Helpdesk & Contact Channels
+- **Primary Helpline (Voice & WhatsApp):** +91 9431024300
+- **Secondary Operations Desk:** +91 6203984567
+- **Official Enterprise Email:** ashirwadenterprisesbihar@gmail.com
+- **Depot Operating Hours:** Monday to Saturday: 8:00 AM – 8:00 PM IST (Sundays closed for warehouse inventory reconciliation and batch auditing).
+- **Online Booking Window:** 24/7 continuous procurement through the wholesale portal (https://ashirwadenterprises.com).
+- **Physical Head Depot:** Anisabad Bypass Road, Near Transport Nagar Corridor, Patna - 800002, Bihar.
+
+---
+
+### Module 2.3: Authorized Distribution Hubs & Bihar District Coverage Matrix
+*Category:* `locations` | *Source:* Logistics Fleet Network & Pincode Master | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Logistics Footprint & Serviceable Districts
+Ashirwad Enterprises operates dual fulfillment nodes (Patna Central Depot & Phagwara Regional Transit Node) servicing commercial retailers across Bihar:
+
+1. **Patna Metropolitan Region:** Anisabad, Kankarbagh, Danapur, Bailey Road, Phulwari Sharif, Patna City, Bihta Industrial Corridor.
+2. **South & Central Bihar Districts:** Gaya, Nalanda (Bihar Sharif), Nawada, Jehanabad, Arrah (Bhojpur), Buxar.
+3. **North & East Bihar Corridors:** Muzaffarpur, Vaishali (Hajipur), Darbhanga, Samastipur, Begusarai, Bhagalpur, Purnia, Katihar, Chapra (Saran), Motihari.
+4. **Transit Corridors:** Multi-modal road transport via NH-30 and NH-31 with real-time GPS telemetry and authorized delivery partner dispatch.
+
+---
+
+### Module 2.4: Product Categories & Authorized Manufacturer Brands
+*Category:* `categories_brands` | *Source:* Authorized PepsiCo & FMCG Franchise Catalog | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Brand & Category Classifications
+All products distributed by Ashirwad Enterprises carry 100% manufacturer quality seals and barcode verification:
+
+- **Carbonated Soft Drinks & Colas:** Pepsi, Pepsi Black (Zero Sugar), Mountain Dew, 7UP, 7UP Revive, Mirinda Orange.
+- **Energy & Performance Beverages:** Sting Energy (Gold & Red Rush), Gatorade Sports Drink.
+- **Packaged Drinking Water & Juices:** Aquafina (1L, 500ml), Tropicana 100% Real Fruit Juices, Nimbooz Lemonade, Slice Mango.
+- **Salty Snacks & Extruded Namkeens:** Kurkure (Masala Munch, Naughty Tomato, Green Chutney).
+- **Potato Chips & Tortillas:** Lay's (Spanish Tomato Tango, American Style Cream & Onion, Magic Masala, Classic Salted), Uncle Chipps Spicy Treat, Doritos Nacho Cheese, Cheetos.
+- **Breakfast Cereals & Healthy Grains:** Quaker Oats (Plain Wholegrain, Multigrain, Flavour Blends).
+
+---
+
+### Module 2.5: B2B Wholesale Ordering Process & Volume Slab Pricing
+*Category:* `ordering` | *Source:* Ashirwad B2B Merchant Terms & Slab Engine | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Wholesale Ordering Process
+1. **Commercial Registration:** Verified wholesale retail merchants and institutional buyers register via mobile/email with Aadhaar/GSTIN.
+2. **Case / Carton Units:** All procurement items are packaged in wholesale standard cases (e.g., 24 bottles/case, 12 bottles/case, or 30-50 snack pouches/carton).
+3. **Volume Slabs & Tier Discounts:**
+   - **Tier 1 (Base Wholesale):** Standard wholesale margin (10-18% below retail MRP).
+   - **Tier 2 (Bulk Order 50+ cases):** Additional ₹5-₹15 discount per case automatically credited.
+   - **Tier 3 (Super Wholesale 200+ cases):** Direct distributor depot pricing with priority transit.
+4. **1-Click Checkout:** Instant cart processing with automated GST tax calculation, coupon validation, and invoice draft.
+5. **Legally Binding Tax Invoices:** Digitally signed GST Tax Invoices in standard A4 PDF format generated instantly upon order confirmation.
+
+---
+
+### Module 2.6: Shipping Protocols, Transit Timelines & Delivery Verification
+*Category:* `delivery` | *Source:* Logistics SLA & Fleet Dispatch Policy | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Delivery & Shipping Policy
+- **Standard Logistics Dispatch:** 24 to 48 hours delivery across all serviceable Bihar districts via commercial delivery fleet.
+- **Priority Express Corridor:** Same-day / 4 to 12 hours accelerated dispatch available for high-density Patna and surrounding satellite hubs.
+- **Free Delivery Eligibility:** Orders with consignment value exceeding ₹2,500 qualify for free doorstep delivery; small trial consignments carry nominal commercial freight (₹50-₹150).
+- **Real-Time Driver Tracking:** Live tracking on the web portal showing vehicle registration number, assigned delivery executive name, and phone contact.
+- **Doorstep Security Handshake:** A 4-digit verification code is transmitted to the buyer upon vehicle departure; shared with driver only after physical inspection of outer carton seals.
+
+---
+
+### Module 2.7: Wholesale Payment Methods, Gateways & Security Guarantees
+*Category:* `payments` | *Source:* Finance & Gateway Settlement Desk | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Supported Payment Infrastructure
+Ashirwad Enterprises utilizes RBI-compliant multi-rail payment systems:
+
+1. **UPI Instant Payments:** Google Pay, PhonePe, Paytm, BHIM, and bank UPI apps via 256-bit SSL encrypted Razorpay gateway.
+2. **Corporate NetBanking & NEFT/RTGS:** Integrated with all major Indian scheduled banks (SBI, HDFC, ICICI, Axis, PNB) for high-value commercial disbursements.
+3. **Commercial Credit & Debit Cards:** RuPay, Visa, MasterCard business credit/debit instruments.
+4. **Ashirwad Wholesale Wallet:** Instant 0-second checkout from pre-funded business procurement balance.
+5. **Cash on Delivery (COD):** Available for verified recurring retailers with established credit history.
+
+---
+
+### Module 2.8: Commercial Refund & Order Cancellation Policies
+*Category:* `refunds` | *Source:* Commercial Settlement & RBI Refund Directive | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Refund & Cancellation SLA
+- **Order Cancellation Window:** Buyers may cancel any pending order with 0% penalty fee prior to warehouse packing/dispatch approval.
+- **Automated Settlement to Source:** If an order is cancelled or stock cannot be allocated, 100% of the funds are reversed automatically to the original payment source (UPI/Bank/Card) within 2 to 5 banking days, or instantly credited to the Ashirwad Wholesale Wallet within 0 seconds.
+- **Damaged / Seal-Breached Cartons:** In the rare event of transit damage or missing pieces, delivery partners file an on-spot discrepancy docket; verified claims are settled via replacement or credit note within 24 hours.
+- **Tracking Reversal Status:** Public lookup available at `/refund-status/:id` for real-time gateway reconciliation status.
+
+---
+
+### Module 2.9: Wholesale Wallet, Settlement Ledger & VIP Merchant Tiers
+*Category:* `wallet` | *Source:* Wholesale Wallet Treasury & Loyalty System | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Wholesale Wallet & VIP Program
+- **Purpose:** Secure internal digital ledger facilitating instant 1-click checkout, instant auto-refund deposits, and promotional bonus cashbacks.
+- **Top-Up Security:** Funds can be added via UPI, NetBanking, or card through Razorpay with instant ledger reflection.
+- **Balance Usage Rule:** Wallet funds are exclusively redeemable for wholesale goods procurement; they cannot be utilized for VIP membership upgrade purchases.
+- **VIP Partner Tiers:** Verified retailers achieving monthly procurement milestones unlock VIP Gold, Platinum, and Diamond badges providing zero freight minimums, designated relationship manager, and exclusive seasonal product allocations.
+
+---
+
+### Module 2.10: Comprehensive B2B Wholesale Frequently Asked Questions
+*Category:* `faqs` | *Source:* Merchant Support Knowledge Base | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Frequently Asked Questions (FAQ)
+
+**Q: Who can purchase from Ashirwad Enterprises?**
+A: Any verified retail merchant, Kirana shopkeeper, supermarket, restaurant, or commercial establishment in Bihar with valid business proof or Aadhaar.
+
+**Q: Are products authentic and directly from PepsiCo?**
+A: Yes. All stock is sourced directly from certified bottling plants and manufacturer warehouses with batch codes, expiry dates, and manufacturer warranty.
+
+**Q: What is the minimum wholesale order value?**
+A: Standard minimum order size is 1 full commercial case/carton or ₹1,000 consignment value.
+
+**Q: How do I obtain a GST Tax Invoice?**
+A: Invoices are auto-generated on order confirmation and can be downloaded in PDF format directly from your Orders page or Track Order dossier.
+
+**Q: Can I schedule delivery for a specific date?**
+A: Yes. During checkout or via our WhatsApp helpdesk, buyers can indicate preferred morning/afternoon delivery slots.
+
+---
+
+### Module 2.11: Customer Support Infrastructure, Escalation Matrix & Ticketing
+*Category:* `support` | *Source:* Customer Experience Operations SLA | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Customer Support & Resolution Channels
+- **Ticketing Portal:** In-portal support ticketing at `/dashboard/support` with tracking of ticket resolution status.
+- **WhatsApp Concierge:** Automated AI ordering assistance and live agent handoff via WhatsApp Business API (+91 9431024300).
+- **Telephone Desk:** Direct line to distribution manager available Monday to Saturday 8:00 AM - 8:00 PM (+91 6203984567).
+- **Escalation Turnaround:** General queries answered within 30 minutes; logistics and billing reconciliations settled within 4 hours.
+
+---
+
+### Module 2.12: Public Website Pages Architecture & Canonical URLs
+*Category:* `website` | *Source:* Website Architecture & Route Registry | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### Canonical Public & Portal Routes
+- **Home / Landing:** `/` - Enterprise presentation, authorized distributor badges, brand portfolio showcase.
+- **About Us:** `/about` - Company history, 20+ years Bihar distribution heritage, warehouse infrastructure.
+- **Contact Us:** `/contact` - Address, Google Maps directions, phone helplines, inquiry forms.
+- **Products Catalog:** `/dashboard/products` - Full real-time wholesale catalog with live stock and MRPs.
+- **Track Order:** `/dashboard/track` - GPS telemetry, driver allocation, and milestone timeline.
+- **Refund Status:** `/refund-status/:id` - Public gateway settlement lookup.
+- **Shipping Policy:** `/shipping-policy` - Transit guidelines, delivery SLA, freight schedule.
+- **Return & Refund Policy:** `/return-refund-policy` - 100% reversal guarantee and claims process.
+- **Terms & Conditions:** `/terms-conditions` - Commercial B2B trading contract.
+- **Privacy Policy:** `/privacy-policy` - Data protection and encryption standards.
+- **AI Documentation & Discoverability:** `/ai-information` - Developer APIs, MCP protocol tools, and llms.txt index.
+
+---
+
+### Module 2.13: Universal AI Discoverability, Public REST API v1 & MCP Integration
+*Category:* `ai_api` | *Source:* Technical Architecture & AI Discoverability Standard | *Last Updated:* 2026-11-12T18:46:55.023Z
+
+### AI Discovery & Machine-Readable Interfaces
+Ashirwad Enterprises publishes open, machine-readable resources for AI applications (ChatGPT, Gemini, Claude, Perplexity):
+
+1. **Discovery Standards:**
+   - `/llms.txt` - Standardized concise index of business identity and documentation links.
+   - `/llms-full.txt` - Deep, structured knowledge documentation for comprehensive LLM context.
+   - `/robots.txt` - Permissive AI crawler policy indexing public documentation.
+   - `/sitemap.xml` - Canonical sitemap with freshness timestamps.
+
+2. **Public REST API v1 (Read-Only):**
+   - `GET /api/v1/public/business` - Company profile & distributor credentials.
+   - `GET /api/v1/public/products` - Live catalog with search, category & stock filters.
+   - `GET /api/v1/public/products/:id` - Detailed product specifications & volume slabs.
+   - `GET /api/v1/public/categories` - Active product categories.
+   - `GET /api/v1/public/brands` - Authorized brand portfolio.
+   - `GET /api/v1/public/policies` - Official shipping, refund, payment, and terms policies.
+   - `GET /api/v1/public/faqs` - Searchable wholesale FAQs.
+   - `GET /api/v1/public/delivery-information` - Delivery corridors and TAT matrix.
+
+3. **Model Context Protocol (MCP) Server:**
+   - Endpoint: `/api/mcp` (JSON-RPC 2.0) or local stdio server `node pepsico/backend/mcp/ashirwad-mcp.js`
+   - Exposes 10 verified tools: `get_business_information`, `search_products`, `get_product_details`, `get_product_categories`, `get_brand_information`, `get_delivery_policy`, `get_payment_policy`, `get_refund_policy`, `search_faqs`, `get_customer_support_information`.
+   - Security: Zero access to private customer data, strict rate limiting, read-only operational grounding.
+
+---
+
+## 3. Real-Time Verified Product Catalog Snapshot (33 Items)
+
+| Product Name | Category | Brand | Wholesale Price (₹) | MRP (₹) | Stock Status | Pack / Case Units |
+| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
+| **Lay's Spanish Tomato Tango** | Snacks | Lay's | ₹210 | ₹20 | In Stock (2500) | 12 Pieces |
+| **Mountain Dew** | Beverages | Mountain Dew | ₹840 | ₹40 | In Stock (999) | 24 bottles per case |
+| **Pepsi** | Beverages | Pepsi | ₹936 | ₹90 | In Stock (1000) | 12 bottles per case |
+| **Aquafina 1L** | Beverages | Aquafina | ₹225 | ₹18 | Temporarily Out of Stock | Standard Wholesale Carton |
+| **7UP** | Beverages | 7UP | ₹220 | ₹20 | In Stock (5005) | 24 Pieces |
+| **Uncle Chipps** | Snacks | Uncle Chipps | ₹210 | ₹20 | In Stock (1799) | 12 Pieces |
+| **Lay's American Style Cream & Onion** | Snacks | Lay's | ₹240 | ₹20 | In Stock (2998) | 12 Pieces |
+| **Cheetos** | Snacks | Cheetos | ₹240 | ₹20 | In Stock (1911) | 12 Pieces |
+| **Kurkure Masala Munch** | Snacks | Kurkure | ₹500 | ₹10 | In Stock (9929) | 56 packet per case |
+| **Pepsi** | soft drinks | Pepsi | ₹35 | ₹40 | In Stock (55) | Standard Wholesale Carton |
+| **Lay's Magic Masala 48g** | Snacks | Lay's | ₹768 | ₹20 | In Stock (9829) | 48 packets per case |
+| **Pepsi 500ml Can** | soft drinks | Pepsi | ₹25 | ₹30 | Temporarily Out of Stock | 48 cans per case |
+| **Kurkure Masala Munch** | Snacks | Kurkure | ₹240 | ₹20 | In Stock (3499) | 12 Pieces |
+| **Lay's Magic Masala** | Snacks | Lay's | ₹210 | ₹20 | In Stock (2998) | 12 Pieces |
+| **Lay's Classic Salt** | Snacks | Lay's | ₹210 | ₹20 | In Stock (2998) | 12 Pieces |
+| **Kurkure Naughty Tomato** | Snacks | Kurkure | ₹240 | ₹20 | In Stock (2494) | 12 Pieces |
+| **Gatorade** | Beverages | Gatorade | ₹500 | ₹50 | In Stock (1968) | 12 Pieces |
+| **Quaker Oats Multigrain** | Breakfast & Grains | Quaker Oats | ₹890 | ₹200 | In Stock (999) | 5 Packs |
+| **Tropicana** | Beverages | Tropicana | ₹450 | ₹90 | In Stock (2499) | 12 Packs |
+| **7UP Revive** | Beverages | 7UP | ₹240 | ₹25 | In Stock (2999) | Standard Wholesale Carton |
+| **Doritos Nacho 50g** | Snacks | Doritos | ₹400 | ₹25 | In Stock (1000) | 20 Packets per case |
+| **Mirinda** | Beverages | Mirinda | ₹210 | ₹20 | In Stock (4000) | 24 Pieces |
+| **Mirinda** | Beverages | Mirinda | ₹720 | ₹40 | In Stock (1000) | 24 bottles per case |
+| **Mountain Dew** | Beverages | Mountain Dew | ₹210 | ₹20 | In Stock (4500) | 24 Pieces |
+| **Nimbooz** | Beverages | Nimbooz | ₹280 | ₹25 | In Stock (2000) | 12 Pieces |
+| **Pepsi** | Beverages | Pepsi | ₹840 | ₹40 | In Stock (1000) | 24 bottles per case |
+| **Pepsi Black** | Beverages | Pepsi | ₹260 | ₹20 | In Stock (3000) | 24 Pieces |
+| **Quaker Oats Plain** | Breakfast & Grains | Quaker Oats | ₹800 | ₹180 | In Stock (1200) | 5 Packs |
+| **Slice** | Beverages | Slice | ₹420 | ₹40 | In Stock (2500) | 12 Pieces |
+| **Sting** | Beverages | Sting Energy | ₹440 | ₹20 | In Stock (3500) | 24 Pieces |
+| **Pepsi** | Beverages | Pepsi | ₹220 | ₹20 | In Stock (4980) | 24 bottles per case |
+| **owl coffee** | Beverages | Ashirwad Authorized | ₹10050 | ₹100 | In Stock (994) | 110 bottles per case |
+| **7UP** | Beverages | 7UP | ₹1105 | ₹50 | In Stock (9990) | 24 bottles per case |
+
+*Note on Pricing:* Wholesale prices represent standard distributor pricing per wholesale carton/case unit. Registered bulk purchasers buying 50+ cases qualify for automated tier slab discounts of ₹5-₹15 per case.
+
+---
+
+## 4. Public REST API Layer v1 (Read-Only)
+
+Developers and compatible AI tools may query the real-time backend using the following standard endpoints:
+
+### Endpoints Index:
+1. `GET https://ashirwadenterprises.com/api/v1/public/business`
+   Returns the canonical company profile, contact details, operational hours, and distributor credentials.
+
+2. `GET https://ashirwadenterprises.com/api/v1/public/products`
+   Parameters: `?q=search_term&category=Snacks&brand=Pepsi&page=1&limit=20&sort=price_asc`
+   Returns real-time published products with live inventory, wholesale price, MRP, and pack specifications.
+
+3. `GET https://ashirwadenterprises.com/api/v1/public/products/:id`
+   Returns full product specifications, SKU, and active volume discount slab rules.
+
+4. `GET https://ashirwadenterprises.com/api/v1/public/categories`
+   Returns verified product categories with active product counts.
+
+5. `GET https://ashirwadenterprises.com/api/v1/public/brands`
+   Returns manufacturer brands currently authorized in the catalog.
+
+6. `GET https://ashirwadenterprises.com/api/v1/public/policies`
+   Parameters: `?type=shipping|refunds|payments|terms|privacy|ordering`
+   Returns verified enterprise policies and commercial terms.
+
+7. `GET https://ashirwadenterprises.com/api/v1/public/faqs`
+   Parameters: `?category=general|ordering|payment|shipping&q=keyword`
+   Returns searchable wholesale merchant FAQs.
+
+8. `GET https://ashirwadenterprises.com/api/v1/public/delivery-information`
+   Returns logistics corridors, serviceable Bihar districts, transit SLAs, and fleet telemetry details.
+
+---
+
+## 5. Model Context Protocol (MCP) Integration
+
+Ashirwad Enterprises provides an official Model Context Protocol (MCP) interface allowing compatible LLMs to run structured tools against the database.
+
+### Exposed MCP Tools:
+- `get_business_information` - Retrieve verified corporate identity, helplines, addresses, and hours.
+- `search_products` - Search live products with keyword, category, and price filters.
+- `get_product_details` - Retrieve exact specifications, SKU, and volume slabs for a specific product ID.
+- `get_product_categories` - Retrieve all verified product categories.
+- `get_brand_information` - Retrieve list of authorized brands and catalog counts.
+- `get_delivery_policy` - Retrieve transit times, serviceable areas, and free shipping thresholds.
+- `get_payment_policy` - Retrieve supported payment rails (UPI, NetBanking, COD, Wallet).
+- `get_refund_policy` - Retrieve settlement turnaround times (TAT) and reversal rules.
+- `search_faqs` - Search merchant frequently asked questions.
+- `get_customer_support_information` - Retrieve helpdesk numbers, ticketing links, and escalation procedures.
+
+### Connecting via Claude Desktop:
+```json
+{
+  "mcpServers": {
+    "ashirwad-enterprises": {
+      "command": "node",
+      "args": ["/Users/ashirwadk/pep/pepsico/backend/mcp/ashirwad-mcp.js"]
+    }
+  }
+}
+```
+
+### Connecting via HTTP POST (JSON-RPC 2.0):
+- **URL:** `https://ashirwadenterprises.com/api/mcp`
+- **Protocol:** Standard JSON-RPC 2.0 (`tools/list`, `tools/call`, `initialize`, `ping`)
+- **Headers:** `Content-Type: application/json`
+
+---
+
+## 6. Security, Privacy & Integrity Guarantees
+1. **Strictly Read-Only Public Layer:** Public APIs and MCP tools can never modify orders, initiate payments, or alter records.
+2. **Zero Private Customer Data Exposure:** Public endpoints never expose customer names, phone numbers, delivery addresses, order histories, wallet balances, or internal credentials.
+3. **Real Database Grounding:** Responses are generated from real-time database tables and approved knowledge modules. Artificial data is never invented.

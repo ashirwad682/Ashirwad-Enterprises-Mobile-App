@@ -21,9 +21,9 @@ export const AdminOrdersScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadOrders = async () => {
+  const loadOrders = async (forceRefresh = false) => {
     try {
-      const data = await adminApi.getAllOrders();
+      const data = await adminApi.getAllOrders(forceRefresh);
       setOrders(data);
     } catch (err) {
       console.error('Failed to load orders from Supabase:', err);
@@ -34,7 +34,7 @@ export const AdminOrdersScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    loadOrders();
+    loadOrders(false);
   }, []);
 
   const handlePrintBill = (order: Order) => {
@@ -58,7 +58,7 @@ export const AdminOrdersScreen: React.FC = () => {
                 deliveryPartnerId: 'del_partner_01',
               });
               Alert.alert('Assigned', 'Order assignment saved to Supabase orders table.');
-              await loadOrders();
+              await loadOrders(true);
             } catch (err: any) {
               Alert.alert('Error', err?.message || 'Failed to update order assignment.');
             }

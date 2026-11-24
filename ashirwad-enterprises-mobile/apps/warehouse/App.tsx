@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { registerRootComponent } from 'expo';
-import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, BackHandler } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, BackHandler, Platform } from 'react-native';
+
+const ToastAndroid = (require('react-native') as any).ToastAndroid;
 import { ThemeProvider, useTheme } from '@ashirwad/theme';
 import { AuthProvider } from '@ashirwad/auth';
 import { Order } from '@ashirwad/types';
@@ -16,6 +18,7 @@ function MainWarehouseApp() {
   const [currentTab, setCurrentTab] = useState<Tab>('Orders');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [packModalVisible, setPackModalVisible] = useState(false);
+  const lastBackPressTimeRef = useRef(0);
 
   const handleOpenPackModal = (order: Order) => {
     setSelectedOrder(order);
@@ -23,7 +26,7 @@ function MainWarehouseApp() {
   };
 
   // ——— Hardware/System Back Button Handler ———
-  // Priority: pack modal → non-Orders tab → exit
+  // Priority: pack modal → non-Orders tab → double-back exit confirmation
   useEffect(() => {
     const onBackPress = () => {
       // 1. Close packing checklist modal if open
@@ -36,8 +39,17 @@ function MainWarehouseApp() {
         setCurrentTab('Orders');
         return true;
       }
-      // 3. At Orders with nothing open → allow default (exit app)
-      return false;
+      // 3. Double-back exit confirmation at Orders
+      const now = Date.now();
+      if (now - lastBackPressTimeRef.current < 2000) {
+        BackHandler.exitApp();
+        return true;
+      }
+      lastBackPressTimeRef.current = now;
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Press back again to exit', ToastAndroid.SHORT);
+      }
+      return true;
     };
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);

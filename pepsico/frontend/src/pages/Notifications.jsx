@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { supabase } from '../lib/supabaseClient'
@@ -233,10 +233,10 @@ function parseStructuredNotification(message) {
 }
 
 function getNotificationMeta(message, dbType) {
-  const msg = message.toLowerCase()
+  const msg = String(message || '').toLowerCase()
   const structured = parseStructuredNotification(message)
 
-  if (structured && structured.heading.toLowerCase() === 'order approved') {
+  if (structured && String(structured.heading || '').toLowerCase() === 'order approved') {
     const lines = [structured.bodyLine]
     if (structured.orderId) lines.push(`Order ID: ${structured.orderId}`)
     if (structured.amount) lines.push(`Amount: ${structured.amount}`)
@@ -297,7 +297,7 @@ function getNotificationMeta(message, dbType) {
     const titleText = structured.partnerName
       ? `Delivery Partner Assigned `
       : 'Delivery Partner Assigned'
-    const hasSentenceBody = structured.bodyLine.toLowerCase().includes('delivery partner')
+    const hasSentenceBody = String(structured.bodyLine || '').toLowerCase().includes('delivery partner')
     const textLines = hasSentenceBody
       ? [
         structured.bodyLine,
@@ -452,16 +452,19 @@ function getNotificationMeta(message, dbType) {
   }
 
   if (effectiveType === 'payment' || effectiveType === 'payments') {
-    const isWallet = msg.includes('wallet') || msg.includes('refund') || msg.includes('credited')
+    const isRefund = msg.includes('refund') || msg.includes('auto-refund')
+    const isWallet = msg.includes('wallet') || msg.includes('credited')
     return {
       type: 'payments',
-      title: isWallet ? 'Wallet & Refund Update' : 'Payment Notification',
-      icon: isWallet ? '💰' : '💳',
-      iconBg: isWallet ? '#ecfdf5' : '#dcfce7',
-      iconColor: isWallet ? '#059669' : '#166534',
-      action: isWallet 
-        ? { text: 'View Wallet', link: '/dashboard/wallet' }
-        : { text: 'View Orders', link: '/dashboard/orders' }
+      title: isRefund ? 'Payment & Auto-Refund Update' : (isWallet ? 'Wallet Update' : 'Payment Notification'),
+      icon: isRefund ? '🔄' : (isWallet ? '💰' : '💳'),
+      iconBg: isRefund ? '#fee2e2' : (isWallet ? '#ecfdf5' : '#dcfce7'),
+      iconColor: isRefund ? '#dc2626' : (isWallet ? '#059669' : '#166534'),
+      action: isRefund
+        ? { text: 'Track Refund', link: '/dashboard/settings?tab=refunds' }
+        : (isWallet
+          ? { text: 'View Wallet', link: '/dashboard/wallet' }
+          : { text: 'View Orders', link: '/dashboard/orders' })
     }
   }
 
@@ -525,14 +528,14 @@ function filterToType(filter) {
   return filter.toLowerCase()
 }
 
-export default function Notifications() {
+export default function Notifications({ userId: propUserId } = {}) {
   const { distributorTitle } = useBranding()
   const isMobile = useMediaQuery('(max-width: 900px)')
   const navigate = useNavigate()
 
   const cachedNotifs = getCachedDataSync('notifications_current_user')
   const [notifications, setNotifications] = useState(cachedNotifs || [])
-  const [userId, setUserId] = useState('')
+  const [userId, setUserId] = useState(propUserId || '')
   const [loading, setLoading] = useState(!cachedNotifs)
   const [error, setError] = useState(null)
   const [filter, setFilter] = useState('All')
@@ -556,48 +559,56 @@ export default function Notifications() {
   const [selectedPromo, setSelectedPromo] = useState(null)
 
   useEffect(() => {
-    async function load() {
-      try {
-        let activeUserId = userId
-        if (!activeUserId) {
-          try {
-            const { data } = await supabase.auth.getUser()
-            activeUserId = data?.user?.id
-          } catch (_) {}
-        }
-        if (!activeUserId) {
-          try {
-            const local = JSON.parse(localStorage.getItem('user_profile') || '{}')
-            activeUserId = local?.id
-          } catch (_) {}
-        }
-        if (!activeUserId) {
-          setLoading(false)
-          return
-        }
-
-        setUserId(activeUserId)
-        const items = await fetchNotifications(activeUserId)
-        const localReadIds = new Set(getLocallyReadNotificationIds(activeUserId))
-        const normalizedItems = Array.isArray(items)
-          ? items.map((item) => ({
-            ...item,
-            is_read: Boolean(item?.is_read) || localReadIds.has(String(item?.id || ''))
-          }))
-          : []
-
-        setNotifications(normalizedItems)
-      } catch (err) {
-        console.error('Failed to fetch notifications:', err)
-        if (!cachedNotifs) {
-          setError(err.message || 'Failed to fetch notifications')
-        }
-      } finally {
-        setLoading(false)
-      }
+    if (propUserId && propUserId !== userId) {
+      setUserId(propUserId)
     }
+  }, [propUserId, userId])
+
+  const load = useCallback(async () => {
+    try {
+      let activeUserId = userId
+      if (!activeUserId) {
+        try {
+          const { data } = await supabase.auth.getUser()
+          activeUserId = data?.user?.id
+        } catch (_) {}
+      }
+      if (!activeUserId) {
+        try {
+          const local = JSON.parse(localStorage.getItem('user_profile') || '{}')
+          activeUserId = local?.id
+        } catch (_) {}
+      }
+      if (!activeUserId) {
+        setLoading(false)
+        return
+      }
+
+      if (activeUserId !== userId) {
+        setUserId(activeUserId)
+      }
+      const items = await fetchNotifications(activeUserId)
+      const localReadIds = new Set(getLocallyReadNotificationIds(activeUserId))
+      const normalizedItems = Array.isArray(items)
+        ? items.map((item) => ({
+          ...item,
+          is_read: Boolean(item?.is_read) || localReadIds.has(String(item?.id || ''))
+        }))
+        : []
+
+      setNotifications(normalizedItems)
+      setError(null)
+    } catch (err) {
+      console.error('Failed to fetch notifications:', err)
+      setError(err?.message || 'Unable to connect to notifications service. Showing offline updates if available.')
+    } finally {
+      setLoading(false)
+    }
+  }, [userId])
+
+  useEffect(() => {
     load()
-  }, [cachedNotifs, userId])
+  }, [load])
 
   useEffect(() => {
     if (!userId) return
@@ -625,7 +636,9 @@ export default function Notifications() {
   }, [userId])
 
   const enhancedNotifications = useMemo(() => {
-    return notifications.map((note) => {
+    return (notifications || [])
+      .filter((note) => note && typeof note === 'object')
+      .map((note) => {
       const rawMessage = note?.message || ''
       const parsed = parseNotificationMessage(rawMessage)
       const meta = getNotificationMeta(parsed.fullCleanMessage, parsed.category || note?.type)
@@ -641,15 +654,16 @@ export default function Notifications() {
       const rawTitle = parsed.title ? parsed.title : (meta.title || 'System Notification')
       const rawBody = parsed.body ? parsed.body : parsed.fullCleanMessage
 
+      const safeTitle = distributorTitle || 'Ashirwad Enterprises'
       const sanitizeText = (txt) => {
         if (!txt || typeof txt !== 'string') return txt
         return txt
-          .replace(/PepsiCo B2B Premium Membership/gi, `${distributorTitle} B2B Premium Membership`)
-          .replace(/PepsiCo B2B Premium/gi, `${distributorTitle} B2B Premium`)
-          .replace(/PepsiCo Premium/gi, `${distributorTitle} Premium`)
-          .replace(/Authorized PepsiCo Distributor/gi, `Authorized ${distributorTitle}`)
-          .replace(/PepsiCo Distributor/gi, distributorTitle)
-          .replace(/PepsiCo/g, distributorTitle)
+          .replace(/PepsiCo B2B Premium Membership/gi, `${safeTitle} B2B Premium Membership`)
+          .replace(/PepsiCo B2B Premium/gi, `${safeTitle} B2B Premium`)
+          .replace(/PepsiCo Premium/gi, `${safeTitle} Premium`)
+          .replace(/Authorized PepsiCo Distributor/gi, `Authorized ${safeTitle}`)
+          .replace(/PepsiCo Distributor/gi, safeTitle)
+          .replace(/PepsiCo/g, safeTitle)
       }
 
       return {
@@ -862,7 +876,8 @@ export default function Notifications() {
         })
         toast.success('Push notifications disabled')
       } else {
-        if (Notification.permission === 'denied') {
+        const hasNotificationApi = typeof window !== 'undefined' && 'Notification' in window
+        if (hasNotificationApi && Notification.permission === 'denied') {
           toast.error('Notification permission denied by browser. Reset permission in URL bar to enable.')
           setSavingSettings(false)
           return
@@ -870,7 +885,9 @@ export default function Notifications() {
 
         const sub = await subscribeToPush(userId)
         setPushEnabled(true)
-        setPushPermission(Notification.permission)
+        if (hasNotificationApi) {
+          setPushPermission(Notification.permission)
+        }
 
         const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5001')
         await fetch(`${API_BASE.replace(/\/$/, '')}/api/push/settings/${userId}`, {
@@ -915,16 +932,53 @@ export default function Notifications() {
     )
   }
 
-  if (error) {
-    return (
-      <div style={{ padding: 40, textAlign: 'center' }}>
-        <div style={{ color: '#dc2626', fontSize: 16 }}>{error}</div>
-      </div>
-    )
-  }
-
   return (
     <div style={{ maxWidth: 960, margin: '0 auto', display: 'grid', gap: 24, padding: isMobile ? '0 8px 40px' : '0 0 40px' }}>
+      {/* Network / Service Warning Banner */}
+      {error && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          style={{
+            padding: '12px 18px',
+            borderRadius: 14,
+            border: '1px solid #fed7aa',
+            background: '#fffbeb',
+            color: '#c2410c',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            boxShadow: '0 2px 8px rgba(194, 65, 12, 0.06)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 700 }}>
+            <span style={{ fontSize: 16 }}>⚠️</span>
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setError(null)
+              load()
+            }}
+            style={{
+              padding: '6px 14px',
+              borderRadius: 8,
+              border: '1px solid #ea580c',
+              background: '#fff',
+              color: '#ea580c',
+              fontSize: 12,
+              fontWeight: 800,
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
+          >
+            ↻ Retry
+          </button>
+        </motion.div>
+      )}
+
       {/* Header Banner */}
       <motion.section
         className="notifications-header-card glass-surface"
@@ -1302,7 +1356,7 @@ export default function Notifications() {
                     </div>
 
                     {/* Messages Body */}
-                    {Array.isArray(note.assignedLines) ? (
+                    {Array.isArray(note.assignedLines) && note.assignedLines.length > 0 ? (
                       <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
                         {note.assignedLines.map((line, i) => (
                           <p key={i} style={{
@@ -1320,8 +1374,8 @@ export default function Notifications() {
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: 10, marginTop: 8 }}>
                         {note.details
                           .filter(detail => detail?.value && !String(detail.value).includes('%'))
-                          .map((detail) => (
-                            <div key={detail.label} style={{ borderRadius: 12, border: '1px solid #ebd2aa', background: '#fffdf8', padding: '10px 14px' }}>
+                          .map((detail, dIdx) => (
+                            <div key={`${detail?.label || 'detail'}-${dIdx}`} style={{ borderRadius: 12, border: '1px solid #ebd2aa', background: '#fffdf8', padding: '10px 14px' }}>
                               <div style={{ fontSize: 9, fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 2 }}>
                                 {detail.label}
                               </div>
@@ -1441,11 +1495,11 @@ export default function Notifications() {
                             cursor: 'pointer'
                           }}
                         >
-                          {note.action.text}
+                          {note.action?.text || 'View Details'}
                         </motion.button>
                       )}
 
-                      {((note.type === 'orders' && (note.title.toLowerCase().includes('delivery partner') || note.message.toLowerCase().includes('delivery partner'))) || note.partnerPhone) && (
+                      {((note.type === 'orders' && (String(note?.title || '').toLowerCase().includes('delivery partner') || String(note?.message || '').toLowerCase().includes('delivery partner'))) || note.partnerPhone) && (
                         <motion.button
                           whileHover={{ scale: 1.03 }}
                           whileTap={{ scale: 0.97 }}

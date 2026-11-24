@@ -9,6 +9,7 @@ import {
   Platform,
   SafeAreaView,
 } from 'react-native';
+import { useTheme } from '@ashirwad/theme';
 import { pushNotificationService, PushNotification } from '../services/PushNotificationService';
 
 const { width } = Dimensions.get('window');
@@ -16,6 +17,7 @@ const { width } = Dimensions.get('window');
 export const MobilePushBanner: React.FC<{ onNavigate?: (screen: string, params?: any) => void }> = ({
   onNavigate,
 }) => {
+  const { isDark } = useTheme();
   const [currentNotif, setCurrentNotif] = useState<PushNotification | null>(null);
   const translateY = useRef(new Animated.Value(-150)).current;
   const opacity = useRef(new Animated.Value(0)).current;
@@ -93,6 +95,12 @@ export const MobilePushBanner: React.FC<{ onNavigate?: (screen: string, params?:
         return { icon: '🪙', label: 'Wallet & Pay' };
       case 'promo':
         return { icon: '🔥', label: 'Wholesale Deal' };
+      case 'payment':
+        return { icon: '💳', label: 'Payment' };
+      case 'announcement':
+        return { icon: '📢', label: 'Announcement' };
+      case 'inventory':
+        return { icon: '📊', label: 'Inventory' };
       default:
         return { icon: '🛡️', label: 'Security' };
     }
@@ -111,54 +119,66 @@ export const MobilePushBanner: React.FC<{ onNavigate?: (screen: string, params?:
       ]}
     >
       <TouchableOpacity
-        style={styles.bannerCard}
+        style={[
+          styles.bannerCard,
+          isDark ? styles.bannerCardDark : styles.bannerCardLight,
+        ]}
         activeOpacity={0.92}
         onPress={handlePress}
       >
         {/* Banner Header: App Name & Timestamp */}
         <View style={styles.headerRow}>
           <View style={styles.appIdentity}>
-            <View style={styles.miniLogo}>
-              <Text style={{ fontSize: 11, color: '#fbbf24' }}>✨</Text>
+            <View style={[styles.miniLogo, isDark ? styles.miniLogoDark : styles.miniLogoLight]}>
+              <Text style={{ fontSize: 11, color: isDark ? '#fbbf24' : '#ea580c' }}>✨</Text>
             </View>
-            <Text style={styles.appName}>ASHIRWAD ENTERPRISES</Text>
-            <Text style={styles.bulletDot}>•</Text>
-            <Text style={styles.timeNow}>now</Text>
+            <Text style={[styles.appName, isDark ? styles.appNameDark : styles.appNameLight]}>
+              ASHIRWAD ENTERPRISES
+            </Text>
+            <Text style={[styles.bulletDot, isDark ? styles.bulletDotDark : styles.bulletDotLight]}>•</Text>
+            <Text style={[styles.timeNow, isDark ? styles.timeNowDark : styles.timeNowLight]}>now</Text>
           </View>
 
           <TouchableOpacity
             style={styles.closeBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             onPress={(e) => {
               e.stopPropagation();
               dismissBanner();
             }}
           >
-            <Text style={styles.closeText}>✕</Text>
+            <Text style={[styles.closeText, isDark ? styles.closeTextDark : styles.closeTextLight]}>✕</Text>
           </TouchableOpacity>
         </View>
 
         {/* Banner Content */}
         <View style={styles.bodyRow}>
-          <View style={styles.iconCircle}>
+          <View style={[styles.iconCircle, isDark ? styles.iconCircleDark : styles.iconCircleLight]}>
             <Text style={{ fontSize: 20 }}>{badge.icon}</Text>
           </View>
 
           <View style={styles.textColumn}>
-            <Text style={styles.titleText} numberOfLines={1}>
+            <Text
+              style={[styles.titleText, isDark ? styles.titleTextDark : styles.titleTextLight]}
+              numberOfLines={1}
+            >
               {currentNotif.title}
             </Text>
-            <Text style={styles.messageText} numberOfLines={2}>
+            <Text
+              style={[styles.messageText, isDark ? styles.messageTextDark : styles.messageTextLight]}
+              numberOfLines={2}
+            >
               {currentNotif.body}
             </Text>
           </View>
 
           <View style={styles.arrowColumn}>
-            <Text style={styles.arrowText}>›</Text>
+            <Text style={[styles.arrowText, isDark ? styles.arrowTextDark : styles.arrowTextLight]}>›</Text>
           </View>
         </View>
 
         {/* Drag Indicator Bar */}
-        <View style={styles.dragBar} />
+        <View style={[styles.dragBar, isDark ? styles.dragBarDark : styles.dragBarLight]} />
       </TouchableOpacity>
     </Animated.View>
   );
@@ -167,7 +187,7 @@ export const MobilePushBanner: React.FC<{ onNavigate?: (screen: string, params?:
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    top: Platform.OS === 'ios' ? 44 : 20,
+    top: Platform.OS === 'ios' ? 46 : 22,
     left: 12,
     right: 12,
     zIndex: 99999,
@@ -176,13 +196,24 @@ const styles = StyleSheet.create({
   bannerCard: {
     width: '100%',
     maxWidth: 420,
-    backgroundColor: '#0c1322f5',
     borderRadius: 20,
     borderWidth: 1.5,
-    borderColor: 'rgba(214, 184, 128, 0.45)',
-    paddingTop: 10,
+    paddingTop: 11,
     paddingBottom: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 15,
+  },
+  bannerCardLight: {
+    backgroundColor: '#ffffff',
+    borderColor: '#fed7aa',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  bannerCardDark: {
+    backgroundColor: '#0c1322f5',
+    borderColor: 'rgba(214, 184, 128, 0.45)',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.35,
@@ -193,7 +224,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 7,
   },
   appIdentity: {
     flexDirection: 'row',
@@ -201,35 +232,62 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   miniLogo: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: '#1e293b',
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  miniLogoLight: {
+    backgroundColor: '#fff7ed',
+    borderWidth: 1,
+    borderColor: '#fed7aa',
+  },
+  miniLogoDark: {
+    backgroundColor: '#1e293b',
+  },
   appName: {
-    color: '#d6b880',
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
+  },
+  appNameLight: {
+    color: '#c2410c',
+  },
+  appNameDark: {
+    color: '#d6b880',
   },
   bulletDot: {
-    color: '#64748b',
     fontSize: 10,
   },
+  bulletDotLight: {
+    color: '#cbd5e1',
+  },
+  bulletDotDark: {
+    color: '#64748b',
+  },
   timeNow: {
-    color: '#94a3b8',
     fontSize: 10,
-    fontWeight: '500',
+    fontWeight: '600',
+  },
+  timeNowLight: {
+    color: '#64748b',
+  },
+  timeNowDark: {
+    color: '#94a3b8',
   },
   closeBtn: {
     padding: 4,
   },
   closeText: {
-    color: '#94a3b8',
     fontSize: 12,
     fontWeight: '700',
+  },
+  closeTextLight: {
+    color: '#94a3b8',
+  },
+  closeTextDark: {
+    color: '#94a3b8',
   },
   bodyRow: {
     flexDirection: 'row',
@@ -237,41 +295,69 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  iconCircleLight: {
+    backgroundColor: '#fff7ed',
+    borderWidth: 1,
+    borderColor: '#fed7aa',
+  },
+  iconCircleDark: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
   textColumn: {
     flex: 1,
   },
   titleText: {
-    color: '#ffffff',
     fontSize: 13.5,
-    fontWeight: '700',
+    fontWeight: '800',
     marginBottom: 2,
   },
+  titleTextLight: {
+    color: '#0f172a',
+  },
+  titleTextDark: {
+    color: '#ffffff',
+  },
   messageText: {
-    color: '#cbd5e1',
     fontSize: 12,
-    lineHeight: 16,
+    lineHeight: 16.5,
+    fontWeight: '500',
+  },
+  messageTextLight: {
+    color: '#475569',
+  },
+  messageTextDark: {
+    color: '#cbd5e1',
   },
   arrowColumn: {
     paddingLeft: 4,
   },
   arrowText: {
-    color: '#d6b880',
     fontSize: 20,
     fontWeight: '800',
+  },
+  arrowTextLight: {
+    color: '#ea580c',
+  },
+  arrowTextDark: {
+    color: '#d6b880',
   },
   dragBar: {
     width: 36,
     height: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
     borderRadius: 2,
     alignSelf: 'center',
-    marginTop: 6,
+    marginTop: 7,
+  },
+  dragBarLight: {
+    backgroundColor: '#e2e8f0',
+  },
+  dragBarDark: {
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
   },
 });

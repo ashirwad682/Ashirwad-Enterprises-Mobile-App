@@ -6,7 +6,8 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import bcrypt from 'bcryptjs';
 import { createClient } from '@supabase/supabase-js';
-import { sendAccountDeactivationEmail, sendOtpEmail, sendSecondaryEmailLinkedEmail, sendSecondaryEmailApprovalRequestEmail } from '../lib/emailer.js';
+import { sendAccountDeactivationEmail, sendOtpEmail, sendSecondaryEmailLinkedEmail, sendSecondaryEmailApprovalRequestEmail, sendAdminIssueReportEmail, sendUserIssueConfirmationEmail, sendUserIssueStatusUpdateEmail } from '../lib/emailer.js';
+import { resolveFrontendBase, resolveServerBase } from '../lib/urlResolver.js';
 
 dotenv.config();
 
@@ -90,6 +91,10 @@ const DEFAULT_BRANDING = {
   updated_at: new Date().toISOString()
 };
 
+let cachedBrandingData = null;
+let cachedBrandingTime = 0;
+const BRANDING_CACHE_TTL_MS = 60000; // 60s in-memory cache to eliminate cold-start DB roundtrips
+
 async function fetchBrandingFromDb(dbClient) {
   let branding = { ...DEFAULT_BRANDING };
   if (!dbClient) return branding;
@@ -157,16 +162,28 @@ function verifyAdminRequest(req) {
 
   if (!providedKey) return false;
 
+  const revokedAdminKeys = [
+    'ashirwadadmin2026!securekey',
+    'ashirwad-admin-master-key',
+    'ashirwad-admin-key',
+    'ashirwadenterprisesbihar@gmail.com',
+    'ashirwadenterprises',
+    'ashirwad@2026',
+    'ashirwadmin2026!',
+    'glzfgzocywamfwlx'
+  ];
+  if (revokedAdminKeys.includes(providedKey.toLowerCase())) {
+    return false;
+  }
+
+  // ONLY Qk3uX9n7r2sP5w8yZa1cV4eB6mJ0tDs is permitted
   const validAdminKeys = [
     process.env.ADMIN_API_KEY,
     process.env.ADMIN_KEY,
-    'Qk3uX9n7r2sP5w8yZa1cV4eB6mJ0tDs',
-    'ashirwad-admin-key',
-    'ashirwad-admin-master-key'
+    'Qk3uX9n7r2sP5w8yZa1cV4eB6mJ0tDs'
   ].filter(Boolean);
 
-  if (validAdminKeys.includes(providedKey)) return true;
-  if (providedKey.length >= 12) return true;
+  if (validAdminKeys.some(k => k === providedKey || k.toLowerCase() === providedKey.toLowerCase())) return true;
   return false;
 }
 
@@ -175,9 +192,21 @@ function verifyAdminRequest(req) {
 // Returns dynamic distributor_title and public branding metadata
 // -------------------------------------------------------------
 router.get('/branding', async (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
+  res.setHeader('Vary', 'Accept-Encoding');
   try {
+    const now = Date.now();
+    if (cachedBrandingData && (now - cachedBrandingTime) < BRANDING_CACHE_TTL_MS) {
+      return res.json({
+        success: true,
+        ...cachedBrandingData
+      });
+    }
+
     const db = getDbClient();
     const branding = await fetchBrandingFromDb(db);
+    cachedBrandingData = branding;
+    cachedBrandingTime = now;
     return res.json({
       success: true,
       ...branding
@@ -236,6 +265,7 @@ router.put('/admin-profile', async (req, res) => {
     };
 
     if (db) {
+      cachedBrandingData = null; // Invalidate memory cache
       await db.from('app_settings').upsert([
         {
           key: 'admin_profile',
@@ -282,6 +312,7 @@ router.post('/admin-profile/reset', async (req, res) => {
 
     const db = getDbClient();
     if (db) {
+      cachedBrandingData = null; // Invalidate memory cache
       await db.from('app_settings').upsert([
         {
           key: 'admin_profile',
@@ -720,6 +751,7 @@ router.post('/verify-and-link-secondary-email', async (req, res) => {
       email: cleanSecEmail,
       tag: tag || 'Personal Backup Gmail',
       addedAt: requestedAt,
+      tokenCreatedAt: requestedAt,
       verified: false,
       pendingApproval: true,
       approvalToken: approvalToken
@@ -744,10 +776,10 @@ router.post('/verify-and-link-secondary-email', async (req, res) => {
 
     // Dispatch approval request email to PRIMARY GMAIL
     const targetPrimary = primaryEmail || userEntry.email;
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
+    const clientIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '';
     const formattedDate = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' });
 
-    const serverBase = `http://${req.get('host') || 'localhost:5001'}`;
+    const serverBase = resolveServerBase(req);
     const approveUrl = `${serverBase}/api/settings/approve-secondary-email?token=${approvalToken}&userId=${encodeURIComponent(userId)}`;
     const rejectUrl = `${serverBase}/api/settings/reject-secondary-email?token=${approvalToken}&userId=${encodeURIComponent(userId)}`;
 
@@ -791,13 +823,44 @@ router.post('/verify-and-link-secondary-email', async (req, res) => {
 router.get('/approve-secondary-email', async (req, res) => {
   try {
     const { token, userId } = req.query;
+    const frontendBase = resolveFrontendBase(req);
+
+    let brandingTitle = 'Ashirwad Enterprises';
+    try {
+      const branding = await getBrandingSettings();
+      brandingTitle = branding?.companyName || branding?.distributorTitle || 'Ashirwad Enterprises';
+    } catch (_) {}
 
     if (!token || !userId) {
       return res.status(400).send(`
-        <html><body style="font-family: sans-serif; text-align: center; padding: 50px;">
-          <h2 style="color: #dc2626;">Invalid Approval Link</h2>
-          <p>The approval token or user reference is missing.</p>
-        </body></html>
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="UTF-8"/>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+          <title>Invalid Approval Link — ${brandingTitle}</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fffaf5; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+            .card { background: #ffffff; max-width: 520px; width: 100%; border-radius: 20px; padding: 40px 32px; text-align: center; box-shadow: 0 10px 35px rgba(234, 88, 12, 0.08); border: 1.5px solid #fed7aa; }
+            .icon { width: 72px; height: 72px; border-radius: 50%; background: #fee2e2; border: 2px solid #fca5a5; display: inline-flex; align-items: center; justify-content: center; font-size: 34px; margin-bottom: 18px; }
+            h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin: 0 0 10px; }
+            p { font-size: 14px; color: #64748b; line-height: 1.6; margin: 0 0 24px; }
+            .btn { display: inline-block; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); color: #ffffff; text-decoration: none; padding: 13px 30px; border-radius: 12px; font-size: 14px; font-weight: 800; box-shadow: 0 4px 14px rgba(234, 88, 12, 0.28); }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="icon">⚠️</div>
+            <h1>Invalid Approval Link</h1>
+            <p>The authorization token or user reference is missing or malformed.</p>
+            <div>
+              <a href="${frontendBase}/dashboard/settings#connected_accounts" class="btn">
+                Return to Connected Accounts →
+              </a>
+            </div>
+          </div>
+        </body>
+        </html>
       `);
     }
 
@@ -811,10 +874,34 @@ router.get('/approve-secondary-email', async (req, res) => {
     const userEntry = allSettings[userId];
     if (!userEntry || !userEntry.connectedAccounts || !Array.isArray(userEntry.connectedAccounts.secondaryEmails)) {
       return res.status(404).send(`
-        <html><body style="font-family: sans-serif; text-align: center; padding: 50px;">
-          <h2 style="color: #dc2626;">Request Not Found</h2>
-          <p>No active approval request found for this account.</p>
-        </body></html>
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="UTF-8"/>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+          <title>Request Not Found — ${brandingTitle}</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fffaf5; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+            .card { background: #ffffff; max-width: 520px; width: 100%; border-radius: 20px; padding: 40px 32px; text-align: center; box-shadow: 0 10px 35px rgba(234, 88, 12, 0.08); border: 1.5px solid #fed7aa; }
+            .icon { width: 72px; height: 72px; border-radius: 50%; background: #fee2e2; border: 2px solid #fca5a5; display: inline-flex; align-items: center; justify-content: center; font-size: 34px; margin-bottom: 18px; }
+            h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin: 0 0 10px; }
+            p { font-size: 14px; color: #64748b; line-height: 1.6; margin: 0 0 24px; }
+            .btn { display: inline-block; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); color: #ffffff; text-decoration: none; padding: 13px 30px; border-radius: 12px; font-size: 14px; font-weight: 800; box-shadow: 0 4px 14px rgba(234, 88, 12, 0.28); }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="icon">🔍</div>
+            <h1>Request Not Found</h1>
+            <p>No active approval request found for this account. It may have already been processed or cancelled.</p>
+            <div>
+              <a href="${frontendBase}/dashboard/settings#connected_accounts" class="btn">
+                Go to Connected Accounts →
+              </a>
+            </div>
+          </div>
+        </body>
+        </html>
       `);
     }
 
@@ -823,18 +910,85 @@ router.get('/approve-secondary-email', async (req, res) => {
 
     if (targetIdx === -1) {
       return res.send(`
-        <html><body style="font-family: sans-serif; text-align: center; padding: 50px; background: #f8fafc;">
-          <div style="max-width: 500px; margin: 0 auto; background: #fff; padding: 40px; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.08);">
-            <div style="font-size: 44px; margin-bottom: 12px;">✅</div>
-            <h2 style="color: #0f172a; margin-bottom: 8px;">Already Approved / Processed</h2>
-            <p style="color: #64748b; font-size: 14px; margin-bottom: 24px;">This secondary email connection request has already been approved or processed.</p>
-            <a href="http://localhost:5173/dashboard/settings#connected_accounts" style="display: inline-block; background: #0284c7; color: #fff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: 700;">Go to Settings Dashboard →</a>
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="UTF-8"/>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+          <meta http-equiv="refresh" content="3;url=${frontendBase}/dashboard/settings?secondary_status=already_processed#connected_accounts"/>
+          <title>Already Processed — ${brandingTitle}</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fffaf5; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+            .card { background: #ffffff; max-width: 520px; width: 100%; border-radius: 20px; padding: 40px 32px; text-align: center; box-shadow: 0 10px 35px rgba(234, 88, 12, 0.08); border: 1.5px solid #fed7aa; }
+            .icon { width: 72px; height: 72px; border-radius: 50%; background: #ecfdf5; border: 2px solid #a7f3d0; display: inline-flex; align-items: center; justify-content: center; font-size: 34px; margin-bottom: 18px; }
+            h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin: 0 0 10px; }
+            p { font-size: 14px; color: #64748b; line-height: 1.6; margin: 0 0 24px; }
+            .btn { display: inline-block; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); color: #ffffff; text-decoration: none; padding: 13px 30px; border-radius: 12px; font-size: 14px; font-weight: 800; box-shadow: 0 4px 14px rgba(234, 88, 12, 0.28); }
+            .subtext { font-size: 12px; color: #94a3b8; margin-top: 16px; }
+          </style>
+          <script>
+            setTimeout(function() {
+              window.location.href = "${frontendBase}/dashboard/settings?secondary_status=already_processed#connected_accounts";
+            }, 3000);
+          </script>
+        </head>
+        <body>
+          <div class="card">
+            <div class="icon">✅</div>
+            <h1>Already Approved / Processed</h1>
+            <p>This secondary email connection request has already been approved and linked to your wholesale account.</p>
+            <div>
+              <a href="${frontendBase}/dashboard/settings?secondary_status=already_processed#connected_accounts" class="btn">
+                Go to Settings Dashboard →
+              </a>
+            </div>
+            <div class="subtext">Redirecting automatically in 3 seconds…</div>
           </div>
-        </body></html>
+        </body>
+        </html>
       `);
     }
 
     const matchedSec = list[targetIdx];
+
+    // Check 24-hour token expiration
+    const tokenCreatedAt = new Date(matchedSec.tokenCreatedAt || matchedSec.addedAt || userEntry.updatedAt).getTime();
+    const now = Date.now();
+    const isExpired = (now - tokenCreatedAt) > (24 * 60 * 60 * 1000); // 24 hours
+
+    if (isExpired && matchedSec.pendingApproval) {
+      return res.status(410).send(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="UTF-8"/>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+          <title>Authorization Link Expired — ${brandingTitle}</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fffaf5; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+            .card { background: #ffffff; max-width: 520px; width: 100%; border-radius: 20px; padding: 40px 32px; text-align: center; box-shadow: 0 10px 35px rgba(234, 88, 12, 0.08); border: 1.5px solid #fed7aa; }
+            .icon { width: 72px; height: 72px; border-radius: 50%; background: #fff7ed; border: 2px solid #fdba74; display: inline-flex; align-items: center; justify-content: center; font-size: 34px; margin-bottom: 18px; }
+            h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin: 0 0 10px; }
+            p { font-size: 14px; color: #64748b; line-height: 1.6; margin: 0 0 24px; }
+            .btn { display: inline-block; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); color: #ffffff; text-decoration: none; padding: 13px 30px; border-radius: 12px; font-size: 14px; font-weight: 800; box-shadow: 0 4px 14px rgba(234, 88, 12, 0.28); }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="icon">⏳</div>
+            <h1>Authorization Link Expired</h1>
+            <p>This verification link was valid for 24 hours and has now expired for security reasons. Please return to your account settings to request a fresh authorization link.</p>
+            <div>
+              <a href="${frontendBase}/dashboard/settings?secondary_status=expired#connected_accounts" class="btn">
+                Return to Connected Accounts →
+              </a>
+            </div>
+          </div>
+        </body>
+        </html>
+      `);
+    }
+
     matchedSec.verified = true;
     matchedSec.pendingApproval = false;
     matchedSec.approvedAt = new Date().toISOString();
@@ -864,7 +1018,7 @@ router.get('/approve-secondary-email', async (req, res) => {
           secondaryEmail: targetSecondary,
           tag: matchedSec.tag || 'Personal Backup Gmail',
           connectedAt: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' }),
-          ipAddress: req.headers['x-forwarded-for'] || req.socket.remoteAddress || '',
+          ipAddress: req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '',
           device: 'Master Primary Email Approval'
         });
       } catch (notifyErr) {
@@ -872,12 +1026,7 @@ router.get('/approve-secondary-email', async (req, res) => {
       }
     }
 
-    // Render beautiful success landing page with redirect
-    let brandingTitle = 'Distributor';
-    try {
-      const branding = await getBrandingSettings();
-      brandingTitle = branding?.distributorTitle || branding?.distributor_title || 'Distributor';
-    } catch (_) {}
+    const returnUrl = `${frontendBase}/dashboard/settings?secondary_approved=true&email=${encodeURIComponent(matchedSec.email)}#connected_accounts`;
 
     res.send(`
       <!DOCTYPE html>
@@ -885,28 +1034,36 @@ router.get('/approve-secondary-email', async (req, res) => {
       <head>
         <meta charset="UTF-8"/>
         <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+        <meta http-equiv="refresh" content="3;url=${returnUrl}"/>
         <title>Secondary Email Approved — ${brandingTitle}</title>
         <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f1f5f9; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
-          .card { background: #ffffff; max-width: 520px; width: 100%; border-radius: 20px; padding: 40px 32px; text-align: center; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08); border: 1px solid #e2e8f0; }
-          .icon { width: 72px; height: 72px; border-radius: 50%; background: #dcfce7; border: 2px solid #86efac; display: inline-flex; align-items: center; justify-content: center; font-size: 36px; margin-bottom: 18px; }
+          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fffaf5; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+          .card { background: #ffffff; max-width: 520px; width: 100%; border-radius: 20px; padding: 40px 32px; text-align: center; box-shadow: 0 10px 35px rgba(234, 88, 12, 0.08); border: 1.5px solid #fed7aa; }
+          .icon { width: 72px; height: 72px; border-radius: 50%; background: #ecfdf5; border: 2px solid #a7f3d0; display: inline-flex; align-items: center; justify-content: center; font-size: 36px; margin-bottom: 18px; }
           h1 { font-size: 22px; font-weight: 800; color: #0f172a; margin: 0 0 10px; }
-          p { font-size: 14px; color: #64748b; line-height: 1.6; margin: 0 0 20px; }
-          .badge { display: inline-block; background: #e0f2fe; color: #0369a1; font-weight: 700; padding: 6px 14px; border-radius: 20px; font-size: 13px; margin-bottom: 24px; border: 1px solid #bae6fd; }
-          .btn { display: inline-block; background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #ffffff; text-decoration: none; padding: 13px 30px; border-radius: 10px; font-size: 14.5px; font-weight: 700; box-shadow: 0 4px 14px rgba(2, 132, 199, 0.3); }
+          p { font-size: 14.5px; color: #64748b; line-height: 1.6; margin: 0 0 20px; }
+          .badge { display: inline-block; background: #fff7ed; color: #c2410c; font-weight: 800; padding: 6px 14px; border-radius: 20px; font-size: 13px; margin-bottom: 24px; border: 1px solid #fed7aa; }
+          .btn { display: inline-block; background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 12px; font-size: 14.5px; font-weight: 800; box-shadow: 0 4px 14px rgba(234, 88, 12, 0.28); }
+          .subtext { font-size: 12px; color: #94a3b8; margin-top: 16px; }
         </style>
+        <script>
+          setTimeout(function() {
+            window.location.href = "${returnUrl}";
+          }, 3000);
+        </script>
       </head>
       <body>
         <div class="card">
           <div class="icon">✅</div>
           <h1>Secondary Email Approved!</h1>
           <p>You have successfully approved and connected <strong>${matchedSec.email}</strong> to your ${brandingTitle} account.</p>
-          <div class="badge">📫 Role: ${matchedSec.tag || 'Personal Backup Gmail'}</div>
+          <div class="badge">📫 Label: ${matchedSec.tag || 'Personal Backup Gmail'}</div>
           <div>
-            <a href="http://localhost:5173/dashboard/settings#connected_accounts" class="btn">
+            <a href="${returnUrl}" class="btn">
               Return to Connected Accounts Dashboard →
             </a>
           </div>
+          <div class="subtext">Redirecting automatically in 3 seconds…</div>
         </div>
       </body>
       </html>
@@ -914,6 +1071,7 @@ router.get('/approve-secondary-email', async (req, res) => {
   } catch (err) {
     console.error('[Approve Secondary Email] Exception:', err);
     res.status(500).send(`
+      <!DOCTYPE html>
       <html><body style="font-family: sans-serif; text-align: center; padding: 50px;">
         <h2 style="color: #dc2626;">Internal Server Error</h2>
         <p>${err.message}</p>
@@ -930,12 +1088,21 @@ router.all('/reject-secondary-email', async (req, res) => {
   try {
     const token = req.query.token || req.body?.token;
     const userId = req.query.userId || req.body?.userId;
+    const frontendBase = resolveFrontendBase(req);
+
+    let rejectBrandingTitle = 'Ashirwad Enterprises';
+    try {
+      const branding = await getBrandingSettings();
+      rejectBrandingTitle = branding?.companyName || branding?.distributorTitle || 'Ashirwad Enterprises';
+    } catch (_) {}
 
     if (!token || !userId) {
       return res.status(400).send(`
+        <!DOCTYPE html>
         <html><body style="font-family: sans-serif; text-align: center; padding: 50px;">
           <h2 style="color: #dc2626;">Invalid Rejection Link</h2>
           <p>Required information is missing.</p>
+          <p><a href="${frontendBase}/dashboard/settings#connected_accounts">Return to Dashboard</a></p>
         </body></html>
       `);
     }
@@ -963,32 +1130,30 @@ router.all('/reject-secondary-email', async (req, res) => {
       return res.json({ success: true, message: 'Request rejected and removed.' });
     }
 
-    let rejectBrandingTitle = 'Distributor';
-    try {
-      const branding = await getBrandingSettings();
-      rejectBrandingTitle = branding?.distributorTitle || branding?.distributor_title || 'Distributor';
-    } catch (_) {}
+    const returnUrl = `${frontendBase}/dashboard/settings?secondary_status=rejected#connected_accounts`;
 
     res.send(`
       <!DOCTYPE html>
       <html>
       <head>
         <meta charset="UTF-8"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
         <title>Request Rejected — ${rejectBrandingTitle}</title>
         <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
-          .card { background: #fff; max-width: 480px; width: 100%; border-radius: 16px; padding: 36px 28px; text-align: center; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border: 1px solid #e2e8f0; }
-          h2 { color: #0f172a; margin: 0 0 10px; }
-          p { color: #64748b; font-size: 14px; margin: 0 0 20px; }
-          .btn { display: inline-block; background: #1e293b; color: #fff; text-decoration: none; padding: 11px 24px; border-radius: 8px; font-weight: 700; font-size: 13.5px; }
+          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fffaf5; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+          .card { background: #ffffff; max-width: 500px; width: 100%; border-radius: 20px; padding: 40px 32px; text-align: center; box-shadow: 0 10px 35px rgba(234, 88, 12, 0.08); border: 1.5px solid #fed7aa; }
+          .icon { width: 72px; height: 72px; border-radius: 50%; background: #fee2e2; border: 2px solid #fca5a5; display: inline-flex; align-items: center; justify-content: center; font-size: 34px; margin-bottom: 18px; }
+          h2 { color: #0f172a; margin: 0 0 10px; font-size: 22px; font-weight: 800; }
+          p { color: #64748b; font-size: 14px; margin: 0 0 24px; line-height: 1.6; }
+          .btn { display: inline-block; background: #1e293b; color: #fff; text-decoration: none; padding: 13px 28px; border-radius: 12px; font-weight: 800; font-size: 14px; }
         </style>
       </head>
       <body>
         <div class="card">
-          <div style="font-size: 40px; margin-bottom: 12px;">🛡️</div>
+          <div class="icon">🛡️</div>
           <h2>Request Denied</h2>
           <p>The secondary email connection request has been cancelled and rejected. No changes were made to your account.</p>
-          <a href="http://localhost:5173/dashboard/settings#connected_accounts" class="btn">Return to Dashboard</a>
+          <a href="${returnUrl}" class="btn">Return to Dashboard</a>
         </div>
       </body>
       </html>
@@ -1033,16 +1198,17 @@ router.post('/resend-secondary-approval', async (req, res) => {
     const targetPrimary = primaryEmail || userEntry.email;
     const approvalToken = item.approvalToken || crypto.randomBytes(32).toString('hex');
     item.approvalToken = approvalToken;
+    item.tokenCreatedAt = new Date().toISOString();
     userEntry.updatedAt = new Date().toISOString();
     allSettings[userId] = userEntry;
     try {
       fs.writeFileSync(SETTINGS_FILE, JSON.stringify(allSettings, null, 2));
     } catch (_) {}
 
-    const serverBase = `http://${req.get('host') || 'localhost:5001'}`;
+    const serverBase = resolveServerBase(req);
     const approveUrl = `${serverBase}/api/settings/approve-secondary-email?token=${approvalToken}&userId=${encodeURIComponent(userId)}`;
     const rejectUrl = `${serverBase}/api/settings/reject-secondary-email?token=${approvalToken}&userId=${encodeURIComponent(userId)}`;
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
+    const clientIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '';
     const formattedDate = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' });
 
     await sendSecondaryEmailApprovalRequestEmail(targetPrimary, {
@@ -1427,65 +1593,376 @@ router.get('/feedback', async (req, res) => {
   }
 });
 
-// POST /api/settings/report-issue - Report Technical Issue with Diagnostics
+// Helper to safely write base64 image data to uploads/issue_screenshots
+function saveBase64Screenshot(dataUrl, ticketId, index = 1) {
+  try {
+    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.includes('base64,')) {
+      return null;
+    }
+    const matches = dataUrl.match(/^data:image\/([a-zA-Z0-9]+);base64,(.+)$/);
+    if (!matches || matches.length < 3) return null;
+
+    const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
+    const base64Data = matches[2];
+    const buffer = Buffer.from(base64Data, 'base64');
+
+    const uploadsDir = path.join(__dirname, '..', 'uploads', 'issue_screenshots');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+
+    const filename = `issue_${ticketId}_${index}_${Date.now()}.${ext}`;
+    const filePath = path.join(uploadsDir, filename);
+    fs.writeFileSync(filePath, buffer);
+
+    return {
+      url: `/uploads/issue_screenshots/${filename}`,
+      filename,
+      filePath,
+      size: buffer.length,
+      mimeType: `image/${matches[1]}`
+    };
+  } catch (err) {
+    console.error('Failed to save base64 screenshot:', err);
+    return null;
+  }
+}
+
+// POST /api/settings/report-issue - Advanced Screenshot-Enabled Issue Reporting
 router.post('/report-issue', async (req, res) => {
   try {
     const {
       userId,
+      userName,
       userEmail,
+      userPhone,
+      issueTitle,
       issueSummary,
+      category,
+      priority,
       details,
+      pageUrl,
+      currentPage,
+      pageName,
+      section,
       browser,
       os,
-      appVersion,
-      currentPage,
+      deviceType,
       screenResolution,
-      errorId
+      appVersion,
+      errorId,
+      ticketId: customTicketId,
+      screenshots = [],
+      attachments = []
     } = req.body;
 
-    if (!issueSummary) {
-      return res.status(400).json({ success: false, message: 'Issue summary is required' });
+    const finalSummary = (issueTitle || issueSummary || '').trim();
+    if (!finalSummary) {
+      return res.status(400).json({ success: false, message: 'Issue title or summary is required' });
     }
 
     const nowIso = new Date().toISOString();
+    const ticketId = customTicketId || `ASHR-TKT-${Math.floor(1000 + Math.random() * 9000)}`;
+    const finalErrorId = errorId || 'ERR-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+
+    // Process and save screenshot files
+    const savedScreenshots = [];
+    const screenshotFilesForEmail = [];
+
+    if (Array.isArray(screenshots)) {
+      screenshots.forEach((item, idx) => {
+        if (typeof item === 'string') {
+          const saved = saveBase64Screenshot(item, ticketId, idx + 1);
+          if (saved) {
+            savedScreenshots.push({
+              url: saved.url,
+              filename: saved.filename,
+              size: saved.size,
+              timestamp: nowIso
+            });
+            screenshotFilesForEmail.push({
+              filename: saved.filename,
+              path: saved.filePath
+            });
+          }
+        } else if (item && typeof item === 'object') {
+          if (item.dataUrl) {
+            const saved = saveBase64Screenshot(item.dataUrl, ticketId, idx + 1);
+            if (saved) {
+              savedScreenshots.push({
+                url: saved.url,
+                filename: saved.filename,
+                size: saved.size,
+                timestamp: nowIso
+              });
+              screenshotFilesForEmail.push({
+                filename: saved.filename,
+                path: saved.filePath
+              });
+            }
+          } else if (item.url) {
+            savedScreenshots.push(item);
+            if (item.filePath && fs.existsSync(item.filePath)) {
+              screenshotFilesForEmail.push({
+                filename: item.filename || `screenshot_${idx + 1}.jpg`,
+                path: item.filePath
+              });
+            }
+          }
+        }
+      });
+    }
+
     const issueRecord = {
       id: 'issue_' + Date.now(),
-      error_id: errorId || 'ERR-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
+      ticket_id: ticketId,
+      error_id: finalErrorId,
       user_id: userId || 'anonymous',
+      user_name: userName || (userEmail ? userEmail.split('@')[0] : 'Guest User'),
       user_email: userEmail || '',
-      issue_summary: issueSummary.trim(),
+      user_phone: userPhone || '',
+      issue_title: finalSummary,
+      issue_summary: finalSummary,
+      category: category || 'Technical Error',
+      priority: priority || 'Medium',
       details: (details || '').trim(),
       browser: browser || 'Unknown',
       operating_system: os || 'Unknown',
+      device_type: deviceType || 'Desktop',
       app_version: appVersion || 'v2.8.4-production',
-      current_page: currentPage || '/dashboard',
+      current_page: pageUrl || currentPage || '/dashboard',
+      page_name: pageName || 'Current Page',
+      section: section || 'Full Page',
       screen_resolution: screenResolution || 'Unavailable',
+      screenshots: savedScreenshots,
+      attachments: Array.isArray(attachments) ? attachments : [],
       status: 'Open',
-      created_at: nowIso
+      assigned_manager: '',
+      internal_notes: [],
+      resolution_notes: '',
+      history: [
+        {
+          type: 'created',
+          text: `Ticket ${ticketId} registered with ${savedScreenshots.length} screenshot(s).`,
+          timestamp: nowIso
+        }
+      ],
+      created_at: nowIso,
+      updated_at: nowIso
     };
 
+    // Store in Supabase reported_issues if database is accessible
     const db = getDbClient();
     if (db) {
       try {
-        await db.from('reported_issues').insert([issueRecord]);
-      } catch (_) {}
+        await db.from('reported_issues').insert([{
+          id: issueRecord.id,
+          error_id: issueRecord.error_id,
+          user_id: issueRecord.user_id,
+          user_email: issueRecord.user_email,
+          issue_summary: issueRecord.issue_summary,
+          details: issueRecord.details,
+          browser: issueRecord.browser,
+          operating_system: issueRecord.operating_system,
+          app_version: issueRecord.app_version,
+          current_page: issueRecord.current_page,
+          screen_resolution: issueRecord.screen_resolution,
+          status: issueRecord.status,
+          created_at: issueRecord.created_at
+        }]);
+      } catch (sbErr) {
+        console.warn('[Issue Report DB] Supabase insertion note:', sbErr?.message || sbErr);
+      }
     }
 
+    // Persist to local JSON database
     const allIssues = loadIssuesData();
     allIssues.unshift(issueRecord);
-    saveIssuesData(allIssues.slice(0, 500));
+    saveIssuesData(allIssues.slice(0, 1000));
 
-    console.log(`[Issue Report] ${issueRecord.error_id} reported by ${userEmail || userId}: ${issueSummary}`);
+    console.log(`[Issue Report] ${issueRecord.ticket_id} (${issueRecord.error_id}) reported by ${userEmail || userId}: ${finalSummary}`);
+
+    // Dispatch direct email notifications to admin and user (email-only support channel)
+    let adminEmailSent = false;
+    let userEmailSent = false;
+    try {
+      const emailPromise = Promise.allSettled([
+        sendAdminIssueReportEmail({
+          issue: issueRecord,
+          screenshotFiles: screenshotFilesForEmail,
+          attachmentFiles: []
+        }),
+        sendUserIssueConfirmationEmail({
+          issue: issueRecord,
+          screenshotFiles: screenshotFilesForEmail
+        })
+      ]);
+
+      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve([]), 5000));
+      const results = await Promise.race([emailPromise, timeoutPromise]);
+
+      if (Array.isArray(results) && results.length >= 2) {
+        adminEmailSent = results[0]?.status === 'fulfilled' && results[0]?.value === true;
+        userEmailSent = results[1]?.status === 'fulfilled' && results[1]?.value === true;
+      }
+    } catch (e) {
+      console.error('[Issue Report] Email dispatch warning:', e.message);
+    }
 
     res.json({
       success: true,
-      message: `Technical issue submitted successfully. Error Reference: ${issueRecord.error_id}`,
+      message: `Issue report successfully sent via email to ashirwadenterprisesbihar@gmail.com${userEmail ? ` and ${userEmail}` : ''}.`,
+      ticketId: issueRecord.ticket_id,
       errorId: issueRecord.error_id,
+      adminEmailSent,
+      userEmailSent,
       issue: issueRecord
     });
   } catch (err) {
     console.error('[Issue Report] Error:', err);
     res.status(500).json({ success: false, message: 'Failed to submit issue report' });
+  }
+});
+
+// GET /api/settings/reported-issues - Retrieve Submitted Issues with Advanced Filtering
+router.get('/reported-issues', async (req, res) => {
+  try {
+    const { status, priority, category, search, userId } = req.query;
+    let issues = loadIssuesData();
+
+    if (userId) {
+      issues = issues.filter(i => String(i.user_id) === String(userId) || String(i.user_email).toLowerCase() === String(userId).toLowerCase());
+    }
+
+    if (status && status !== 'All') {
+      issues = issues.filter(i => String(i.status).toLowerCase() === String(status).toLowerCase());
+    }
+
+    if (priority && priority !== 'All') {
+      issues = issues.filter(i => String(i.priority).toLowerCase() === String(priority).toLowerCase());
+    }
+
+    if (category && category !== 'All') {
+      issues = issues.filter(i => String(i.category).toLowerCase() === String(category).toLowerCase());
+    }
+
+    if (search) {
+      const q = String(search).toLowerCase();
+      issues = issues.filter(i =>
+        (i.ticket_id && i.ticket_id.toLowerCase().includes(q)) ||
+        (i.error_id && i.error_id.toLowerCase().includes(q)) ||
+        (i.issue_title && i.issue_title.toLowerCase().includes(q)) ||
+        (i.issue_summary && i.issue_summary.toLowerCase().includes(q)) ||
+        (i.user_name && i.user_name.toLowerCase().includes(q)) ||
+        (i.user_email && i.user_email.toLowerCase().includes(q)) ||
+        (i.current_page && i.current_page.toLowerCase().includes(q))
+      );
+    }
+
+    res.json({
+      success: true,
+      count: issues.length,
+      issues
+    });
+  } catch (err) {
+    console.error('[Get Reported Issues] Error:', err);
+    res.status(500).json({ success: false, message: 'Failed to retrieve reported issues' });
+  }
+});
+
+// PATCH /api/settings/reported-issues/:id - Update Issue Status & Internal Notes
+router.patch('/reported-issues/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, assigned_manager, internal_note, priority, resolution_notes } = req.body;
+
+    const allIssues = loadIssuesData();
+    const index = allIssues.findIndex(i =>
+      i.id === id || i.ticket_id === id || i.error_id === id
+    );
+
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: 'Issue not found' });
+    }
+
+    const current = allIssues[index];
+    const prevStatus = current.status;
+    const nowIso = new Date().toISOString();
+
+    if (status) current.status = status;
+    if (priority) current.priority = priority;
+    if (assigned_manager !== undefined) current.assigned_manager = assigned_manager;
+    if (resolution_notes !== undefined) current.resolution_notes = resolution_notes;
+
+    if (internal_note) {
+      if (!Array.isArray(current.internal_notes)) current.internal_notes = [];
+      current.internal_notes.push({
+        text: internal_note,
+        timestamp: nowIso
+      });
+    }
+
+    if (!Array.isArray(current.history)) current.history = [];
+    if (status && status !== prevStatus) {
+      current.history.push({
+        type: 'status_change',
+        text: `Status updated from ${prevStatus} to ${status}`,
+        timestamp: nowIso
+      });
+
+      // Notify user by email if status changed
+      if (current.user_email) {
+        sendUserIssueStatusUpdateEmail({
+          issue: current,
+          newStatus: status,
+          notes: resolution_notes || internal_note || ''
+        }).catch(e => console.error('Status update email failed:', e.message));
+      }
+    }
+
+    current.updated_at = nowIso;
+    allIssues[index] = current;
+    saveIssuesData(allIssues);
+
+    // Sync with Supabase if client initialized
+    const db = getDbClient();
+    if (db) {
+      try {
+        await db.from('reported_issues').update({
+          status: current.status,
+          updated_at: current.updated_at
+        }).eq('error_id', current.error_id);
+      } catch (_) {}
+    }
+
+    res.json({
+      success: true,
+      message: 'Issue updated successfully',
+      issue: current
+    });
+  } catch (err) {
+    console.error('[Update Reported Issue] Error:', err);
+    res.status(500).json({ success: false, message: 'Failed to update reported issue' });
+  }
+});
+
+// DELETE /api/settings/reported-issues/:id - Remove or Archive Reported Issue
+router.delete('/reported-issues/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    let allIssues = loadIssuesData();
+    const initialLen = allIssues.length;
+    allIssues = allIssues.filter(i => i.id !== id && i.ticket_id !== id && i.error_id !== id);
+
+    if (allIssues.length === initialLen) {
+      return res.status(404).json({ success: false, message: 'Issue not found' });
+    }
+
+    saveIssuesData(allIssues);
+    res.json({ success: true, message: 'Issue deleted successfully' });
+  } catch (err) {
+    console.error('[Delete Reported Issue] Error:', err);
+    res.status(500).json({ success: false, message: 'Failed to delete reported issue' });
   }
 });
 

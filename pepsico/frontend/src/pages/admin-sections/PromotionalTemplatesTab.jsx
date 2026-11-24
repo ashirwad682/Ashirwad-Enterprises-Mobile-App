@@ -8,6 +8,21 @@ const API_BASE = import.meta.env.VITE_API_BASE
   ? import.meta.env.VITE_API_BASE.replace(/\/$/, '')
   : (import.meta.env.PROD ? '' : 'http://localhost:5001');
 
+// Bulletproof helper to parse API JSON responses without throwing Unexpected token '<'
+async function parseJsonResponse(res, defaultError = 'Request failed') {
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch (_) {
+    if (!res.ok) {
+      throw new Error(`Server returned HTTP ${res.status} (${res.statusText || 'Error'})`);
+    }
+    throw new Error('Server returned an invalid non-JSON response');
+  }
+  return json;
+}
+
 const STARTER_TEMPLATES = [
   {
     name: 'Diwali Festive Dhamaka',
@@ -184,9 +199,11 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
       const res = await fetch(`${API_BASE}/api/admin/promotions?status=${statusFilter}&search=${encodeURIComponent(searchQuery)}`, {
         headers: authHeader
       });
-      if (res.ok) {
-        const json = await res.json();
-        setTemplates(json.data || []);
+      const json = await parseJsonResponse(res);
+      if (json?.data && Array.isArray(json.data)) {
+        setTemplates(json.data);
+      } else {
+        setTemplates([]);
       }
     } catch (err) {
       console.error('[Promotions] Fetch failed:', err);
@@ -245,9 +262,9 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
     try {
       const res = await fetch(`${API_BASE}/api/admin/promotions/${template.id}`, { headers: authHeader });
       if (res.ok) {
-        const json = await res.json();
-        setVersions(json.versions || []);
-        setAuditLogs(json.auditLogs || []);
+        const json = await parseJsonResponse(res);
+        setVersions(json?.versions || []);
+        setAuditLogs(json?.auditLogs || []);
       }
     } catch (_) {}
   };
@@ -279,9 +296,9 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
         })
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success || !data.template) {
-        throw new Error(data.error || 'Failed to generate promotional template with AI');
+      const data = await parseJsonResponse(res, 'Failed to generate promotional template with AI');
+      if (!res.ok || !data?.success || !data?.template) {
+        throw new Error(data?.error || 'Failed to generate promotional template with AI');
       }
 
       const t = data.template;
@@ -334,19 +351,19 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
         body: JSON.stringify(payload)
       });
 
-      const json = await res.json();
-      if (json.success) {
+      const json = await parseJsonResponse(res);
+      if (json?.success) {
         toast.success(json.message || 'Draft saved successfully');
         if (!editingId && json.data?.id) {
           setEditingId(json.data.id);
         }
         fetchTemplates();
       } else {
-        toast.error(json.error || 'Failed to save draft');
+        toast.error(json?.error || 'Failed to save draft');
       }
     } catch (err) {
       console.error(err);
-      toast.error('Network error saving draft');
+      toast.error(err.message || 'Network error saving draft');
     } finally {
       setSaving(false);
     }
@@ -383,8 +400,8 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
           headers: authHeader,
           body: JSON.stringify(savePayload)
         });
-        const createJson = await createRes.json();
-        if (!createJson.success) throw new Error(createJson.error || 'Failed to initialize promotion');
+        const createJson = await parseJsonResponse(createRes);
+        if (!createJson?.success) throw new Error(createJson?.error || 'Failed to initialize promotion');
         targetId = createJson.data.id;
         setEditingId(targetId);
       } else {
@@ -400,9 +417,9 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
         method: 'POST',
         headers: authHeader
       });
-      const pubJson = await pubRes.json();
+      const pubJson = await parseJsonResponse(pubRes);
 
-      if (pubJson.success) {
+      if (pubJson?.success) {
         toast.success('Promotion Published Successfully! 🎉');
         fetchTemplates();
         const fullUrl = `${window.location.origin}${pubJson.public_url}`;
@@ -414,7 +431,7 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
           relative_url: pubJson.public_url
         });
       } else {
-        toast.error(pubJson.error || 'Failed to publish promotion');
+        toast.error(pubJson?.error || 'Failed to publish promotion');
       }
     } catch (err) {
       console.error(err);
@@ -431,12 +448,12 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
         method: 'POST',
         headers: authHeader
       });
-      const json = await res.json();
-      if (json.success) {
+      const json = await parseJsonResponse(res);
+      if (json?.success) {
         toast.success('Promotion unpublished');
         fetchTemplates();
       } else {
-        toast.error(json.error || 'Failed to unpublish');
+        toast.error(json?.error || 'Failed to unpublish');
       }
     } catch (_) {
       toast.error('Network error unpublishing');
@@ -450,12 +467,12 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
         method: 'POST',
         headers: authHeader
       });
-      const json = await res.json();
-      if (json.success) {
+      const json = await parseJsonResponse(res);
+      if (json?.success) {
         toast.success('Promotion duplicated as Draft');
         fetchTemplates();
       } else {
-        toast.error(json.error || 'Failed to duplicate');
+        toast.error(json?.error || 'Failed to duplicate');
       }
     } catch (_) {
       toast.error('Network error duplicating');
@@ -470,12 +487,12 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
         method: 'POST',
         headers: authHeader
       });
-      const json = await res.json();
-      if (json.success) {
+      const json = await parseJsonResponse(res);
+      if (json?.success) {
         toast.success('Promotion archived');
         fetchTemplates();
       } else {
-        toast.error(json.error || 'Failed to archive');
+        toast.error(json?.error || 'Failed to archive');
       }
     } catch (_) {
       toast.error('Network error archiving');
@@ -848,7 +865,10 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <button
                 type="button"
-                onClick={() => setViewMode('list')}
+                onClick={() => {
+                  setViewMode('list');
+                  fetchTemplates();
+                }}
                 style={{ background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 10, padding: '7px 12px', fontSize: 13, fontWeight: 700, color: '#334155', cursor: 'pointer' }}
               >
                 ← Back to Templates
@@ -1314,13 +1334,26 @@ export default function PromotionalTemplatesTab({ onNavigateToNotifications = nu
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setPublishedModalData(null)}
-                style={{ background: 'none', border: 'none', color: '#64748b', fontSize: 13, fontWeight: 700, cursor: 'pointer', marginTop: 6 }}
-              >
-                Close and return to builder
-              </button>
+              <div style={{ display: 'flex', gap: 10, marginTop: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPublishedModalData(null);
+                    setViewMode('list');
+                    fetchTemplates();
+                  }}
+                  style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: 10, color: '#0f172a', fontSize: 13, fontWeight: 700, padding: '9px 16px', cursor: 'pointer' }}
+                >
+                  View in Templates List
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPublishedModalData(null)}
+                  style={{ background: 'none', border: 'none', color: '#64748b', fontSize: 13, fontWeight: 700, cursor: 'pointer', padding: '9px 12px' }}
+                >
+                  Continue Editing
+                </button>
+              </div>
             </motion.div>
           </div>
         )}

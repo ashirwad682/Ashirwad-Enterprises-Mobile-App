@@ -40,9 +40,9 @@ const LOCAL_API_BASE = 'http://localhost:5001'
 function getApiBaseCandidates() {
   const isLocal = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname)
   if (isLocal) {
-    return [...new Set([LOCAL_API_BASE, API_BASE, ''])]
+    return [LOCAL_API_BASE, '']
   }
-  return [API_BASE, '']
+  return API_BASE ? [API_BASE] : ['']
 }
 
 export function BrandingProvider({ children }) {
@@ -71,10 +71,13 @@ export function BrandingProvider({ children }) {
 
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const isFetchingRef = React.useRef(false)
 
-  // Fetch dynamic branding from backend API / Supabase
+  // Fetch dynamic branding from backend API / Supabase without blocking critical path
   const refreshBranding = useCallback(async () => {
-    setLoading(true)
+    if (isFetchingRef.current) return
+    isFetchingRef.current = true
+
     let fetched = false
 
     // 1. Try Supabase direct query for instant synchronization
@@ -88,12 +91,12 @@ export function BrandingProvider({ children }) {
         const profileRow = data.find((r) => r.key === 'admin_profile')
         const titleRow = data.find((r) => r.key === 'distributor_title')
 
-        let nextTitle = distributorTitle
+        let nextTitle = null
         if (titleRow?.value) {
           const raw = typeof titleRow.value === 'string' ? titleRow.value : (titleRow.value.title || titleRow.value)
-          nextTitle = cleanTerm(raw, distributorTitle)
+          nextTitle = cleanTerm(raw)
         } else if (profileRow?.value?.distributor_title) {
-          nextTitle = cleanTerm(profileRow.value.distributor_title, distributorTitle)
+          nextTitle = cleanTerm(profileRow.value.distributor_title)
         }
 
         if (nextTitle && nextTitle.trim()) {
@@ -118,7 +121,7 @@ export function BrandingProvider({ children }) {
       for (const base of candidates) {
         try {
           const url = `${base}/api/settings/branding`
-          const res = await fetch(url, { headers: { 'Accept': 'application/json' } })
+          const res = await fetch(url, { headers: { 'Accept': 'application/json' }, silent: true })
           if (res.ok) {
             const data = await res.json()
             if (data?.distributor_title) {
@@ -137,13 +140,22 @@ export function BrandingProvider({ children }) {
     }
 
     setLoading(false)
-  }, [distributorTitle])
+    isFetchingRef.current = false
+  }, [])
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.title = 'Ashirwad Enterprises';
     }
-    refreshBranding()
+    // Defer branding revalidation off the critical navigation path to avoid latency spikes during initial paint
+    let idleHandle = null
+    let timer = null
+    const hasCachedBrand = Boolean(localStorage.getItem(STORAGE_TITLE_KEY))
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      idleHandle = window.requestIdleCallback(() => refreshBranding(), { timeout: hasCachedBrand ? 8000 : 3000 })
+    } else {
+      timer = setTimeout(() => refreshBranding(), hasCachedBrand ? 4000 : 1500)
+    }
 
     // Listen to cross-tab updates or custom event dispatches
     const handleStorage = (e) => {
@@ -198,6 +210,10 @@ export function BrandingProvider({ children }) {
     } catch (_) {}
 
     return () => {
+      if (idleHandle && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        window.cancelIdleCallback(idleHandle)
+      }
+      if (timer) clearTimeout(timer)
       window.removeEventListener('storage', handleStorage)
       window.removeEventListener('branding-updated', handleCustomSync)
       if (settingsChannel) {

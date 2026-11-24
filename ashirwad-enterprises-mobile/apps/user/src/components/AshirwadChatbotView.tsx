@@ -168,6 +168,7 @@ export interface ChatMessage {
   isInvoiceQuery?: boolean;
   isCartSummary?: boolean;
   feedbackGiven?: 'helpful' | 'unhelpful';
+  showQrCard?: boolean;
 }
 
 interface AshirwadChatbotViewProps {
@@ -223,12 +224,19 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
     sender: 'bot',
     text: `Welcome to **Ashirwad Enterprises** wholesale portal.\nI'm your **AI Wholesale Concierge**.\n\nI am here to provide you with complete solutions regarding our wholesale inventory, volume pricing, order tracking, and support.\n\n**How can I help you today?**`,
     time: 'Just now',
-    followUps: [
-      'What slab discounts are available for wholesale bulk orders?',
-      'Where is my latest order and who is delivering?',
-      'What are the VIP Partner membership perks?',
-      'How do I change my password in Settings?',
-    ],
+    followUps: isVip
+      ? [
+          'What slab discounts are available for wholesale bulk orders?',
+          'Where is my latest order and who is delivering?',
+          'Show my VIP QR Pass',
+          'How many free express deliveries do I have left?',
+        ]
+      : [
+          'What slab discounts are available for wholesale bulk orders?',
+          'Where is my latest order and who is delivering?',
+          'What are the VIP Partner membership perks?',
+          'How do I change my password in Settings?',
+        ],
   });
 
   // Initialize messages from in-memory cache if available (instant restore on modal re-open)
@@ -455,6 +463,15 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
         }
       }
 
+      // Check if user specifically requested to view / show the VIP QR code, pass, or certificate
+      const isShowQrExplicit = (() => {
+        const q = textToSend.toLowerCase().trim();
+        if (/\b(qr|q\.r)\b/i.test(q)) return true;
+        if (/(show|view|open|display|see|where\s*is|scan|get|give)\s*(my|the|this)?\s*(vip|membership)?\s*(pass|card|certificate|accreditation)/i.test(q)) return true;
+        if (/^(my\s*)?(vip\s*pass|membership\s*pass|digital\s*accreditation|qr\s*code|my\s*qr|show\s*qr|show\s*this\s*qr)$/i.test(q)) return true;
+        return false;
+      })();
+
       const botMsg: ChatMessage = {
         id: (Date.now() + 1).toString(),
         sender: 'bot',
@@ -480,6 +497,7 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
         isProfileQuery: response.isProfileQuery,
         isInvoiceQuery: response.isInvoiceQuery,
         isCartSummary: response.isCartSummary,
+        showQrCard: isShowQrExplicit || Boolean(response.isQrQuery) || /here\s*is\s*your\s*(qr|pass)|scan\s*this\s*qr/i.test(response.reply || response.message || ''),
       };
 
       setMessages((prev) => [...prev, botMsg]);
@@ -515,12 +533,19 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
               sender: 'bot',
               text: `🧹 **Chat conversation cleared!**\n\nWelcome to **Ashirwad Enterprises** wholesale portal. How can I assist you with inventory, bulk volume slabs, order tracking, or policies today?`,
               time: 'Just now',
-              followUps: [
-                'What slab discounts are available for wholesale bulk orders?',
-                'Where is my latest order and who is delivering?',
-                'What are the VIP Partner membership perks?',
-                'How do I change my password in Settings?',
-              ],
+              followUps: isVip
+                ? [
+                    'What slab discounts are available for wholesale bulk orders?',
+                    'Where is my latest order and who is delivering?',
+                    'Show my VIP QR Pass',
+                    'How many free express deliveries do I have left?',
+                  ]
+                : [
+                    'What slab discounts are available for wholesale bulk orders?',
+                    'Where is my latest order and who is delivering?',
+                    'What are the VIP Partner membership perks?',
+                    'How do I change my password in Settings?',
+                  ],
             };
             globalChatMemoryStore[userKey] = [freshWelcome];
             setMessages([freshWelcome]);
@@ -1240,8 +1265,9 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
                 )}
 
                 {/* 4. VIP Partner Pass / Upgrade Card */}
-                {Boolean(m.isPremiumQuery || m.premiumData) && (
-                  m.isCurrentlyPremium ? (
+                {m.isCurrentlyPremium ? (
+                  // ONLY show the QR card if the user asked to show this QR / pass (do not show with every solution)
+                  Boolean(m.showQrCard && m.premiumData?.qrImageSrc) && (
                     <View style={styles.vipPartnerCard}>
                       <View style={styles.vipHeaderRow}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1298,7 +1324,10 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
                         <Text style={styles.vipOpenPortalBtnText}>🏆 Open VIP Portal ➔</Text>
                       </TouchableOpacity>
                     </View>
-                  ) : (
+                  )
+                ) : (
+                  // For standard non-premium users, ONLY show upgrade card if they asked about premium / upgrading
+                  Boolean(m.isPremiumQuery && !m.isPremiumCancellationQuery) && (
                     <View style={styles.vipUpgradeCard}>
                       <View style={styles.upgradeHeaderRow}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1549,6 +1578,42 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
               },
             ]}
           />
+
+          {/* AI Voice Assistant / Real-time Dictation Button */}
+          <TouchableOpacity
+            onPress={() => {
+              if (isCustomerPremium(user)) {
+                Alert.alert(
+                  '🎙️ VIP AI Voice Assistant',
+                  'AI Voice Assistant is active with VIP priority routing! You can speak your query or tap any suggested question below.',
+                  [
+                    { text: 'Check Slabs with Voice', onPress: () => handleSend("What are the wholesale volume slabs for Pepsi 600ml and Lay's?") },
+                    { text: 'Track Fleet Delivery', onPress: () => handleSend('What is the live dispatch and delivery status of my latest order?') },
+                    { text: 'OK' },
+                  ]
+                );
+              } else {
+                Alert.alert(
+                  '🎙️ AI Voice Dictation',
+                  'Real-time voice dictation mode ready. Upgrade to B2B VIP Annual Partner to unlock full human voice conversational synthesis.',
+                  [
+                    { text: 'Dictate Order Query', onPress: () => handleSend("Show me today's wholesale promotions and crate discounts.") },
+                    { text: 'Cancel', style: 'cancel' },
+                  ]
+                );
+              }
+            }}
+            style={[
+              styles.voiceIconButton,
+              {
+                backgroundColor: isCustomerPremium(user) ? '#f59e0b' : isDark ? '#334155' : '#f1f5f9',
+                borderColor: isCustomerPremium(user) ? '#d97706' : isDark ? '#475569' : '#cbd5e1',
+              },
+            ]}
+            activeOpacity={0.75}
+          >
+            <Text style={{ fontSize: 16 }}>🎙️</Text>
+          </TouchableOpacity>
 
           <TouchableOpacity
             onPress={() => handleSend()}
@@ -2609,6 +2674,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 16,
     fontSize: 13,
+  },
+  voiceIconButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 6,
   },
   sendIconButton: {
     width: 42,

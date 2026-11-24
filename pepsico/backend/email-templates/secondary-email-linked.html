@@ -1,305 +1,162 @@
-<!DOCTYPE html>
-<html lang="en">
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Secondary Gmail Linked - Security Notice</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background-color: #f1f5f9;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      color: #334155;
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
-    }
-    .wrapper {
-      max-width: 600px;
-      margin: 32px auto;
-      background: #ffffff;
-      border-radius: 20px;
-      overflow: hidden;
-      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
-      border: 1px solid #e2e8f0;
-    }
-    .header {
-      background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #0369a1 100%);
-      padding: 40px 32px 36px;
-      text-align: center;
-      position: relative;
-    }
-    .header-badge {
-      display: inline-block;
-      background: rgba(14, 165, 233, 0.2);
-      border: 1px solid rgba(56, 189, 248, 0.4);
-      color: #7dd3fc;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      padding: 5px 14px;
-      border-radius: 9999px;
-      margin-bottom: 16px;
-    }
-    .header-icon {
-      width: 64px;
-      height: 64px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.1);
-      border: 2px solid rgba(255, 255, 255, 0.25);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 30px;
-      margin-bottom: 14px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
-    }
-    .header h1 {
-      color: #ffffff;
-      font-size: 22px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      margin-bottom: 6px;
-    }
-    .header p {
-      color: #94a3b8;
-      font-size: 13.5px;
-      max-width: 440px;
-      margin: 0 auto;
-    }
-    .body-content {
-      padding: 32px 32px 28px;
-    }
-    .greeting {
-      font-size: 16px;
-      font-weight: 700;
-      color: #0f172a;
-      margin-bottom: 12px;
-    }
-    .lead-text {
-      font-size: 14px;
-      color: #475569;
-      margin-bottom: 22px;
-      line-height: 1.6;
-    }
-    .details-card {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 14px;
-      padding: 20px;
-      margin-bottom: 24px;
-    }
-    .details-card-title {
-      font-size: 12px;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: #0369a1;
-      margin-bottom: 14px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .detail-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 9px 0;
-      border-bottom: 1px solid #e2e8f0;
-      font-size: 13px;
-    }
-    .detail-row:last-child {
-      border-bottom: none;
-      padding-bottom: 0;
-    }
-    .detail-label {
-      color: #64748b;
-      font-weight: 600;
-    }
-    .detail-value {
-      color: #0f172a;
-      font-weight: 700;
-      text-align: right;
-    }
-    .badge-primary {
-      background: #dcfce7;
-      color: #15803d;
-      border: 1px solid #86efac;
-      padding: 2px 8px;
-      border-radius: 12px;
-      font-size: 11px;
-      font-weight: 800;
-    }
-    .badge-secondary {
-      background: #e0f2fe;
-      color: #0369a1;
-      border: 1px solid #bae6fd;
-      padding: 2px 8px;
-      border-radius: 12px;
-      font-size: 11px;
-      font-weight: 800;
-    }
-    .info-box {
-      background: #f0f9ff;
-      border: 1.5px solid #bae6fd;
-      border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 24px;
-    }
-    .info-box-title {
-      font-size: 13.5px;
-      font-weight: 800;
-      color: #0369a1;
-      margin-bottom: 6px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .info-box-text {
-      font-size: 12.5px;
-      color: #0c4a6e;
-      line-height: 1.5;
-    }
-    .security-notice {
-      background: #fffbeb;
-      border: 1.5px solid #fde68a;
-      border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 24px;
-    }
-    .security-notice-title {
-      font-size: 13.5px;
-      font-weight: 800;
-      color: #92400e;
-      margin-bottom: 6px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .security-notice-text {
-      font-size: 12.5px;
-      color: #78350f;
-      line-height: 1.5;
-    }
-    .cta-container {
-      text-align: center;
-      margin: 28px 0 16px;
-    }
-    .btn-action {
-      display: inline-block;
-      background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-      color: #ffffff !important;
-      text-decoration: none;
-      font-size: 14px;
-      font-weight: 700;
-      padding: 12px 28px;
-      border-radius: 10px;
-      box-shadow: 0 4px 14px rgba(2, 132, 199, 0.3);
-    }
-    .footer {
-      background: #f8fafc;
-      border-top: 1px solid #e2e8f0;
-      padding: 24px 32px;
-      text-align: center;
-      font-size: 12px;
-      color: #94a3b8;
-      line-height: 1.6;
-    }
-    .footer a {
-      color: #0284c7;
-      text-decoration: none;
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
+  <title>Security Alert: Secondary Email Connected — Ashirwad Enterprises</title>
+  <style type="text/css">
+    body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }
+    body { height: 100% !important; margin: 0 !important; padding: 0 !important; width: 100% !important; }
+    @media only screen and (max-width: 600px) {
+      .email-container { width: 100% !important; max-width: 100% !important; border-radius: 0 !important; }
+      .mobile-padding { padding-left: 20px !important; padding-right: 20px !important; }
     }
   </style>
 </head>
-<body>
-  <div class="wrapper">
-    <!-- Header -->
-    <div class="header">
-      <div class="header-badge">Security & Identity Update</div>
-      <div class="header-icon">🛡️</div>
-      <h1>Secondary Email Linked Successfully</h1>
-      <p>A verified secondary Gmail address has been connected to your {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}} account.</p>
-    </div>
+<body style="margin: 0; padding: 0; background-color: #fdfbf7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fdfbf7; width: 100%; margin: 0; padding: 40px 10px;">
+    <tr>
+      <td align="center">
+        <!--[if (gte mso 9)|(IE)]>
+        <table align="center" border="0" cellspacing="0" cellpadding="0" width="600">
+        <tr>
+        <td align="center" valign="top" width="600">
+        <![endif]-->
+        <table role="presentation" class="email-container" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 580px; width: 100%; margin: 0 auto; background-color: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(180, 83, 9, 0.08); border: 1px solid #ebd2aa;">
+          
+          <!-- BRAND HEADER -->
+          <tr>
+            <td style="background: linear-gradient(135deg, #ff671f 0%, #ea580c 50%, #c2410c 100%); padding: 36px 30px 30px; text-align: center;">
+              <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto 12px auto;">
+                <tr>
+                  <td style="background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 99px; padding: 4px 14px; font-size: 11px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: #ffffff;">
+                    🛡️ ACCOUNT SECURITY ALERT
+                  </td>
+                </tr>
+              </table>
+              <div style="font-size: 24px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; margin: 0; line-height: 1.2; text-transform: uppercase;">
+                {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}
+              </div>
+              <div style="font-size: 12px; font-weight: 700; color: #fef08a; letter-spacing: 2px; text-transform: uppercase; margin-top: 6px;">
+                {{#if authorizedTitle}}{{authorizedTitle}}{{else}}Authorized Distribution Partner{{/if}}
+              </div>
+            </td>
+          </tr>
+          <!-- SAFFRON ACCENT STRIP -->
+          <tr>
+            <td style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 50%, #ea580c 100%); font-size: 0; line-height: 0;">&nbsp;</td>
+          </tr>
 
-    <!-- Body -->
-    <div class="body-content">
-      <div class="greeting">Hello, {{userName}}</div>
-      <p class="lead-text">
-        This is an official security confirmation from <strong>{{companyName}}</strong>. A new secondary email has been successfully verified via OTP and connected to your distributor profile.
-      </p>
+          <!-- BODY -->
+          <tr>
+            <td class="mobile-padding" style="padding: 38px 36px 32px; text-align: left;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td>
+                    <div style="display: inline-block; width: 44px; height: 44px; line-height: 44px; border-radius: 12px; background: #fff7ed; border: 1px solid #ffedd5; text-align: center; font-size: 22px; margin-bottom: 16px;">
+                      🛡️
+                    </div>
+                    <h1 style="color: #0f172a; margin: 0 0 8px 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em;">
+                      Secondary Backup Email Linked
+                    </h1>
+                    <p style="color: #475569; font-size: 15px; line-height: 1.6; margin: 0 0 24px 0;">
+                      Hello <strong>{{userName}}</strong>, this security notification confirms that a secondary backup email address was connected to your wholesale account.
+                    </p>
 
-      <!-- Account & Email Details Table -->
-      <div class="details-card">
-        <div class="details-card-title">📋 Connected Email Details</div>
-        
-        <div class="detail-row">
-          <span class="detail-label">Primary Account Email:</span>
-          <span class="detail-value">
-            {{primaryEmail}} <span class="badge-primary">PRIMARY</span>
-          </span>
-        </div>
+                    <!-- DETAILS CARD -->
+                    <div style="background: #faf8f5; border: 1px solid #ebd2aa; border-radius: 14px; padding: 20px; margin: 0 0 24px 0;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Primary Email:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-family: 'Courier New', Courier, monospace; font-weight: 700;">{{primaryEmail}}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Linked Backup Email:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 13px; color: #ea580c; font-family: 'Courier New', Courier, monospace; font-weight: 800;">{{secondaryEmail}}</td>
+                        </tr>
+                        {{#if tag}}
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Label / Tag:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600;">{{tag}}</td>
+                        </tr>
+                        {{/if}}
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Connection Time:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600;">{{connectedAt}}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding: 5px 0; font-size: 13px; color: #64748b; font-weight: 600;">Origin IP Address:</td>
+                          <td align="right" style="padding: 5px 0; font-size: 12.5px; color: #475569; font-family: 'Courier New', Courier, monospace;">{{ipAddress}}</td>
+                        </tr>
+                      </table>
+                    </div>
 
-        <div class="detail-row">
-          <span class="detail-label">Connected Secondary Email:</span>
-          <span class="detail-value">
-            {{secondaryEmail}} <span class="badge-secondary">VERIFIED</span>
-          </span>
-        </div>
+                    <!-- WHAT THIS ENABLES -->
+                    <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-left: 4px solid #10b981; border-radius: 12px; padding: 16px 18px; margin: 0 0 24px 0;">
+                      <div style="font-size: 13px; font-weight: 800; color: #166534; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">
+                        What This Enables:
+                      </div>
+                      <div style="font-size: 13px; color: #15803d; line-height: 1.5;">
+                        This verified backup email will receive duplicate transaction alerts, emergency security verification codes, and password recovery dispatches if you ever lose access to your primary email.
+                      </div>
+                    </div>
 
-        <div class="detail-row">
-          <span class="detail-label">Assigned Role / Label:</span>
-          <span class="detail-value">{{tag}}</span>
-        </div>
+                    <!-- SECURITY WARNING -->
+                    <div style="background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 14px 16px; margin: 0 0 20px 0;">
+                      <p style="color: #92400e; font-size: 13px; line-height: 1.5; margin: 0;">
+                        🔒 <strong>Did not authorize this action?</strong> If you did not link this address, your account security may be compromised. Please revoke this connected email immediately under <em>Settings &gt; Connected Accounts</em> or contact our support team.
+                      </p>
+                    </div>
 
-        <div class="detail-row">
-          <span class="detail-label">Verification Status:</span>
-          <span class="detail-value" style="color: #16a34a;">✅ Verified via OTP</span>
-        </div>
+                    <p style="color: #94a3b8; font-size: 12.5px; line-height: 1.5; margin: 0;">
+                      Ashirwad Enterprises Central Distribution Hub Security Services.
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
 
-        <div class="detail-row">
-          <span class="detail-label">Timestamp (IST):</span>
-          <span class="detail-value">{{connectedAt}}</span>
-        </div>
+          <!-- FOOTER -->
+          <tr>
+            <td style="background-color: #faf8f5; border-top: 1px solid #ebd2aa; padding: 26px 30px; text-align: center;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" style="font-size: 13px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: 0.5px;">
+                    {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 12px; color: #64748b; line-height: 1.6; padding-top: 4px;">
+                    Central FMCG &amp; Beverage Wholesale Logistics Hub<br />
+                    Anisabad Bypass Road, Patna, Bihar — 800002
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 12px; color: #475569; padding-top: 8px;">
+                    Support: <a href="mailto:{{#if supportEmail}}{{supportEmail}}{{else}}ashirwadenterprisesbihar@gmail.com{{/if}}" style="color: #ea580c; text-decoration: none; font-weight: 600;">{{#if supportEmail}}{{supportEmail}}{{else}}ashirwadenterprisesbihar@gmail.com{{/if}}</a> &bull; Phone: <strong style="color: #0f172a;">{{#if supportPhone}}{{supportPhone}}{{else}}+91 6204938006{{/if}}</strong>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="font-size: 11px; color: #94a3b8; padding-top: 12px; border-top: 1px solid #ebd2aa; margin-top: 12px; line-height: 1.4;">
+                    &copy; 2026 {{#if companyName}}{{companyName}}{{else}}Ashirwad Enterprises{{/if}}. All rights reserved.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
 
-        {{#if ipAddress}}
-        <div class="detail-row">
-          <span class="detail-label">IP Address:</span>
-          <span class="detail-value">{{ipAddress}}</span>
-        </div>
-        {{/if}}
-      </div>
-
-      <!-- Feature Permissions Box -->
-      <div class="info-box">
-        <div class="info-box-title">⚙️ Active Multi-Email Capabilities</div>
-        <div class="info-box-text">
-          • Duplicate PDF invoices & order confirmations can be dispatched to both emails.<br/>
-          • Real-time shipment dispatch alerts and OTPs are accessible on both emails.<br/>
-          • Master security authority and password reset permissions remain strictly controlled by your <strong>Primary Email</strong> ({{primaryEmail}}).
-        </div>
-      </div>
-
-      <!-- Security Advisory Notice -->
-      <div class="security-notice">
-        <div class="security-notice-title">⚠️ Didn't authorize this secondary email?</div>
-        <div class="security-notice-text">
-          If you did not initiate or approve adding <strong>{{secondaryEmail}}</strong>, please log into your account settings immediately and remove this secondary email, or change your account password.
-        </div>
-      </div>
-
-      <div class="cta-container">
-        <a href="http://localhost:5173/dashboard/settings#connected_accounts" class="btn-action">
-          Manage Connected Accounts in Settings →
-        </a>
-      </div>
-    </div>
-
-    <!-- Footer -->
-    <div class="footer">
-      <p><strong>{{companyName}}</strong> — {{#if distributorTitle}}{{distributorTitle}}{{else}}Distributor{{/if}}</p>
-      <p>Contact Support: <a href="mailto:{{supportEmail}}">{{supportEmail}}</a> | Phone: {{supportPhone}}</p>
-      <p style="margin-top: 8px; font-size: 11px; color: #cbd5e1;">This is an automated transactional security notification regarding your distributor profile.</p>
-    </div>
-  </div>
+        </table>
+        <!--[if (gte mso 9)|(IE)]>
+        </td>
+        </tr>
+        </table>
+        <![endif]-->
+      </td>
+    </tr>
+  </table>
 </body>
 </html>

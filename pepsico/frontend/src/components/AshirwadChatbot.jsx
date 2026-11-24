@@ -1,15 +1,20 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useCart } from '../context/CartContext'
-import { fetchProducts, fetchProductSlabs, fetchAllSlabs, fetchUserOrders, fetchOffers, sendChatbotMessage, sendChatbotFeedback, summarizeChatbotConversation, createPremiumRazorpayOrder, verifyAndUpgradePremium } from '../api/client'
+import { fetchProducts, fetchProductSlabs, fetchAllSlabs, fetchUserOrders, fetchOffers, sendChatbotMessage, sendChatbotFeedback, summarizeChatbotConversation, createPremiumRazorpayOrder, verifyAndUpgradePremium, sendGuestChatbotOtp, verifyGuestChatbotOtp } from '../api/client'
 import { supabase } from '../lib/supabaseClient'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import BrandVideoLogo from './BrandVideoLogo'
 import AshirwadTypingIndicator from './AshirwadTypingIndicator'
+import VoiceChatAssistantModal from './VoiceChatAssistantModal'
 import { AUTHENTIC_DATABASE_PRODUCTS, getAuthenticProductImage } from '../data/productImages'
 import { parsePremiumStatus, fetchUserPremiumStatus } from '../lib/premiumUtils'
 import { useBranding } from '../context/BrandingContext'
+import { getFestivalContext, getFestiveGreetingPrefix } from '../lib/festivalEngine'
+import { matchSettingsSection, retrieveKnowledge } from '../lib/ragEngine'
+import { SETTINGS_SECTIONS, COMPANY_PROFILE } from '../lib/knowledgeBase'
+import { speakHumanSpeech, stopHumanSpeech } from '../lib/humanVoiceEngine'
 
 function loadRazorpay() {
   return new Promise((resolve) => {
@@ -25,7 +30,11 @@ function loadRazorpay() {
 const rawBase = (import.meta.env.VITE_API_BASE || import.meta.env.VITE_API_URL || '').trim()
 const API_BASE = rawBase 
   ? rawBase.replace(/\/$/, '') 
-  : (import.meta.env.PROD ? '' : 'http://localhost:5001')
+  : (import.meta.env.PROD 
+      ? (typeof window !== 'undefined' && window.location?.hostname?.includes('vercel.app')
+          ? 'https://pepsico-backend.vercel.app'
+          : '') 
+      : 'http://localhost:5001')
 
 // Enterprise Navigation Route Dictionary with visual themes and action labels
 export const ROUTE_NAV_INFO = {
@@ -55,6 +64,21 @@ export const ROUTE_NAV_INFO = {
   '/refund-policy': { label: 'Return & Refund Policy', icon: '📋', shortLabel: 'Return Policy', color: '#b91c1c', bg: '#fef2f2', border: '#fecaca' },
   '/privacy-policy': { label: 'Privacy Policy', icon: '🔒', shortLabel: 'Privacy Policy', color: '#475569', bg: '#f8fafc', border: '#e2e8f0' },
   '/privacy': { label: 'Privacy Policy', icon: '🔒', shortLabel: 'Privacy Policy', color: '#475569', bg: '#f8fafc', border: '#e2e8f0' }
+};
+
+const SUITE_ITEM_THEMES = {
+  '🎙️': { bg: 'linear-gradient(135deg, #0a1d53 0%, #004b93 100%)', border: 'rgba(255, 103, 31, 0.5)', shadow: 'rgba(10, 29, 83, 0.25)' },
+  '📦': { bg: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)', border: '#fcd34d', shadow: 'rgba(245, 158, 11, 0.15)' },
+  '🍿': { bg: 'linear-gradient(135deg, #fee2e2 0%, #fecaca 100%)', border: '#fca5a5', shadow: 'rgba(239, 68, 68, 0.15)' },
+  '🥤': { bg: 'linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%)', border: '#7dd3fc', shadow: 'rgba(2, 132, 199, 0.15)' },
+  '🏷️': { bg: 'linear-gradient(135deg, #ffedd5 0%, #fed7aa 100%)', border: '#fdba74', shadow: 'rgba(234, 88, 12, 0.15)' },
+  '🚚': { bg: 'linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%)', border: '#86efac', shadow: 'rgba(16, 185, 129, 0.15)' },
+  '🛡️': { bg: 'linear-gradient(135deg, #ccfbf1 0%, #99f6e4 100%)', border: '#5eead4', shadow: 'rgba(20, 184, 166, 0.15)' },
+  '🛒': { bg: 'linear-gradient(135deg, #f3e8ff 0%, #e9d5ff 100%)', border: '#d8b4fe', shadow: 'rgba(168, 85, 247, 0.15)' },
+  '🏢': { bg: 'linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 100%)', border: '#a5b4fc', shadow: 'rgba(99, 102, 241, 0.15)' },
+  '💳': { bg: 'linear-gradient(135deg, #fef9c3 0%, #fef08a 100%)', border: '#fde047', shadow: 'rgba(234, 179, 8, 0.15)' },
+  '📋': { bg: 'linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 100%)', border: '#cbd5e1', shadow: 'rgba(148, 163, 184, 0.15)' },
+  '📝': { bg: 'linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%)', border: '#f472b6', shadow: 'rgba(236, 72, 153, 0.15)' }
 };
 
 export function normalizeChatbotNavUrl(rawUrl) {
@@ -290,6 +314,18 @@ export function generateClientSmartFollowUps({
   return filtered.slice(0, 3);
 }
 
+// Format message timestamp into friendly localized 12-hour time (e.g. "10:45 AM")
+function formatMsgTime(iso) {
+  try {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+  } catch (_) {
+    return '';
+  }
+}
+
 // Inline token parser for bold, markdown links [text](url), and inline code
 function renderInlineContent(content, onNavigate) {
   if (!content) return null;
@@ -402,10 +438,18 @@ function renderInlineContent(content, onNavigate) {
 export function sanitizeBotReply(text, title = 'Authorized Distributor') {
   if (!text || typeof text !== 'string') return text;
   const rawTitle = String(title || 'Authorized Distributor').trim();
-  const cleanTitle = rawTitle.replace(/pepsico\s*/gi, '').trim() || 'Distributor';
+  const cleanTitle = rawTitle.replace(/pepsico\s*/gi, '').trim() || 'Wholesale';
   const upperTitle = cleanTitle.toUpperCase();
 
   let cleaned = text
+    .replace(/Authorized\s+PepsiCo\s+Central\s+Hub/gi, 'Authorized Distribution Hub')
+    .replace(/Authorized\s+PepsiCo\s+Central\s+Distributor/gi, 'Authorized Central Distributor')
+    .replace(/Authorized\s+PepsiCo\s+Distributor/gi, 'Authorized Distributor')
+    .replace(/Authorized\s+PepsiCo\s+Wholesaler/gi, 'Authorized Wholesaler')
+    .replace(/Authorized\s+PepsiCo/gi, 'Authorized Wholesale Hub')
+    .replace(/Official\s+PepsiCo/gi, 'Official Wholesale Hub')
+    .replace(/PepsiCo\s+Central\s+Hub/gi, 'Central Distribution Hub')
+    .replace(/PepsiCo\s+Central\s+Distributor/gi, 'Central Distributor')
     .replace(/live\s+PepsiCo\s+wholesale\s+SKUs/gi, `live ${cleanTitle} wholesale SKUs`)
     .replace(/PepsiCo\s+wholesale\s+SKUs/gi, `${cleanTitle} wholesale SKUs`)
     .replace(/live\s+PepsiCo\s+SKUs/gi, `live ${cleanTitle} SKUs`)
@@ -416,21 +460,17 @@ export function sanitizeBotReply(text, title = 'Authorized Distributor') {
     .replace(/PepsiCo\s+B2B\s+Annual\s+VIP\s+Partner/gi, `${cleanTitle} B2B Annual VIP Partner`)
     .replace(/PepsiCo\s+B2B\s+Premium/gi, `${cleanTitle} B2B Premium`)
     .replace(/PepsiCo\s+B2B/gi, `${cleanTitle} B2B`)
-    .replace(/Authorized\s+PepsiCo\s+Central\s+Distributor/gi, cleanTitle)
-    .replace(/Authorized\s+PepsiCo\s+Distributor/gi, cleanTitle)
-    .replace(/Authorized\s+PepsiCo\s+Wholesaler/gi, cleanTitle)
-    .replace(/Authorized\s+PepsiCo/gi, cleanTitle)
-    .replace(/Official\s+PepsiCo/gi, `Official ${cleanTitle}`)
-    .replace(/PepsiCo\s+Partner/gi, `${cleanTitle} Partner`)
-    .replace(/PepsiCo\s+Central\s+Distributor/gi, cleanTitle)
     .replace(/PepsiCo\s+Priority\s+Express/gi, `Priority Express`)
+    .replace(/PepsiCo\s+snacks/gi, 'wholesale snacks')
+    .replace(/PepsiCo\s+beverages/gi, 'wholesale beverages')
+    .replace(/PepsiCo\s+Partner/gi, `${cleanTitle} Partner`)
     .replace(/PepsiCo\s+Item/gi, `${cleanTitle} Item`)
-    .replace(/\bPepsiCo\b/gi, cleanTitle)
-    .replace(/\bpepsico\b/gi, cleanTitle)
-    .replace(/\bpepeici\b/gi, cleanTitle);
+    .replace(/\bPepsiCo\b/gi, 'Ashirwad Enterprises')
+    .replace(/\bpepsico\b/gi, 'Ashirwad Enterprises')
+    .replace(/\bpepeici\b/gi, 'Ashirwad Enterprises');
 
   // 1. Transform raw URLs in backticks like `(/dashboard/track)` or `\`/dashboard/track\``
-  cleaned = cleaned.replace(/`?\s*\(\s*`?(\/(?:support|dashboard|verify|products|contact|profile|settings|cart|track)[^`)\s]*)`?\s*\)\s*`?/gi, (m, path) => {
+  cleaned = cleaned.replace(/(?<!\])`?\s*\(\s*`?(\/(?:support|dashboard|verify|products|contact|profile|settings|cart|track)[^`)\s]*)`?\s*\)\s*`?/gi, (m, path) => {
     const info = getRouteNavDetails(path);
     return ` [${info?.label || 'Open Page'}](${path}) `;
   });
@@ -441,11 +481,12 @@ export function sanitizeBotReply(text, title = 'Authorized Distributor') {
     return ` [${info?.label || 'Open Page'}](${path}) `;
   });
 
-  // 3. Clean up chained or dotted raw paths like [Chat](/support/chat) . [Track](/dashboard/track) into clean bullet separators
+  // 3. Clean up chained, dotted, or duplicated raw paths like [Chat](/support/chat) . [Track](/dashboard/track)
   cleaned = cleaned
     .replace(/\s*\.\s*(?=\[[^\]]+\]\()/g, ' • ')
     .replace(/(?<=\))\s*\.\s*(?=\[[^\]]+\]\()/g, ' • ')
     .replace(/\[([^\]]+)\]\(([^)]+)\)\s*\[([^\]]+)\]\(([^)]+)\)/g, '[$1]($2) • [$3]($4)')
+    .replace(/\[([^\]]+)\]\s*\[([^\]]+)\]\(([^)]+)\)/g, '[$2]($3)')
     .replace(/[ \t]{2,}/g, ' ');
 
   return cleaned;
@@ -471,21 +512,21 @@ function renderFormattedMessage(text, onNavigate, title = 'Authorized Distributo
         // Header Check (### or ## or #)
         if (trimmed.startsWith('### ')) {
           return (
-            <div key={idx} style={{ fontWeight: 800, fontSize: 13, color: '#0f172a', marginTop: 4, marginBottom: 2 }}>
+            <div key={idx} style={{ fontWeight: 800, fontSize: 11.5, color: '#0f172a', marginTop: 3, marginBottom: 1.5 }}>
               {renderInlineContent(trimmed.replace(/^###\s+/, ''), onNavigate)}
             </div>
           )
         }
         if (trimmed.startsWith('## ')) {
           return (
-            <div key={idx} style={{ fontWeight: 850, fontSize: 13.5, color: '#0f172a', marginTop: 5, marginBottom: 2 }}>
+            <div key={idx} style={{ fontWeight: 850, fontSize: 12, color: '#0f172a', marginTop: 4, marginBottom: 1.5 }}>
               {renderInlineContent(trimmed.replace(/^##\s+/, ''), onNavigate)}
             </div>
           )
         }
         if (trimmed.startsWith('# ')) {
           return (
-            <div key={idx} style={{ fontWeight: 900, fontSize: 14, color: '#0f172a', marginTop: 6, marginBottom: 2 }}>
+            <div key={idx} style={{ fontWeight: 900, fontSize: 12.5, color: '#0f172a', marginTop: 5, marginBottom: 2 }}>
               {renderInlineContent(trimmed.replace(/^#\s+/, ''), onNavigate)}
             </div>
           )
@@ -501,13 +542,14 @@ function renderFormattedMessage(text, onNavigate, title = 'Authorized Distributo
             style={{
               display: 'flex',
               alignItems: 'flex-start',
-              gap: isBullet ? 6 : 0,
-              paddingLeft: isBullet ? 4 : 0,
-              fontSize: 12,
+              gap: isBullet ? 5 : 0,
+              paddingLeft: isBullet ? 3 : 0,
+              fontSize: 11,
+              lineHeight: 1.45,
               color: '#334155'
             }}
           >
-            {isBullet && <span style={{ color: '#ea580c', fontWeight: 900, fontSize: 11, marginTop: 1 }}>•</span>}
+            {isBullet && <span style={{ color: '#ea580c', fontWeight: 900, fontSize: 10, marginTop: 1 }}>•</span>}
             <span style={{ flex: 1 }}>{renderInlineContent(cleanContent, onNavigate)}</span>
           </div>
         )
@@ -540,7 +582,7 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
   const effectiveDistributorTitle = String(rawTitle).replace(/pepsico\s*/gi, '').trim() || 'Distributor'
   const effectiveDistributorUpper = effectiveDistributorTitle.toUpperCase()
   const navigate = useNavigate()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery('(max-width: 768px)')
   const { state: cartState, dispatch: cartDispatch } = useCart()
 
   const [isOpen, setIsOpen] = useState(false)
@@ -550,6 +592,11 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
   const [loading, setLoading] = useState(false)
   const [upgradingPremium, setUpgradingPremium] = useState(false)
   const [isListening, setIsListening] = useState(false)
+  const [isVoiceAssistantOpen, setIsVoiceAssistantOpen] = useState(false)
+  const [interimTranscript, setInterimTranscript] = useState('')
+  const [isSpeaking, setIsSpeaking] = useState(false)
+  const [speakingMsgId, setSpeakingMsgId] = useState(null)
+  const [voiceGender, setVoiceGender] = useState('female')
   const [productQuantities, setProductQuantities] = useState({})
   const [hasUnread, setHasUnread] = useState(false)
   const [isDropUpOpen, setIsDropUpOpen] = useState(false)
@@ -565,6 +612,212 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
   const [liveSavingsBreakdown, setLiveSavingsBreakdown] = useState(null)
   const [feedbackSubmitted, setFeedbackSubmitted] = useState({})
   const [isSummarizing, setIsSummarizing] = useState(false)
+  const [copiedMsgId, setCopiedMsgId] = useState(null)
+  const [lastSentQuery, setLastSentQuery] = useState('')
+
+  // Broadcast chatbot open state so FloatingCart hides when chat is active
+  React.useEffect(() => {
+    const chatActive = Boolean(isOpen && !isMinimized)
+    if (typeof window !== 'undefined') {
+      window.__ashirwadChatOpen = chatActive
+      try {
+        window.dispatchEvent(new CustomEvent('ashirwad-chatbot-toggle', { detail: { isOpen: chatActive } }))
+      } catch (_) {}
+    }
+  }, [isOpen, isMinimized])
+
+  const headerFestival = useMemo(() => {
+    try {
+      const ctx = getFestivalContext()
+      return ctx.isFestivalActive ? ctx.currentFestival : null
+    } catch (_) {
+      return null
+    }
+  }, [])
+
+  // Resolve authenticated user from prop or localStorage
+  const [currentUser, setCurrentUser] = useState(() => {
+    if (user?.id) return user
+    try {
+      const stored = typeof window !== 'undefined' ? localStorage.getItem('user_profile') : null
+      if (stored) {
+        const parsed = JSON.parse(stored)
+        if (parsed?.id) return parsed
+      }
+    } catch (_) {}
+    return null
+  })
+
+  useEffect(() => {
+    if (user?.id) {
+      setCurrentUser(user)
+    } else {
+      try {
+        const stored = typeof window !== 'undefined' ? localStorage.getItem('user_profile') : null
+        if (stored) {
+          const parsed = JSON.parse(stored)
+          if (parsed?.id) setCurrentUser(parsed)
+        }
+      } catch (_) {}
+    }
+  }, [user])
+
+  // Verified Guest Session Management
+  const [guestSession, setGuestSession] = useState(() => {
+    try {
+      const stored = typeof window !== 'undefined' ? localStorage.getItem('ashirwad_guest_chat_session') : null
+      if (stored) {
+        const parsed = JSON.parse(stored)
+        if (parsed?.token && parsed?.expiresAt > Date.now()) {
+          return parsed
+        }
+      }
+    } catch (_) {}
+    return null
+  })
+
+  // Guest Verification Form States
+  const [guestName, setGuestName] = useState('')
+  const [guestPhone, setGuestPhone] = useState('')
+  const [guestEmail, setGuestEmail] = useState('')
+  const [guestOtp, setGuestOtp] = useState('')
+  const [otpStep, setOtpStep] = useState('details') // 'details' | 'otp'
+  const [otpSending, setOtpSending] = useState(false)
+  const [otpVerifying, setOtpVerifying] = useState(false)
+  const [guestError, setGuestError] = useState('')
+  const [guestSuccess, setGuestSuccess] = useState('')
+  const [otpCooldown, setOtpCooldown] = useState(0)
+
+  useEffect(() => {
+    if (otpCooldown > 0) {
+      const timer = setTimeout(() => setOtpCooldown(prev => prev - 1), 1000)
+      return () => clearTimeout(timer)
+    }
+  }, [otpCooldown])
+
+  const handleSendGuestOtp = async (e) => {
+    if (e && e.preventDefault) e.preventDefault()
+    setGuestError('')
+    setGuestSuccess('')
+
+    const cleanName = guestName.trim()
+    const cleanPhone = guestPhone.replace(/[^0-9]/g, '').slice(-10)
+    const cleanEmail = guestEmail.trim().toLowerCase()
+
+    if (!cleanName || cleanName.length < 2) {
+      setGuestError('Please enter your full name (at least 2 characters).')
+      return
+    }
+    if (!cleanPhone || cleanPhone.length !== 10) {
+      setGuestError('Please enter a valid 10-digit mobile number.')
+      return
+    }
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+      setGuestError('Please enter a valid email address.')
+      return
+    }
+
+    setOtpSending(true)
+    try {
+      const res = await sendGuestChatbotOtp({ name: cleanName, phone: cleanPhone, email: cleanEmail })
+      if (res.success) {
+        setOtpStep('otp')
+        setOtpCooldown(30)
+        setGuestSuccess(`Verification code sent to ${cleanEmail}. Check your inbox or spam.`)
+      } else {
+        setGuestError(res.error || 'Failed to send verification code. Please try again.')
+      }
+    } catch (err) {
+      setGuestError(err.message || 'Failed to send verification code.')
+    } finally {
+      setOtpSending(false)
+    }
+  }
+
+  const handleVerifyGuestOtp = async (e) => {
+    if (e && e.preventDefault) e.preventDefault()
+    setGuestError('')
+    setGuestSuccess('')
+
+    const cleanEmail = guestEmail.trim().toLowerCase()
+    const cleanOtp = guestOtp.trim()
+
+    if (!cleanOtp || cleanOtp.length < 6) {
+      setGuestError('Please enter the complete 6-digit verification code.')
+      return
+    }
+
+    setOtpVerifying(true)
+    try {
+      const res = await verifyGuestChatbotOtp({ email: cleanEmail, otp: cleanOtp })
+      if (res.success && res.guest) {
+        setGuestSession(res.guest)
+        localStorage.setItem('ashirwad_guest_chat_session', JSON.stringify(res.guest))
+        setOtpStep('details')
+        setGuestOtp('')
+        setGuestError('')
+        setGuestSuccess('')
+
+        setMessages([
+          {
+            id: 'guest-welcome-msg',
+            type: 'bot',
+            isWelcome: true,
+            cleanName: res.guest.name,
+            isGuest: true,
+            text: `👋 Welcome, **${res.guest.name}**!\n\nI'm your **Ashirwad Enterprises AI Assistant**.\n\nAs a verified visitor, you can ask me anything about our wholesale product catalog, pricing, bulk volume discount slabs, delivery schedules across Bihar, payment options, or general business policies.\n\nHow can I help you today?`,
+            timestamp: new Date().toISOString(),
+            showQuickActions: true,
+            followUps: [
+              'What wholesale products do you have?',
+              'What are your delivery schedules in Bihar?',
+              'What are the accepted payment methods?',
+              'What is the minimum order quantity (MOQ)?'
+            ]
+          }
+        ])
+      } else {
+        setGuestError(res.error || 'Invalid or expired verification code.')
+      }
+    } catch (err) {
+      setGuestError(err.message || 'Failed to verify code. Please try again.')
+    } finally {
+      setOtpVerifying(false)
+    }
+  }
+
+  const handleSignOutGuest = () => {
+    localStorage.removeItem('ashirwad_guest_chat_session')
+    setGuestSession(null)
+    setOtpStep('details')
+    setGuestOtp('')
+    setGuestError('')
+    setGuestSuccess('')
+    setMessages([])
+  }
+
+  const handleCopyMessage = async (msgId, text) => {
+    try {
+      const cleanText = (text || '').replace(/[*_#`[\]()]/g, '').trim()
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cleanText)
+      } else {
+        const el = document.createElement('textarea')
+        el.value = cleanText
+        document.body.appendChild(el)
+        el.select()
+        document.execCommand('copy')
+        document.body.removeChild(el)
+      }
+      setCopiedMsgId(msgId)
+      setTimeout(() => {
+        setCopiedMsgId(prev => prev === msgId ? null : prev)
+      }, 2000)
+    } catch (err) {
+      console.warn('Copy failed:', err)
+    }
+  }
 
   const handleFeedback = async (msg, isHelpful) => {
     setFeedbackSubmitted(prev => ({ ...prev, [msg.id]: true }))
@@ -609,9 +862,38 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
   const messagesEndRef = useRef(null)
   const inputRef = useRef(null)
   const recognitionRef = useRef(null)
+  const availableVoicesRef = useRef([])
+
+  // Preload and cache natural human speech synthesis voices
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return
+    const loadVoices = () => {
+      try {
+        const v = window.speechSynthesis.getVoices()
+        if (v && v.length > 0) {
+          availableVoicesRef.current = v
+        }
+      } catch (_) {}
+    }
+    loadVoices()
+    if (window.speechSynthesis.onvoiceschanged !== undefined) {
+      window.speechSynthesis.onvoiceschanged = loadVoices
+    }
+    return () => {
+      try {
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+          window.speechSynthesis.cancel()
+        }
+        if (recognitionRef.current) {
+          recognitionRef.current.stop()
+        }
+      } catch (_) {}
+    }
+  }, [])
 
   // Synchronize Ground Truth Premium Dashboard Data (Matching /dashboard/premium)
   useEffect(() => {
+    if (!isOpen) return
     let isMounted = true
     async function loadLivePremiumData() {
       try {
@@ -697,10 +979,11 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
     }
     loadLivePremiumData()
     return () => { isMounted = false }
-  }, [user])
+  }, [isOpen, user])
 
   // Fetch delivery partners map for accurate real-time driver rendering
   useEffect(() => {
+    if (!isOpen) return
     let isMounted = true
     const loadPartners = async () => {
       try {
@@ -716,11 +999,16 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
     }
     loadPartners()
     return () => { isMounted = false }
-  }, [])
+  }, [isOpen])
 
-  const rawUserName = user?.name || user?.full_name || 'Wholesale Partner'
-  const userName = rawUserName.replace(/ \[PREMIUM(:\d+)?\]/gi, '').trim()
-  const userEmail = user?.email || ''
+  const effectiveUser = currentUser || user
+  const isGuestMode = !effectiveUser?.id && Boolean(guestSession)
+  const isGuestUnverified = !effectiveUser?.id && !guestSession
+  const canAccessVoiceChat = Boolean(effectiveUser?.id && !isGuestMode)
+
+  const rawUserName = effectiveUser?.name || effectiveUser?.full_name || (guestSession ? guestSession.name : 'Valued Visitor')
+  const userName = String(rawUserName).replace(/ \[PREMIUM(:\d+)?\]/gi, '').trim()
+  const userEmail = effectiveUser?.email || (guestSession ? guestSession.email : '')
 
   // Scroll to bottom
   const scrollToBottom = () => {
@@ -739,18 +1027,59 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
 
   // Helper: Create enriched welcome message
   const createWelcomeMessage = () => {
+    const festCtx = getFestivalContext()
+    const activeFest = festCtx.isFestivalActive ? festCtx.currentFestival : null
+    const baseGreeting = getGreeting()
+    const festiveGreeting = activeFest ? getFestiveGreetingPrefix(new Date(), baseGreeting) : baseGreeting
+
+    if (isGuestMode && guestSession) {
+      return {
+        id: 'guest-welcome-msg',
+        type: 'bot',
+        isWelcome: true,
+        cleanName: guestSession.name,
+        isGuest: true,
+        festival: activeFest,
+        greeting: festiveGreeting,
+        text: `👋 Welcome, **${guestSession.name}**!\n\nI'm your **Ashirwad Enterprises AI Assistant**.\n\nAs a verified visitor, you can ask me anything about our wholesale product catalog, pricing, bulk volume discount slabs, delivery schedules across Bihar, payment options, or general company policies.\n\nHow can I help you today?`,
+        timestamp: new Date().toISOString(),
+        showQuickActions: true,
+        followUps: activeFest ? [
+          ...activeFest.quickActions,
+          'What wholesale products do you distribute in Bihar?',
+          'What are your delivery schedules in Bihar?'
+        ] : [
+          'What wholesale products do you distribute in Bihar?',
+          'What are your delivery schedules in Bihar?',
+          'What are the accepted payment methods?',
+          'What is the minimum order quantity (MOQ)?'
+        ]
+      }
+    }
     const isVip = checkIsUserPremium()
-    const greeting = getGreeting()
     return {
       id: 'welcome-msg',
       type: 'bot',
       isWelcome: true,
       cleanName: userName,
       isPremium: isVip,
-      greeting,
-      text: `👋 ${greeting}, **${userName}**!\nWelcome to **Ashirwad Enterprises** wholesale portal.\nI'm your **AI Wholesale Concierge**.\n\nI am here to provide you with complete solutions regarding our wholesale inventory, volume pricing, order tracking, and support.\n\nHow can I help you today?`,
+      festival: activeFest,
+      greeting: festiveGreeting,
+      text: activeFest
+        ? `👋 ${festiveGreeting}, **${userName}**!\nWelcome to **Ashirwad Enterprises** wholesale portal.\nI'm your **AI Wholesale Concierge**.\n\nI am here to provide you with complete solutions regarding our wholesale inventory, volume pricing, order tracking, and support.\n\nHow can I help you today?`
+        : `👋 ${baseGreeting}, **${userName}**!\nWelcome to **Ashirwad Enterprises** wholesale portal.\nI'm your **AI Wholesale Concierge**.\n\nI am here to provide you with complete solutions regarding our wholesale inventory, volume pricing, order tracking, and support.\n\nHow can I help you today?`,
       timestamp: new Date().toISOString(),
-      showQuickActions: true
+      showQuickActions: true,
+      followUps: activeFest ? [
+        ...activeFest.quickActions,
+        'Check live warehouse stock',
+        'Review recent wholesale orders'
+      ] : [
+        'Check live warehouse stock',
+        'Review recent wholesale orders',
+        'Track dispatch from Patna Hub',
+        'Explore volume discount slabs'
+      ]
     }
   }
 
@@ -779,46 +1108,140 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
     }
   }, [isOpen, isMinimized])
 
-  // Speech Recognition
-  const handleVoiceInput = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+  // Stop ongoing text-to-speech voice playback
+  const handleStopSpeaking = () => {
+    stopHumanSpeech()
+    setIsSpeaking(false)
+    setSpeakingMsgId(null)
+  }
+
+  // Speak & Type Question Directly in the Ask Box (Real-Time Voice Dictation)
+  // Available to all account holders & visitors for hands-free speech-to-text typing
+  const handleAskBoxVoiceInput = () => {
+    const SpeechRecognition = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
     if (!SpeechRecognition) {
-      alert('Speech recognition is not supported in this browser. Please use Google Chrome or Microsoft Edge.')
+      alert('Speech recognition is not supported in this browser. Please use Google Chrome, Microsoft Edge, or Safari.')
       return
     }
 
-    if (isListening) return
+    // Toggle off if currently listening
+    if (isListening) {
+      try {
+        if (recognitionRef.current) {
+          recognitionRef.current.stop()
+        }
+      } catch (_) {}
+      setIsListening(false)
+      setInterimTranscript('')
+      return
+    }
 
     try {
+      // If voice is talking, stop it first to prevent microphone feedback
+      handleStopSpeaking()
+
       const recognition = new SpeechRecognition()
+      recognitionRef.current = recognition
       recognition.lang = 'en-IN'
-      recognition.interimResults = false
+      recognition.interimResults = true // Stream interim words as they are spoken
+      recognition.continuous = false
       recognition.maxAlternatives = 1
 
-      recognition.onstart = () => setIsListening(true)
-      recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript
-        setInputText(transcript)
-        setIsListening(false)
+      // Keep snapshot of starting text to append cleanly
+      const startingText = inputText ? inputText.trim() : ''
+
+      recognition.onstart = () => {
+        setIsListening(true)
+        setInterimTranscript('')
       }
-      recognition.onerror = () => setIsListening(false)
-      recognition.onend = () => setIsListening(false)
+
+      recognition.onresult = (event) => {
+        let liveInterim = ''
+        let liveFinal = ''
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          const item = event.results[i]
+          if (item.isFinal) {
+            liveFinal += item[0].transcript
+          } else {
+            liveInterim += item[0].transcript
+          }
+        }
+
+        if (liveInterim) {
+          setInterimTranscript(liveInterim)
+          // Live type into the ask box as speech occurs
+          const combined = startingText ? `${startingText} ${liveInterim}` : liveInterim
+          setInputText(combined)
+        }
+
+        if (liveFinal) {
+          const cleanFinal = liveFinal.trim()
+          if (cleanFinal) {
+            const finalCombined = startingText ? `${startingText} ${cleanFinal}` : cleanFinal
+            setInputText(finalCombined)
+          }
+          setInterimTranscript('')
+        }
+      }
+
+      recognition.onerror = (e) => {
+        console.warn('Ask box speech recognition status:', e?.error)
+        setIsListening(false)
+        setInterimTranscript('')
+      }
+
+      recognition.onend = () => {
+        setIsListening(false)
+        setInterimTranscript('')
+      }
+
       recognition.start()
     } catch (err) {
-      console.warn('Speech recognition error:', err)
+      console.warn('Speech recognition startup error:', err)
       setIsListening(false)
+      setInterimTranscript('')
     }
   }
 
-  // Text to Speech
-  const handleSpeakText = (text) => {
-    if (!window.speechSynthesis) return
-    window.speechSynthesis.cancel()
-    const cleanText = text.replace(/[*_#`[\]()]/g, '')
-    const utterance = new SpeechSynthesisUtterance(cleanText)
-    utterance.lang = 'en-IN'
-    utterance.rate = 1.05
-    window.speechSynthesis.speak(utterance)
+  // Open the immersive AI Voice Chat Assistant (strictly for registered accounts)
+  const handleVoiceInput = () => {
+    if (!canAccessVoiceChat || isGuestMode || !effectiveUser?.id) {
+      return
+    }
+    setIsVoiceAssistantOpen(true)
+  }
+
+  // Realistic, Natural Real Human Voice Text-to-Speech Engine
+  const handleSpeakText = (text, msgId = 'default', role = 'solution') => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return
+
+    // Interactive Toggle: If already speaking this message, stop immediately
+    if (isSpeaking && speakingMsgId === msgId) {
+      handleStopSpeaking()
+      return
+    }
+
+    handleStopSpeaking()
+
+    if (!text || typeof text !== 'string') return
+
+    speakHumanSpeech(text, {
+      role,
+      gender: voiceGender,
+      rate: 1.0,
+      onStart: () => {
+        setIsSpeaking(true)
+        setSpeakingMsgId(msgId)
+      },
+      onEnd: () => {
+        setIsSpeaking(false)
+        setSpeakingMsgId(null)
+      },
+      onError: () => {
+        setIsSpeaking(false)
+        setSpeakingMsgId(null)
+      }
+    })
   }
 
   // Handle Quantity Stepper in Product Card
@@ -904,8 +1327,9 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
     const cleanName = baseStatus.cleanName || (user?.full_name || localProf?.full_name || userName || 'Ashirwad Kumar').replace(/ \[PREMIUM(:\d+)?\]/gi, '').trim()
     const membershipId = baseStatus.membershipId || ('MEM-' + Math.abs([...(uId + 'membership')].reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0)).toString(16).toUpperCase().slice(0, 6))
     const invoiceHash = String(uId).replace(/-/g, '').substring(0, 6).toUpperCase()
-    const invoiceNum = 'PEP-INV-' + invoiceHash
-    const verifyUrl = `https://pepsico-frontend.vercel.app/verify/membership?id=${membershipId}&invoice=${invoiceNum}&name=${encodeURIComponent(cleanName)}&uid=${encodeURIComponent(uId)}`
+    const invoiceNum = 'ASH-INV-' + invoiceHash
+    const origin = typeof window !== 'undefined' ? window.location.origin : ''
+    const verifyUrl = `${origin}/verify/membership?id=${membershipId}&invoice=${invoiceNum}&name=${encodeURIComponent(cleanName)}&uid=${encodeURIComponent(uId)}`
     const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&ecc=M&margin=4&data=${encodeURIComponent(verifyUrl)}`
     
     const renewalDate = baseStatus.annualRenewalDate 
@@ -960,9 +1384,10 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
       const cleanName = pData?.cleanName || (user?.full_name || localProf?.full_name || userName || 'Ashirwad Kumar').replace(/ \[PREMIUM(:\d+)?\]/gi, '').trim()
       const uId = user?.id || localProf?.id || 'd75742a9-ab01-434f-ae7e-ed664f39966d'
       const mId = pData?.membershipId || ('MEM-' + Math.abs([...(uId + 'membership')].reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0)).toString(16).toUpperCase().slice(0, 6))
-      const invNum = pData?.invoiceNum || ('PEP-INV-' + String(uId).replace(/-/g, '').substring(0, 6).toUpperCase())
+      const invNum = pData?.invoiceNum || ('ASH-INV-' + String(uId).replace(/-/g, '').substring(0, 6).toUpperCase())
       const validTill = pData?.renewalDate || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
-      const verifyUrl = pData?.verifyUrl || `https://pepsico-frontend.vercel.app/verify/membership?id=${mId}&invoice=${invNum}&name=${encodeURIComponent(cleanName)}&uid=${encodeURIComponent(uId)}`
+      const origin = typeof window !== 'undefined' ? window.location.origin : ''
+      const verifyUrl = pData?.verifyUrl || `${origin}/verify/membership?id=${mId}&invoice=${invNum}&name=${encodeURIComponent(cleanName)}&uid=${encodeURIComponent(uId)}`
       const qrSrc = pData?.qrImageSrc || `https://api.qrserver.com/v1/create-qr-code/?size=250x250&ecc=M&margin=4&data=${encodeURIComponent(verifyUrl)}`
 
       // Outer Dark Background #0F172A
@@ -1598,8 +2023,9 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
       const formattedRenewalDate = annualExpiryDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
       const mId = 'MEM-' + Math.abs([...(uId + 'membership')].reduce((h, c) => ((h << 5) - h + c.charCodeAt(0)) | 0, 0)).toString(16).toUpperCase().slice(0, 6)
       const invHash = String(uId).replace(/-/g, '').substring(0, 6).toUpperCase()
-      const invNum = 'PEP-INV-' + invHash
-      const verifyUrl = `https://pepsico-frontend.vercel.app/verify/membership?id=${mId}&invoice=${invNum}&name=${encodeURIComponent(cleanUserName)}&uid=${encodeURIComponent(uId)}`
+      const invNum = 'ASH-INV-' + invHash
+      const origin = typeof window !== 'undefined' ? window.location.origin : ''
+      const verifyUrl = `${origin}/verify/membership?id=${mId}&invoice=${invNum}&name=${encodeURIComponent(cleanUserName)}&uid=${encodeURIComponent(uId)}`
       const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&ecc=M&margin=4&data=${encodeURIComponent(verifyUrl)}`
 
       const options = {
@@ -1608,7 +2034,7 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
         currency: order?.currency || 'INR',
         name: 'Ashirwad Enterprises',
         description: `${effectiveDistributorTitle} B2B Annual VIP Partner Membership (1 Year)`,
-        image: 'https://pepsico-frontend.vercel.app/ashirwad_logo_icon.png',
+        image: '/image.webp',
         ...(order?.order_id ? { order_id: order.order_id } : {}),
         prefill: {
           name: cleanUserName,
@@ -1979,7 +2405,7 @@ Instructions:
 10. If the user asks about order cancellation, clearly state that orders can only be cancelled while driver is unassigned.
 `
 
-      const candidateModels = ['gemini-2.5-flash']
+      const candidateModels = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash-8b']
       for (const modelName of candidateModels) {
         try {
           const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`
@@ -2012,6 +2438,7 @@ Instructions:
     if (!query || loading) return
 
     setInputText('')
+    setLastSentQuery(query)
 
     const userMessage = {
       id: Date.now(),
@@ -2031,7 +2458,7 @@ Instructions:
       if (lower === 'raise ticket' || lower === 'create ticket' || lower === 'open ticket' || lower === 'support form') {
         setLoading(false)
         handleOpenTicketForm('', 'General Query')
-        return
+        return "I have opened the support ticket form for you."
       }
 
       // 1. Instant local cart views (only on explicit user request)
@@ -2040,33 +2467,36 @@ Instructions:
         const total = cartState.total || 0
 
         setLoading(false)
+        const cartReply = cartItemsList.length > 0
+          ? `You currently have **${cartItemsList.length} item(s)** in your cart with a total value of **₹${total.toLocaleString('en-IN')}**:`
+          : `Your wholesale cart is currently empty. You can browse products or use the **Actions** menu to add items.`
+
         setMessages(prev => [
           ...prev,
           {
             id: Date.now() + 1,
             type: 'bot',
-            text: cartItemsList.length > 0
-              ? `You currently have **${cartItemsList.length} item(s)** in your cart with a total value of **₹${total.toLocaleString('en-IN')}**:`
-              : `Your wholesale cart is currently empty. You can browse products or use the **Actions** menu to add items.`,
+            text: cartReply,
             timestamp: new Date().toISOString(),
             isCartSummary: true
           }
         ])
-        return
+        return cartReply
       }
 
       // Clear Chat History Command
       if (lower.includes('clear chat') || lower.includes('clear the chat') || lower.includes('reset chat') || lower.includes('start over') || lower.includes('clean chat') || lower.includes('delete history') || lower.includes('clear conversation')) {
         setLoading(false)
+        const clearReply = `🧹 **Chat conversation cleared!** How can I assist you with Ashirwad Enterprises wholesale inventory, order tracking, or policies today?`
         setMessages([
           {
             id: Date.now(),
             type: 'bot',
-            text: `🧹 **Chat conversation cleared!** How can I assist you with Ashirwad Enterprises wholesale inventory, order tracking, or policies today?`,
+            text: clearReply,
             timestamp: new Date().toISOString()
           }
         ])
-        return
+        return clearReply
       }
 
       // 2. Call Enhanced Backend Engine First
@@ -2074,19 +2504,40 @@ Instructions:
         const backendData = await sendChatbotMessage({
           message: query,
           history: messages.slice(-6).map(m => ({ role: m.type === 'user' ? 'user' : 'assistant', content: m.text })),
-          user: {
-            id: user?.id,
+          user: isGuestMode ? {
+            name: guestSession.name,
+            email: guestSession.email,
+            phone: guestSession.phone,
+            role: 'guest',
+            isGuest: true,
+            guestToken: guestSession.token
+          } : {
+            id: effectiveUser?.id,
             name: userName,
-            role: user?.role || 'user',
-            email: user?.email,
-            wallet_balance: user?.wallet_balance
+            role: effectiveUser?.role || 'user',
+            email: effectiveUser?.email,
+            wallet_balance: effectiveUser?.wallet_balance
           },
           cart: {
             itemsCount: Object.keys(cartState.items).length,
             total: cartState.total
           },
-          distributorTitle: effectiveDistributorTitle
+          distributorTitle: effectiveDistributorTitle,
+          isGuest: isGuestMode,
+          guestToken: guestSession?.token || null
         })
+
+        if (backendData?.requiresOtpVerification) {
+          localStorage.removeItem('ashirwad_guest_chat_session')
+          setGuestSession(null)
+          setGuestError('Your guest session has expired. Please verify your email with OTP.')
+          setLoading(false)
+          return
+        }
+
+        if (!backendData || (!backendData.reply && !backendData.requiresOtpVerification)) {
+          throw new Error('Backend chatbot returned no reply')
+        }
 
         const isOptOutCheck = /dont\s*want|don't\s*want|no\s*(?:premium|primum|primium|upgrade|vip)|not\s*(?:upgrading|interested|want)|cancel\s*upgrade|stay\s*standard|dont\s*what\s*to/i.test(query.toLowerCase())
         const isPremiumCancellationCheck = Boolean(backendData.isPremiumCancellationQuery) || /(?:cancel|cancle|cancl|cancell|cancellation|calltion|cancelling).*(?:premium|primum|primium|premimum|premeum|membership|member\s*ship|subscription|vip)|(?:premium|primum|primium|premimum|premeum|subscription|vip).*(?:cancel|cancle|cancl|cancell|cancellation|calltion|cancelling)|how\s*(?:can|do)?\s*i?\s*(?:cancel|cancle)\s*(?:my\s*)?(?:premium|primum|primium|subscription|membership|vip)|(?:cancel|cancle)\s*account/i.test(query.toLowerCase()) || query.toLowerCase().includes('cancel premium') || query.toLowerCase().includes('cancle premium') || query.toLowerCase().includes('cancle primum') || query.toLowerCase().includes('cancel primum') || query.toLowerCase().includes('cancel subscription') || query.toLowerCase().includes('cancle subscription') || query.toLowerCase().includes('premium cancellation') || query.toLowerCase().includes('primum cancellation') || query.toLowerCase().includes('cancel vip') || query.toLowerCase().includes('cancle vip')
@@ -2100,10 +2551,12 @@ Instructions:
           /premium|primum|primium|vip|membership|member\s*ship|upgrade|upgare|upgrad|become.*vip|vip.*pass|vip.*qr|premium.*qr|certificate.*qr|vip.*certificate/i.test(query.toLowerCase()) ||
           /Upgrade to B2B Premium|VIP PARTNER|Upgrade Account to Premium|B2B VIP Premium|Active VIP Partner|VIP Accreditation QR/i.test(backendData.reply || '')
         )
-        const isOrderQueryCheck = Boolean(backendData.orders && backendData.orders.length > 0) || Boolean(backendData.matchedOrder) || Boolean(backendData.isCancellationQuery) || Boolean(backendData.isPurchaseReportQuery) || Boolean(backendData.isInvoiceQuery) || Boolean(backendData.isPremiumQuery) || Boolean(backendData.isContactQuery) || Boolean(backendData.isProfileQuery) || isContactCheck || isProfileCheck || isInvoiceCheck || isPremiumCheck || isPremiumCancellationCheck;
+        const isInfoOrPolicyCheck = Boolean(backendData.matchedSetting) ||
+          /payment|how\s*to\s*pay|cod|delivery\s*time|how\s*long|shipping\s*policy|return\s*policy|terms|condition|privacy|kyc|register|wallet|helpline|support|office|address|contact/i.test(query.toLowerCase());
+        const isOrderQueryCheck = Boolean(backendData.orders && backendData.orders.length > 0) || Boolean(backendData.matchedOrder) || Boolean(backendData.isCancellationQuery) || Boolean(backendData.isPurchaseReportQuery) || Boolean(backendData.isInvoiceQuery) || Boolean(backendData.isPremiumQuery) || Boolean(backendData.isContactQuery) || Boolean(backendData.isProfileQuery) || isContactCheck || isProfileCheck || isInvoiceCheck || isPremiumCheck || isPremiumCancellationCheck || isInfoOrPolicyCheck;
 
-        // Auto-add to cart in front-end context ONLY if backend confirmed a valid cart action and it is NOT an order-tracking / info inquiry
-        if (!isOrderQueryCheck && backendData.cartAction && backendData.cartAction.product && backendData.cartAction.quantity) {
+        // Auto-add to cart in front-end context ONLY if user is authenticated and backend confirmed a valid cart action
+        if (!isGuestMode && !isOrderQueryCheck && backendData.cartAction && backendData.cartAction.product && backendData.cartAction.quantity) {
           const actProd = backendData.cartAction.product
           const actQty = Number(backendData.cartAction.quantity) || 1
           const applicableSlab = (actProd.slabs || []).slice().reverse().find(s => actQty >= s.min_quantity)
@@ -2133,6 +2586,19 @@ Instructions:
         }
 
         let finalBotReply = backendData.reply
+
+        // Client-side Operational Disambiguation Guard:
+        // Ensure operational domain questions (invoices, delivery drivers) never display settings false positives
+        if (isInvoiceCheck && (backendData.matchedSetting?.id === 'privacy' || /Identified Setting:\s*Privacy/i.test(finalBotReply || ''))) {
+          backendData.matchedSetting = null
+          finalBotReply = `📄 **Ashirwad Enterprises — GST Tax Invoice Download Guide**\n\nEvery completed wholesale purchase is backed by an official, digitally signed GST Tax Invoice suitable for input tax credit (ITC) claims.\n\n### 📥 Step-by-Step Instructions:\n1. Open **[Wholesale Orders](/dashboard/orders)** from your dashboard menu.\n2. Locate the order you need an invoice for.\n3. Click **Download Tax Invoice (PDF)** on that order card.\n4. Your PDF invoice will download immediately with complete GST breakdown and commercial credentials.\n\n💡 *You can also ask: "Download invoice for order #[Order ID]" to get instant details for a specific purchase.*`
+        }
+
+        const isClientDriverCheck = /del(?:i|e)?v?er(?:y)?\s*(?:part(?:ner)?|driver|boy|agent|person|assigned|detil|detail)|driver|rider|who\s*is\s*delivering|assigned\s*driver|assigned\s*partner/i.test(query.toLowerCase())
+        if (isClientDriverCheck && (backendData.matchedSetting?.id === 'sessions' || /Identified Setting:\s*Active Sessions/i.test(finalBotReply || ''))) {
+          backendData.matchedSetting = null
+          finalBotReply = `🚚 **Delivery Partner Assignment Information**\n\nWhen you place a wholesale order in **[Cart & Checkout](/dashboard/checkout)** and it is approved at our Patna Central Hub:\n1. A dedicated logistics delivery partner and commercial vehicle are automatically assigned.\n2. The driver's name, contact phone number, vehicle number, and live GPS transit coordinates are accessible on **[Track Order](/dashboard/track)**.\n3. You will also receive an SMS/WhatsApp dispatch alert with driver contact details.`
+        }
         if (!finalBotReply) {
           if (isPremiumCancellationCheck) {
             if (isCurrentVip) {
@@ -2142,8 +2608,10 @@ Instructions:
             }
           } else if (isExplainCancelPolicyCheck) {
             finalBotReply = `📋 **${effectiveDistributorTitle} B2B Premium Cancellation Policy & Conditions:**\n\n**Cancellation Conditions & Policy:**\n• **Strictly Non-Refundable:** The ₹999/year subscription fee is **100% non-refundable** once activated. No partial, pro-rated, or credit refunds are provided upon cancellation.\n• **Immediate Revocation of Benefits:** 5 Free Express Deliveries per 4-month cycle, wholesale volume slab discounts, and 24-hr advance promotional stock access will be terminated immediately upon cancellation.\n• **Recurring Billing Stopped:** Any recurring renewal or auto-pay instructions are halted immediately.\n• **Account Standing:** Your account returns immediately to the Standard B2B distributor tier.\n\n**Standard Cancellation Steps (For Active Members):**\n1. Navigate to **Premium Dashboard** (\`/dashboard/premium\`) or **Profile** (\`/dashboard/profile\`).\n2. Locate the **Premium Membership** management section.\n3. Click the **Cancel Premium** / **Cancel Subscription** button.\n4. Review the lost benefits summary.\n5. Complete Email OTP verification (or confirmation) to secure the account against unauthorized downgrades.`
-          } else {
+          } else if (isPremiumCheck) {
             finalBotReply = `✨ **${effectiveDistributorTitle} B2B Premium Membership Features (₹999 / Year):**\n\n• ⚡ **5 Free Express Deliveries:** Loaded automatically every 4 months (15 free express shipments per year, saving up to ₹7,500 annually).\n• 🕒 **24-Hour Early Access:** Priority access to special promotional sales, warehouse clearance slots, and bulk allocations.\n• 🛡️ **VIP Priority Processing:** Orders flagged for expedited warehouse dispatch and minimum cancellation.\n• 📅 **1-Year Full Validity:** Active for 365 days from the date of upgrade.\n• 📜 **Official Accreditation:** Verified digital VIP certificate & scannable QR pass with instant GST tax invoices.\n\n*Annual fee: ₹999/year (Strictly non-refundable).*`
+          } else {
+            throw new Error('Backend chatbot returned empty reply');
           }
         }
 
@@ -2157,9 +2625,9 @@ Instructions:
           confidence: backendData.confidence || null,
           sources: backendData.sources || [],
           followUps: (Array.isArray(backendData.followUps) && backendData.followUps.length >= 2)
-            ? backendData.followUps.slice(0, 3)
+            ? backendData.followUps.slice(0, 4)
             : generateClientSmartFollowUps({
-                queryText: textToSend || currentInput,
+                queryText: query,
                 aiReply: finalBotReply,
                 matchedSetting: backendData.matchedSetting,
                 matchedOrder: backendData.matchedOrder,
@@ -2168,6 +2636,7 @@ Instructions:
                 isUserPremium: checkIsUserPremium()
               }),
           intents: backendData.intents || [],
+          festival: backendData.festival || null,
           products: isOrderQueryCheck ? [] : (backendData.products || []),
           orders: (isContactCheck || isProfileCheck || isPremiumCheck || isPremiumCancellationCheck) ? [] : (backendData.orders || (backendData.matchedOrder ? [backendData.matchedOrder] : [])),
           offers: isOrderQueryCheck ? [] : (backendData.offers || []),
@@ -2182,6 +2651,8 @@ Instructions:
           isProfileQuery: isProfileCheck,
           isInvoiceQuery: isInvoiceCheck,
           isPremiumQuery: isPremiumCheck && !isPremiumCancellationCheck,
+          isQrQuery: Boolean(backendData.isQrQuery) || /\b(qr|q\.r)\b|vip\s*pass|membership\s*pass|accreditation|certificate.*qr|scannable\s*qr|show.*(qr|pass|card)/i.test(query.toLowerCase()),
+          showQrCard: Boolean(backendData.isQrQuery) || /\b(qr|q\.r)\b|vip\s*pass|membership\s*pass|accreditation|certificate.*qr|scannable\s*qr|show.*(qr|pass|card)/i.test(query.toLowerCase()) || /here\s*is\s*your\s*(qr|pass)|scan\s*this\s*qr/i.test(finalBotReply || ''),
           premiumData: resolvedPremiumData,
           isPurchaseReportQuery: Boolean(backendData.isPurchaseReportQuery),
           reportSummary: backendData.reportSummary || null,
@@ -2193,7 +2664,7 @@ Instructions:
 
         setMessages(prev => [...prev, botMessage])
         if (!isOpen) setHasUnread(true)
-        return
+        return botMessage.text
       } catch (err) {
         console.warn('Backend chatbot route fallback:', err)
       }
@@ -2250,6 +2721,14 @@ Instructions:
       // Check for Order ID Token in user query (e.g. 7dc0bfb6 or #sd-123)
       const orderTokenMatch = lower.match(/([0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?|sd-[a-z0-9-]+|pd-[a-z0-9-]+|ex-[a-z0-9-]+|ord-[a-z0-9-]+|#[a-z0-9-]+)/i)
       let foundOrder = null
+      let foundSetting = null
+      try {
+        foundSetting = matchSettingsSection(query)
+      } catch (_) {}
+      let retrievedClientDocs = []
+      try {
+        retrievedClientDocs = retrieveKnowledge(query, 3)
+      } catch (_) {}
 
       if (orderTokenMatch) {
         const token = orderTokenMatch[1].replace('#', '').toLowerCase()
@@ -2281,6 +2760,8 @@ Instructions:
       const isCatalogQuery = cleanQ.includes('catalog') || cleanQ.includes('product') || cleanQ.includes('browse') || cleanQ.includes('available') || cleanQ.includes('all items') || cleanQ.includes('all drinks') || cleanQ.includes('all chips') || cleanQ.includes('show all product')
       const isOfferQuery = cleanQ.includes('offer') || cleanQ.includes('discount') || cleanQ.includes('slab') || cleanQ.includes('volume offer') || cleanQ.includes('deal') || cleanQ.includes('volume discount')
       const isContactOrOfficeQuery = /contact|contect|contactc|office|address|location|headquarters|head\s*office|phone|helpline|support\s*number|mobile\s*number|email|reach\s*us|call\s*us|desk/i.test(lower)
+      const isCompanyQuery = /(?:tell\s*me\s*about|what\s*is|about|details?\s*of|who\s*is|who\s*are\s*you)\s*(?:your\s*company|the\s*company|this\s*company|company|business|ashirwad|ashirwad\s*enterprises)|(?:about\s*us|company\s*profile|company\s*overview|company\s*details|about\s*the\s*business)/i.test(lower) || lower === 'about' || lower === 'about company' || lower === 'about us' || lower === 'company'
+      const isClientGreeting = /^(?:hi+|hello+|hey+|heyy+|namaste|pranam|hola|greetings?|good\s*(?:morning|afternoon|evening)|yo)\b/i.test(lower.trim().replace(/[!.,?]+$/, ''))
 
       const isProceduralQuery = isPurchaseReportQuery || isAllOrdersQuery || (!isCatalogQuery && !isOfferQuery && (isCancellationQuery || Boolean(orderTokenMatch) || lower.includes('order') || lower.includes('track') || lower.includes('partner') || lower.includes('driver') || lower.includes('step') || lower.includes('how to') || lower.includes('how do i') || lower.includes('process') || lower.includes('policy') || lower.includes('register') || lower.includes('login') || lower.includes('checkout') || lower.includes('complete order') || lower.includes('place order') || lower.includes('payment method') || lower.includes('contact') || lower.includes('help') || lower.includes('thank')))
 
@@ -2574,17 +3055,45 @@ Instructions:
           aiReply = `Hello ${userName}! 👋\n\n${formattedList}\n\nHow can I help you with these products today?`
         } else if (isProceduralQuery && (lower.includes('checkout') || lower.includes('complete order') || lower.includes('place order'))) {
           aiReply = `Here are the steps to complete your order on the Checkout page:\n\n1. **Review Your Cart:** Verify your selected products, quantities, and active volume slab discounts.\n2. **Confirm Delivery Address:** Check your registered delivery address in Patna/Bihar.\n3. **Choose Payment Option:** Select Cash on Delivery (COD), UPI, or Bank Transfer.\n4. **Apply Coupons:** Enter any promotional voucher code if available.\n5. **Confirm Order:** Click **Place Order** to generate your instant invoice and dispatch tracking number.`
-        } else if (lower.includes('what is ashirwad') || lower.includes('about ashirwad') || lower.includes('who are you') || lower.includes('company')) {
-          aiReply = `🏢 **Ashirwad Enterprises** is an ${authorizedTitle.toLowerCase()} platform where registered wholesale buyers across Bihar can purchase authentic beverages and snacks directly from our central Patna distribution hub, access exclusive volume slab discounts, and track express deliveries in real-time.`
+        } else if (isCompanyQuery || lower.includes('what is ashirwad') || lower.includes('about ashirwad') || lower.includes('who are you') || lower.includes('company')) {
+          aiReply = `🏢 **About Ashirwad Enterprises — Authorized Wholesale Distribution Hub for Bihar**\n\n**Ashirwad Enterprises** is Bihar's leading authorized central distributor and wholesaler for beverages and snack foods, bringing over **20+ years** of supply-chain excellence to regional retailers, wholesalers, hotels, and commercial partners.\n\n### 📦 Central Distribution Hub & Coverage\n• **Headquarters & Central Hub:** Patna Central Distribution Hub, Anisabad Bypass Road, Patna - 800002, Bihar\n• **Delivery Reach:** Rapid 24 to 48-hour delivery across all 38 districts of Bihar (Patna, Gaya, Muzaffarpur, Bhagalpur, Darbhanga, Begusarai, Purnia, Arrah, and all route networks).\n• **Operating Schedule:** Mon–Sat: 8:00 AM – 8:00 PM (24/7 online ordering & digital dispatch logging).\n\n### 🥤 Authorized Brand Portfolio\nWe distribute authentic products across all major beverage and snack segments:\n• **Carbonated Soft Drinks & Energy:** Pepsi, Diet Pepsi, 7UP, Mountain Dew, Mirinda, Sting Energy.\n• **Juices & Hydration:** Tropicana 100%, Slice Mango Drink, Aquafina Packaged Water, Gatorade Sports Drink.\n• **Snacks & Foods:** Lay's Potato Chips, Kurkure, Doritos Nachos, Cheetos, Uncle Chipps, Quaker Oats.\n\n### 💼 Wholesale Features & Commercial Benefits\n• **Tiered Volume Slabs:** Tier-1 and Tier-2 volume discounts apply automatically at checkout based on crate quantities.\n• **Flexible Payment:** Cash on Delivery (COD), Instant UPI / Net Banking via Razorpay, and instant zero-fee Wholesale Wallet.\n• **Compliance & Invoicing:** Digitally signed GST Tax Invoices provided with every completed order.\n\n📞 **Helpline:** +91 9431024300 / +91 6203984567\n✉️ **Support Email:** ashirwadenterprisesbihar@gmail.com`
         } else if (lower.includes('order') || lower.includes('track') || lower.includes('where is')) {
-          if (rawOrders && rawOrders.length > 0) {
+          if (isGuestMode) {
+            aiReply = `🔒 **Protected Information — Registered Account Required**\n\nHello **${userName}**, as a verified guest visitor, personal order tracking and commercial order history are strictly confidential and require an authenticated wholesale account.\n\n👉 **[Log In to Your Account](/login)** or **[Register as a Wholesale Partner](/register)** to view order details.\n\nHow can I assist you with our public wholesale catalog or delivery policies?`
+          } else if (rawOrders && rawOrders.length > 0) {
             const latest = rawOrders[0]
             aiReply = `📦 Here is your latest order **#${latest.id?.slice(0, 8).toUpperCase()}**:\n- **Status:** ${latest.status || 'Processing'}\n- **Total Amount:** ₹${Number(latest.total_amount || 0).toLocaleString('en-IN')}\n- **Payment Method:** ${latest.payment_method || 'Prepaid'}`
           } else {
             aiReply = `📦 You haven't placed any orders yet. Once you place an order, you can track its live delivery status right here!`
           }
+        } else if (isClientGreeting || /^(?:hi+|hello+|hey+|heyy+|namaste|pranam)\b/i.test(lower.trim())) {
+          if (isGuestMode) {
+            aiReply = `👋 Hello, **${userName.toUpperCase()}**!\n\nWelcome to **Ashirwad Enterprises**, your Authorized Central Distributor for Bihar.\n\nWhether you need to explore our public wholesale catalog, check bulk tier pricing & volume slabs, review our delivery coverage across Bihar, or learn about our payment methods and ordering policies, I am here to assist you instantly.\n\nHow can I help you with your wholesale procurement today?`
+          } else {
+            const activeFest = getFestivalContext().isFestivalActive ? getFestivalContext().currentFestival : null
+            const festivalOfferPhrase = activeFest ? `, or explore our active ${activeFest.name} volume offers` : `, or explore active volume slab discounts`
+            aiReply = `👋 Hello again, **${userName.toUpperCase()}**!\n\nWelcome back to **Ashirwad Enterprises**, your Authorized Central Distributor for Bihar.\n\nWhether you need to check live warehouse stock, review your recent wholesale orders, track a dispatch from our Patna Central Hub${festivalOfferPhrase}, I am here to assist you instantly.\n\nHow can I help you with your wholesale procurement today?`
+          }
+        } else if (foundSetting) {
+          const stepLines = (foundSetting.stepByStepInstructions || []).map(step => step.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')).join('\n')
+          aiReply = `### ⚙️ Identified Setting: ${foundSetting.label} (Group: ${foundSetting.group})\n\n📍 **Location in Website:** [${foundSetting.label}](${foundSetting.url})\n\n${foundSetting.summary}\n\n**Step-by-Step Navigation & Instructions:**\n${stepLines}\n\n💡 *You can click the **⚙️ Open ${foundSetting.label}** button directly below to jump straight to this section!*`
+        } else if (retrievedClientDocs && retrievedClientDocs.length > 0 && retrievedClientDocs[0].score >= 3) {
+          const topDoc = retrievedClientDocs[0]
+          aiReply = `### 📋 ${topDoc.title} (${topDoc.category})\n\n${topDoc.text}\n\n💡 *For full details, visit our official [Policies](/${topDoc.category.toLowerCase().includes('policy') ? 'privacy-policy' : 'about'}).*`
+        } else if (lower.includes('payment') || lower.includes('cod') || lower.includes('how to pay')) {
+          aiReply = `💳 **Ashirwad Enterprises — Accepted Payment Methods**\n\nWe provide multiple secure payment modes for wholesale orders:\n\n1. **Cash on Delivery (COD):** Pay in cash directly at your doorstep/shop upon stock handover.\n2. **Online Payment (Razorpay):** Instant digital clearance via UPI (Google Pay, PhonePe, Paytm), Credit/Debit Cards, and Net Banking.\n3. **Wholesale Store Wallet:** 1-click checkout with zero processing delay. Refunds are credited instantly to your wallet.\n\n💡 *You can select your preferred payment method on the [Checkout Page](/dashboard/checkout).*`
+        } else if (lower.includes('deliver') || lower.includes('shipping') || lower.includes('timing')) {
+          aiReply = `🚚 **Ashirwad Enterprises — Delivery & Fulfillment Timelines**\n\n• **Standard Distribution:** 24 to 48 hours warehouse dispatch across Bihar (Free of charge).\n• **Priority Express Delivery:** Same-day dispatch if ordered before 12:00 PM (Standard ₹500 fee / 100% Free for VIP Partners).\n• **Doorstep Handover:** All deliveries include secure 4-digit OTP handover verification.\n\n📍 *Commercial logistics coverage across all 38 districts of Bihar.*`
+        } else if (lower.includes('contact') || lower.includes('helpline') || lower.includes('phone') || lower.includes('support number')) {
+          aiReply = `🏢 **Ashirwad Enterprises — Distribution Hub & Helpline**\n\n• **Central Distribution Hub:** Patna Central Distribution Hub, Anisabad Bypass Road, Patna - 800002, Bihar\n• **📞 Phone Helpline:** +91 9431024300 / +91 6203984567\n• **✉️ Support Email:** ashirwadenterprisesbihar@gmail.com\n• **⏰ Working Hours:** Mon–Sat: 8:00 AM – 8:00 PM IST\n\n👉 **[Raise Support Ticket](/support/ticket)** | **[Live Chat Assistance](/support/chat)**`
+        } else if (lower.includes('moq') || lower.includes('minimum order')) {
+          aiReply = `📦 **Ashirwad Enterprises — Minimum Order Quantities (MOQ)**\n\nAs an authorized B2B wholesale distributor, our minimum order quantities are:\n\n• **Beverages (Soft drinks, juices):** Minimum **1 case** per SKU.\n• **Snacks (Chips, Kurkure, Namkeen):** Minimum **1 carton / box** per SKU.\n\n💡 *Volume slab discounts activate automatically as you increase case counts!*`
         } else {
-          aiReply = `Namaste **${userName}**! I'm your Ashirwad Enterprises Assistant. I can help you search wholesale products, verify warehouse stock, check slab discounts, or manage your cart.`
+          if (isGuestMode) {
+            aiReply = `Hello **${userName}**! Welcome to Ashirwad Enterprises. I'm here to assist you with our public wholesale catalog, bulk volume slab pricing, delivery coverage across Bihar, and payment methods. What can I help you find today?`
+          } else {
+            aiReply = `Hello **${userName}**! I'm your Ashirwad Enterprises Assistant. I can help you search wholesale products, verify warehouse stock, check slab discounts, or manage your cart.`
+          }
         }
       }
 
@@ -2601,6 +3110,9 @@ Instructions:
         type: 'bot',
         text: sanitizeBotReply(aiReply, effectiveDistributorTitle),
         timestamp: new Date().toISOString(),
+        matchedSetting: foundSetting || null,
+        confidence: foundSetting ? 0.95 : (retrievedClientDocs[0]?.score ? Math.min(0.9, retrievedClientDocs[0].score * 0.1) : 0.75),
+        sources: foundSetting ? [{ title: foundSetting.label, category: 'Settings', section: foundSetting.group, url: foundSetting.url }] : (retrievedClientDocs.map(d => ({ title: d.title, category: d.category, section: d.title }))),
         products: (isAllOrdersQuery || isCancellationQuery || isClientPremiumCancellationQuery || Boolean(orderTokenMatch) || isProceduralQuery || isClientPremiumCheck) ? [] : (matchedProducts.length > 0 ? matchedProducts : (isCatalogQuery ? (rawProducts || []) : [])),
         orders: (isAllOrdersQuery || isClientPremiumCheck || isClientPremiumCancellationQuery) ? [] : (foundOrder ? [foundOrder] : (isCancellationQuery ? (rawOrders || []).slice(0, 2) : [])),
         isCancellationQuery: isCancellationQuery,
@@ -2613,7 +3125,7 @@ Instructions:
         matchedOrder: (isAllOrdersQuery || isClientPremiumCheck || isClientPremiumCancellationQuery) ? null : foundOrder,
         offers: lower.includes('offer') || lower.includes('discount') ? (rawOffers || []).slice(0, 4) : [],
         followUps: generateClientSmartFollowUps({
-          queryText: textToSend || currentInput,
+          queryText: query,
           aiReply,
           matchedSetting: foundSetting,
           matchedOrder: foundOrder,
@@ -2626,19 +3138,24 @@ Instructions:
 
       setMessages(prev => [...prev, fallbackBotMessage])
       if (!isOpen) setHasUnread(true)
+      return fallbackBotMessage.text
 
     } catch (err) {
       console.error('Final chatbot error:', err)
+      const errReply = isGuestMode
+        ? `👋 Hello **${userName}**! Welcome to **Ashirwad Enterprises**. I'm here to assist you with our public wholesale catalog, bulk volume slab pricing, delivery coverage across Bihar, and payment methods. What can I help you find today?`
+        : `Hello **${userName}**! How can I assist you with your wholesale orders, products, or account at **Ashirwad Enterprises** today?`
       setMessages(prev => [
         ...prev,
         {
           id: Date.now() + 1,
           type: 'bot',
-          text: `Namaste **${userName}**! How can I assist you with your wholesale orders, products, or account today?`,
+          text: errReply,
           timestamp: new Date().toISOString(),
           showQuickActions: true
         }
       ])
+      return errReply
     } finally {
       setLoading(false)
     }
@@ -2646,6 +3163,7 @@ Instructions:
 
   // Quick Action Buttons (Enterprise Minimalist Architecture)
   const quickActionItems = [
+    { icon: '🎙️', label: 'Voice Assistant', desc: 'Speaking to AI bot with live visualizer', isVoiceAssistant: true },
     { icon: '📦', label: 'Product Catalog', desc: 'All warehouse stock & pricing', query: 'Show all available products in product catalog' },
     { icon: '🍿', label: 'Chips & Snacks', desc: "Lay's, Kurkure & snacks", query: 'Show me Lays and Kurkure snacks' },
     { icon: '🥤', label: 'Cold Beverages', desc: 'Pepsi, Sting, 7UP & Dew', query: 'Show me Pepsi, Sting and Mountain Dew drinks' },
@@ -2656,6 +3174,19 @@ Instructions:
     { icon: '🏢', label: 'About Distributor', desc: 'Patna central hub & details', query: 'What is Ashirwad Enterprises?' }
   ]
 
+  const guestActionItems = [
+    { icon: '📦', label: 'Wholesale Catalog', desc: 'All authentic products & wholesale pricing', query: 'Show all available products in product catalog' },
+    { icon: '🏷️', label: 'Volume Slab Discounts', desc: 'Active tier savings for retail partners', query: 'What offers and discounts are available?' },
+    { icon: '🚚', label: 'Delivery Timelines', desc: '24-48 hrs dispatch across Bihar', query: 'What are your delivery schedules in Bihar?' },
+    { icon: '💳', label: 'Payment Options', desc: 'COD, UPI, Netbanking & Cards', query: 'What are the accepted payment methods?' },
+    { icon: '📋', label: 'Minimum Order Quantities', desc: 'MOQ rules for beverages & snacks', query: 'What is the minimum order quantity (MOQ)?' },
+    { icon: '🛡️', label: 'Return & Damage Policy', desc: '24-hour reporting & refunds', query: 'What is your return and refund policy?' },
+    { icon: '🏢', label: 'About Distributor', desc: 'Patna central hub & official helpline', query: 'What is Ashirwad Enterprises?' },
+    { icon: '📝', label: 'Register as Partner', desc: 'Become a verified wholesale dealer', query: 'How to register as a partner?' }
+  ]
+
+  const activeSuiteItems = (isGuestMode ? guestActionItems : quickActionItems).filter(item => !item.isVoiceAssistant || canAccessVoiceChat)
+
   const cartItems = Object.values(cartState.items || {})
 
   return (
@@ -2665,14 +3196,300 @@ Instructions:
           0% { transform: rotate(0deg); }
           100% { transform: rotate(360deg); }
         }
+        @keyframes auraPulse {
+          0%, 100% { opacity: 0.55; }
+          50% { opacity: 0.9; }
+        }
+        @keyframes liveRadarPing {
+          0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+          70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+          100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+        @keyframes floatingLauncher {
+          0%, 100% { transform: translateY(0px) translateZ(0); }
+          50% { transform: translateY(-3.5px) translateZ(0); }
+        }
+        @keyframes logoSheen {
+          0%, 65% { transform: translateX(-140%) rotate(25deg); opacity: 0; }
+          72% { opacity: 0.85; }
+          82% { transform: translateX(140%) rotate(25deg); opacity: 0.85; }
+          88%, 100% { opacity: 0; }
+        }
+        @keyframes orbFloatA {
+          0%, 100% { transform: translate(0, 0) scale(1); }
+          50% { transform: translate(12px, -15px) scale(1.08); }
+        }
+        @keyframes orbFloatB {
+          0%, 100% { transform: translate(0, 0) scale(1); }
+          50% { transform: translate(-14px, 12px) scale(1.06); }
+        }
+        @keyframes audioWaveBar {
+          0%, 100% { height: 4px; }
+          50% { height: 14px; }
+        }
+        @keyframes voicePulsingRing {
+          0%, 100% { box-shadow: 0 2px 6px rgba(239, 68, 68, 0.2); }
+          50% { box-shadow: 0 2px 10px rgba(239, 68, 68, 0.4); }
+        }
+        @keyframes talkingAvatarRing {
+          0% { box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.65); }
+          70% { box-shadow: 0 0 0 7px rgba(234, 88, 12, 0); }
+          100% { box-shadow: 0 0 0 0 rgba(234, 88, 12, 0); }
+        }
+        @keyframes aiSparkleRotate {
+          0% { transform: scale(0.88) rotate(0deg); filter: drop-shadow(0 0 3px rgba(245, 158, 11, 0.6)); }
+          50% { transform: scale(1.18) rotate(180deg); filter: drop-shadow(0 0 8px rgba(234, 88, 12, 0.95)) drop-shadow(0 0 12px rgba(14, 165, 233, 0.65)); }
+          100% { transform: scale(0.88) rotate(360deg); filter: drop-shadow(0 0 3px rgba(245, 158, 11, 0.6)); }
+        }
+        @keyframes aiMicroSparkle {
+          0%, 100% { transform: scale(0.7) rotate(0deg); opacity: 0.35; }
+          50% { transform: scale(1.25) rotate(-90deg); opacity: 1; filter: drop-shadow(0 0 6px #38bdf8); }
+        }
+        @keyframes aiOrbitRing1 {
+          0% { transform: rotateX(65deg) rotateZ(0deg); }
+          100% { transform: rotateX(65deg) rotateZ(360deg); }
+        }
+        @keyframes aiPhotonTravel {
+          0% { transform: rotate(0deg) translateX(22px) rotate(0deg); opacity: 0.35; }
+          50% { transform: rotate(180deg) translateX(22px) rotate(-180deg); opacity: 1; filter: drop-shadow(0 0 7px #38bdf8); }
+          100% { transform: rotate(360deg) translateX(22px) rotate(-360deg); opacity: 0.35; }
+        }
+        @keyframes aiEqualizerBar1 {
+          0%, 100% { height: 2.5px; }
+          50% { height: 7px; }
+        }
+        @keyframes aiEqualizerBar2 {
+          0%, 100% { height: 7px; }
+          50% { height: 3px; }
+        }
+        @keyframes aiEqualizerBar3 {
+          0%, 100% { height: 3px; }
+          50% { height: 8px; }
+        }
+        @keyframes aiCoinFloat {
+          0%, 100% { transform: translateY(0px) scale(1); }
+          50% { transform: translateY(-1.5px) scale(1.02); }
+        }
         .chatbot-aura-ring {
           position: absolute;
-          inset: -3px;
+          inset: -3.5px;
           border-radius: 50%;
-          background: conic-gradient(from 0deg, #f97316, #ea580c, #3b82f6, #f97316);
-          animation: auraRotate 4s linear infinite;
+          background: conic-gradient(from 0deg, #ff671f, #f59e0b, #10b981, #0284c7, #ea580c, #ff671f);
+          animation: auraRotate 3.8s linear infinite;
           z-index: 0;
-          opacity: 0.85;
+          opacity: 0.90;
+          filter: blur(2px);
+          pointer-events: none;
+          will-change: transform;
+          transform: translateZ(0);
+          -webkit-mask: radial-gradient(circle, transparent 65%, black 72%);
+          mask: radial-gradient(circle, transparent 65%, black 72%);
+        }
+        .chatbot-aura-ring-glow {
+          position: absolute;
+          inset: -7px;
+          border-radius: 50%;
+          background: radial-gradient(circle, rgba(255, 103, 31, 0.42) 20%, rgba(245, 158, 11, 0.22) 50%, rgba(14, 165, 233, 0.12) 65%, transparent 75%);
+          animation: auraPulse 2.8s ease-in-out infinite;
+          z-index: -1;
+          filter: blur(6px);
+          pointer-events: none;
+        }
+        .chatbot-launcher-wrap {
+          transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .chatbot-launcher-wrap:hover {
+          transform: scale(1.08) translateY(-2px);
+        }
+        .chatbot-launcher-wrap:active {
+          transform: scale(0.94);
+        }
+        .chatbot-sheen-sweep {
+          position: absolute;
+          top: -20%;
+          left: -20%;
+          width: 140%;
+          height: 140%;
+          background: linear-gradient(90deg, transparent 20%, rgba(255, 255, 255, 0.85) 50%, transparent 80%);
+          animation: logoSheen 5s ease-in-out infinite;
+          pointer-events: none;
+          z-index: 3;
+        }
+        .chat-glass-frame {
+          background: rgba(255, 255, 255, 0.94) !important;
+          backdrop-filter: blur(36px) saturate(210%) !important;
+          -webkit-backdrop-filter: blur(36px) saturate(210%) !important;
+          border: 1.5px solid rgba(255, 255, 255, 0.9) !important;
+          box-shadow: 0 32px 85px -15px rgba(10, 29, 83, 0.28), 0 12px 28px -6px rgba(0, 75, 147, 0.12), inset 0 1px 1.5px rgba(255, 255, 255, 1) !important;
+        }
+        .chat-glass-header {
+          background: rgba(255, 255, 255, 0.95) !important;
+          backdrop-filter: blur(28px) saturate(200%) !important;
+          -webkit-backdrop-filter: blur(28px) saturate(200%) !important;
+          border-bottom: 1px solid rgba(254, 215, 170, 0.75) !important;
+          box-shadow: 0 4px 18px -2px rgba(10, 29, 83, 0.05) !important;
+        }
+        .chat-glass-icon-btn {
+          background: rgba(241, 245, 249, 0.85) !important;
+          backdrop-filter: blur(12px) !important;
+          -webkit-backdrop-filter: blur(12px) !important;
+          border: 1px solid rgba(226, 232, 240, 0.95) !important;
+          color: #475569 !important;
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+          transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        }
+        .chat-glass-icon-btn:hover {
+          background: rgba(255, 247, 237, 0.95) !important;
+          color: #ea580c !important;
+          border-color: rgba(254, 215, 170, 0.95) !important;
+          transform: translateY(-1px) scale(1.05) !important;
+          box-shadow: 0 3px 8px rgba(234, 88, 12, 0.12) !important;
+        }
+        .chat-glass-icon-btn:active {
+          transform: scale(0.95) !important;
+        }
+        .chat-glass-input-dock {
+          background: #ffffff !important;
+          border-top: 1px solid rgba(226, 232, 240, 0.85) !important;
+          box-shadow: 0 -4px 16px rgba(10, 29, 83, 0.04) !important;
+          position: relative !important;
+          z-index: 30 !important;
+          isolation: isolate !important;
+        }
+        .chat-unified-input-capsule {
+          background: #ffffff !important;
+          border: 1.5px solid #fed7aa !important;
+          box-shadow: none !important;
+          outline: none !important;
+          -webkit-tap-highlight-color: transparent !important;
+          transition: border-color 0.18s ease !important;
+        }
+        .chat-unified-input-capsule:hover {
+          border-color: #fdba74 !important;
+          box-shadow: none !important;
+        }
+        .chat-unified-input-capsule:focus,
+        .chat-unified-input-capsule:focus-within,
+        .chat-unified-input-capsule:focus-visible {
+          border-color: #fdba74 !important;
+          box-shadow: none !important;
+          outline: none !important;
+        }
+        .chat-unified-input-capsule input,
+        .chat-unified-input-capsule input:focus,
+        .chat-unified-input-capsule input:focus-visible {
+          outline: none !important;
+          box-shadow: none !important;
+          border: none !important;
+          -webkit-focus-ring-color: transparent !important;
+        }
+        .chat-unified-input-capsule input::placeholder {
+          color: #94a3b8 !important;
+          font-weight: 450 !important;
+          opacity: 1 !important;
+        }
+        .chat-squircle-btn {
+          width: 32px !important;
+          height: 32px !important;
+          border-radius: 10px !important;
+          background: #f8fafc !important;
+          border: 1px solid #e2e8f0 !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          cursor: pointer !important;
+          flex-shrink: 0 !important;
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+          transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
+          outline: none !important;
+          -webkit-tap-highlight-color: transparent !important;
+        }
+        .chat-squircle-btn:hover {
+          background: #f1f5f9 !important;
+          border-color: #cbd5e1 !important;
+          transform: translateY(-1px) !important;
+        }
+        .chat-squircle-btn:active {
+          transform: scale(0.96) !important;
+        }
+        .chat-squircle-btn:focus,
+        .chat-squircle-btn:focus-visible {
+          outline: none !important;
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+        }
+        @media (max-width: 768px) {
+          .chat-glass-input-dock {
+            padding: 5px 8px 6px !important;
+            gap: 4px !important;
+          }
+          .chat-squircle-btn {
+            width: 29px !important;
+            height: 29px !important;
+            border-radius: 9px !important;
+          }
+        }
+        .chat-bot-bubble-glass {
+          background: #ffffff !important;
+          border: 1.5px solid rgba(254, 215, 170, 0.85) !important;
+          box-shadow: 0 4px 18px -2px rgba(234, 88, 12, 0.06), 0 1px 3px rgba(0, 0, 0, 0.02) !important;
+        }
+        .chat-user-bubble-glass {
+          background: linear-gradient(135deg, #ff671f 0%, #ea580c 100%) !important;
+          color: #ffffff !important;
+          box-shadow: 0 4px 16px rgba(234, 88, 12, 0.28) !important;
+          border: 1px solid rgba(255, 255, 255, 0.25) !important;
+        }
+        .chat-setting-glass-card {
+          background: linear-gradient(135deg, rgba(255, 247, 237, 0.9) 0%, rgba(255, 237, 213, 0.72) 100%) !important;
+          backdrop-filter: blur(16px) !important;
+          -webkit-backdrop-filter: blur(16px) !important;
+          border: 1.5px solid rgba(251, 146, 60, 0.45) !important;
+          box-shadow: 0 6px 20px -3px rgba(234, 88, 12, 0.12), inset 0 1px 1px rgba(255, 255, 255, 0.9) !important;
+        }
+        .chat-followup-glass-chip {
+          background: #ffffff !important;
+          border: 1px solid rgba(10, 29, 83, 0.12) !important;
+          box-shadow: 0 2px 6px rgba(10, 29, 83, 0.04) !important;
+          color: #0a1d53 !important;
+          transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        }
+        .chat-followup-glass-chip:hover {
+          background: #f0f9ff !important;
+          border-color: #004b93 !important;
+          color: #004b93 !important;
+          transform: translateY(-1.5px) !important;
+          box-shadow: 0 6px 16px rgba(0, 75, 147, 0.15) !important;
+        }
+        .chat-followup-glass-chip:active {
+          transform: scale(0.97) !important;
+        }
+        .quick-suite-glass-sheet {
+          background: #ffffff !important;
+          border: 1px solid rgba(226, 232, 240, 0.95) !important;
+          box-shadow: 0 16px 40px -8px rgba(10, 29, 83, 0.18), 0 4px 14px rgba(0, 0, 0, 0.06) !important;
+        }
+        .quick-suite-hero-voice {
+          transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        }
+        .quick-suite-hero-voice:hover {
+          transform: translateY(-1px) !important;
+          border-color: #ff671f !important;
+          box-shadow: 0 8px 24px rgba(234, 88, 12, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.35) !important;
+        }
+        .quick-suite-hero-voice:active {
+          transform: scale(0.98) !important;
+        }
+        .quick-suite-tile-btn {
+          transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        }
+        .quick-suite-tile-btn:hover {
+          transform: translateY(-1.5px) !important;
+          border-color: rgba(234, 88, 12, 0.65) !important;
+          background: rgba(255, 247, 237, 0.96) !important;
+          box-shadow: 0 4px 14px rgba(234, 88, 12, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+        }
+        .quick-suite-tile-btn:active {
+          transform: scale(0.97) !important;
         }
         .qty-input-box {
           width: 48px !important;
@@ -2687,43 +3504,18 @@ Instructions:
           outline: none !important;
           box-shadow: inset 0 1px 2px rgba(0,0,0,0.06) !important;
         }
-        .quick-chip-btn {
-          background: #ffffff;
-          border: 1.5px solid #e2e8f0;
-          color: #1e293b;
-          border-radius: 24px;
-          padding: 6px 14px;
-          font-size: 11.5px;
-          font-weight: 700;
-          letter-spacing: -0.1px;
-          cursor: pointer;
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-          transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          user-select: none;
-        }
-        .quick-chip-btn:hover {
-          background: #0f172a;
-          border-color: #0f172a;
-          color: #ffffff;
-          transform: translateY(-1.5px);
-          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
-        }
-        .quick-chip-btn:active {
-          transform: scale(0.96);
-        }
         .ticket-modal-card {
-          background: #ffffff;
-          border: 1.5px solid #fca5a5;
-          border-radius: 16px;
-          padding: 14px;
-          box-shadow: 0 10px 25px rgba(239, 68, 68, 0.12);
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-          width: 100%;
+          background: rgba(255, 255, 255, 0.92) !important;
+          backdrop-filter: blur(20px) !important;
+          -webkit-backdrop-filter: blur(20px) !important;
+          border: 1.5px solid rgba(252, 165, 165, 0.8) !important;
+          border-radius: 18px !important;
+          padding: 14px !important;
+          box-shadow: 0 12px 30px rgba(239, 68, 68, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 10px !important;
+          width: 100% !important;
         }
       `}</style>
 
@@ -2731,61 +3523,91 @@ Instructions:
       <AnimatePresence>
         {(!isOpen || isMinimized) && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.8 }}
+            initial={{ opacity: 0, scale: 0.8, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.8, y: 10 }}
             style={{
               position: 'fixed',
-              bottom: isMobile ? 16 : 24,
-              right: isMobile ? 14 : 24,
+              bottom: isMobile ? 14 : 20,
+              right: isMobile ? 14 : 20,
               zIndex: 99999,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'flex-end',
-              gap: 6,
+              gap: 12,
               pointerEvents: 'none',
+              isolation: 'isolate',
+              contain: 'layout style',
               fontFamily: "'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif"
             }}
           >
             {!isOpen && (
               <motion.div
-                initial={{ opacity: 0, y: 8, scale: 0.9 }}
+                initial={{ opacity: 0, y: 6, scale: 0.9 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.9 }}
+                exit={{ opacity: 0, y: 6, scale: 0.9 }}
+                whileHover={{ scale: 1.04, y: -2 }}
                 style={{
-                  background: 'rgba(255, 255, 255, 0.94)',
-                  backdropFilter: 'blur(16px)',
-                  WebkitBackdropFilter: 'blur(16px)',
-                  color: '#0f172a',
+                  background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 247, 237, 0.90) 100%)',
+                  backdropFilter: 'blur(20px) saturate(190%)',
+                  WebkitBackdropFilter: 'blur(20px) saturate(190%)',
+                  color: '#0a1d53',
                   padding: '4px 10px',
                   borderRadius: 16,
                   fontSize: 10,
-                  fontWeight: 700,
-                  boxShadow: '0 6px 18px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(249, 115, 22, 0.12)',
-                  border: '1px solid rgba(254, 215, 170, 0.85)',
+                  fontWeight: 800,
+                  boxShadow: '0 6px 20px -3px rgba(10, 29, 83, 0.10), 0 2px 6px rgba(234, 88, 12, 0.12), inset 0 1px 1.5px rgba(255, 255, 255, 1)',
+                  border: '1.2px solid rgba(254, 215, 170, 0.95)',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 5,
+                  gap: 6,
                   cursor: 'pointer',
                   userSelect: 'none',
-                  pointerEvents: 'auto'
+                  pointerEvents: 'auto',
+                  transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)'
                 }}
                 onClick={() => { setIsOpen(true); setIsMinimized(false); }}
               >
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', display: 'inline-block' }} />
-                <span style={{ letterSpacing: -0.1 }}>Ashirwad AI Assistant • Online</span>
+                <span style={{ letterSpacing: -0.15, background: 'linear-gradient(90deg, #0a1d53 0%, #c2410c 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
+                  Ashirwad AI Assistant • Online
+                </span>
               </motion.div>
             )}
 
-            <motion.div
-              whileHover={{ scale: 1.06 }}
-              whileTap={{ scale: 0.94 }}
-              style={{ position: 'relative', width: isMobile ? 44 : 48, height: isMobile ? 44 : 48, pointerEvents: 'auto' }}
+            <div
+              className="chatbot-launcher-wrap"
+              style={{
+                position: 'relative',
+                width: isMobile ? 46 : 50,
+                height: isMobile ? 46 : 50,
+                pointerEvents: 'auto',
+                willChange: 'transform',
+                animation: 'floatingLauncher 3.5s ease-in-out infinite'
+              }}
             >
-              {/* Animated Glowing Gradient Ring */}
+              {/* Soft Ambient Radial Glow (Multi-Spectrum) */}
+              <div className="chatbot-aura-ring-glow" />
+
+              {/* Animated Conic Spectrum Ring */}
               <div className="chatbot-aura-ring" />
 
+              {/* 3D Gyroscopic Cyber-Cyan Orbital Ring */}
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: -2,
+                  borderRadius: '50%',
+                  border: '1px solid rgba(14, 165, 233, 0.40)',
+                  borderTopColor: '#38bdf8',
+                  borderBottomColor: 'transparent',
+                  animation: 'aiOrbitRing1 5s linear infinite',
+                  pointerEvents: 'none',
+                  zIndex: 0
+                }}
+              />
+
               <button
+                type="button"
                 onClick={() => {
                   if (isOpen && isMinimized) {
                     setIsMinimized(false)
@@ -2801,90 +3623,176 @@ Instructions:
                   width: '100%',
                   height: '100%',
                   borderRadius: '50%',
-                  background: '#ffffff',
-                  border: '2px solid #fed7aa',
-                  boxShadow: '0 6px 16px rgba(0, 0, 0, 0.16)',
+                  background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.82) 0%, rgba(255, 247, 237, 0.60) 50%, rgba(254, 215, 170, 0.42) 100%)',
+                  backdropFilter: 'blur(24px) saturate(200%)',
+                  WebkitBackdropFilter: 'blur(24px) saturate(200%)',
+                  border: '1.5px solid rgba(255, 255, 255, 0.95)',
+                  boxShadow: '0 10px 28px -2px rgba(234, 88, 12, 0.32), 0 3px 10px rgba(10, 29, 83, 0.10), inset 0 2px 3px rgba(255, 255, 255, 0.95), inset 0 -1.5px 2px rgba(234, 88, 12, 0.18)',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   outline: 'none',
-                  overflow: 'hidden',
+                  overflow: 'visible',
                   padding: 0
                 }}
               >
-                <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#ffffff', borderRadius: '50%', padding: 3 }}>
+                {/* Light Sheen Sweep Overlay */}
+                <div className="chatbot-sheen-sweep" style={{ borderRadius: '50%' }} />
+
+                {/* Inner White Medallion (Pure circular crop, zero white rectangular corners!) */}
+                <div
+                  style={{
+                    position: 'relative',
+                    width: isMobile ? 35 : 38,
+                    height: isMobile ? 35 : 38,
+                    borderRadius: '50%',
+                    background: 'linear-gradient(145deg, #ffffff 0%, #fffbf5 100%)',
+                    border: '1.5px solid #fed7aa',
+                    boxShadow: '0 4px 12px rgba(234, 88, 12, 0.18), inset 0 1px 2px rgba(255, 255, 255, 1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                    zIndex: 2,
+                    animation: 'aiCoinFloat 3.2s ease-in-out infinite'
+                  }}
+                >
                   <img
-                    src="/ashirwad_logo_icon.png"
-                    alt="Ashirwad Enterprises Logo"
-                    style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '50%' }}
+                    src="/image.webp"
+                    alt="Ashirwad Enterprises AI Logo"
+                    width={isMobile ? 31 : 34}
+                    height={isMobile ? 31 : 34}
+                    loading="eager"
+                    decoding="async"
+                    onError={(e) => { e.currentTarget.src = '/ashirwad_logo_icon.webp' }}
+                    style={{
+                      width: '88%',
+                      height: '88%',
+                      objectFit: 'contain',
+                      borderRadius: '50%',
+                      filter: 'drop-shadow(0 1px 2px rgba(10, 29, 83, 0.12))'
+                    }}
                   />
-                  {hasUnread && (
-                    <span
-                      style={{
-                        position: 'absolute',
-                        top: 1,
-                        right: 1,
-                        width: 9,
-                        height: 9,
-                        background: '#ef4444',
-                        borderRadius: '50%',
-                        border: '2px solid #ffffff'
-                      }}
-                    />
-                  )}
+
+                  {/* Micro Equalizer AI Intelligence Indicator at the bottom of the coin */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 2,
+                      left: '50%',
+                      transform: 'translateX(-50%)',
+                      display: 'flex',
+                      alignItems: 'flex-end',
+                      gap: 1.5,
+                      height: 8,
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    <span style={{ width: 2, background: 'linear-gradient(to top, #ea580c, #f59e0b)', borderRadius: 1, animation: 'aiEqualizerBar1 1.2s ease-in-out infinite' }} />
+                    <span style={{ width: 2, background: 'linear-gradient(to top, #0ea5e9, #38bdf8)', borderRadius: 1, animation: 'aiEqualizerBar2 1s ease-in-out infinite' }} />
+                    <span style={{ width: 2, background: 'linear-gradient(to top, #10b981, #34d399)', borderRadius: 1, animation: 'aiEqualizerBar3 1.4s ease-in-out infinite' }} />
+                  </div>
                 </div>
+
+                {/* Status Indicator: Unread Notification Badge */}
+                {hasUnread && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 1,
+                      right: 1,
+                      width: 11,
+                      height: 11,
+                      background: '#ef4444',
+                      borderRadius: '50%',
+                      border: '2px solid #ffffff',
+                      boxShadow: '0 0 8px #ef4444, 0 0 14px rgba(239, 68, 68, 0.6)',
+                      animation: 'voicePulsingRing 1.8s infinite',
+                      zIndex: 5
+                    }}
+                  />
+                )}
               </button>
-            </motion.div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* Main Glassmorphic Chatbot Panel (Compact Sizing) */}
       <AnimatePresence>
-        {isOpen && (
+        {isOpen && !isVoiceAssistantOpen && (
           <motion.div
             initial={{ opacity: 0, y: 20, scale: 0.96 }}
             animate={{
               opacity: 1,
               y: 0,
               scale: 1,
-              height: isMinimized ? '52px' : (isMobile ? '82vh' : '520px')
+              height: isMinimized ? '52px' : (isMobile ? '70vh' : '520px')
             }}
             exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+            className="chat-glass-frame"
             style={{
               position: 'fixed',
-              bottom: isMobile ? 10 : 72,
-              right: isMobile ? 10 : 20,
-              width: isMobile ? 'calc(100vw - 20px)' : '375px',
-              maxHeight: isMinimized ? '54px' : (isMobile ? '82vh' : '540px'),
+              bottom: isMobile ? 8 : 72,
+              left: isMobile ? 8 : 'auto',
+              right: isMobile ? 8 : 20,
+              width: isMobile ? 'calc(100vw - 16px)' : '375px',
+              maxWidth: isMobile ? 'calc(100% - 16px)' : '385px',
+              maxHeight: isMinimized ? '54px' : (isMobile ? '70vh' : '540px'),
               zIndex: 99998,
-              background: 'rgba(255, 255, 255, 0.96)',
-              backdropFilter: 'blur(24px) saturate(190%)',
-              WebkitBackdropFilter: 'blur(24px) saturate(190%)',
-              borderRadius: 18,
-              boxShadow: '0 20px 48px rgba(10, 29, 83, 0.18), 0 4px 16px rgba(0, 0, 0, 0.06)',
-              border: '1px solid rgba(255, 255, 255, 0.9)',
+              borderRadius: isMobile ? 14 : 18,
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
               fontFamily: "'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif"
             }}
           >
-            {/* Professional Enterprise Glassmorphic Header */}
+            {/* Optical Glass Depth Refraction Orbs (Behind Content) */}
             <div
               style={{
-                background: 'linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)',
+                position: 'absolute',
+                top: -40,
+                right: -40,
+                width: 180,
+                height: 180,
+                borderRadius: '50%',
+                background: 'radial-gradient(circle, rgba(249, 115, 22, 0.18) 0%, rgba(249, 115, 22, 0) 70%)',
+                filter: 'blur(28px)',
+                pointerEvents: 'none',
+                zIndex: 0,
+                animation: 'orbFloatA 8s ease-in-out infinite'
+              }}
+            />
+            <div
+              style={{
+                position: 'absolute',
+                bottom: 30,
+                left: -40,
+                width: 170,
+                height: 170,
+                borderRadius: '50%',
+                background: 'radial-gradient(circle, rgba(0, 75, 147, 0.15) 0%, rgba(0, 75, 147, 0) 70%)',
+                filter: 'blur(28px)',
+                pointerEvents: 'none',
+                zIndex: 0,
+                animation: 'orbFloatB 10s ease-in-out infinite'
+              }}
+            />
+
+            {/* Professional Enterprise Glassmorphic Header */}
+            <div
+              className="chat-glass-header"
+              style={{
                 color: '#0f172a',
-                padding: '10px 14px',
+                padding: isMobile ? '8px 12px' : '11px 14px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                borderBottom: '1px solid rgba(10, 29, 83, 0.08)',
                 userSelect: 'none',
                 position: 'relative',
-                boxShadow: '0 2px 10px rgba(10, 29, 83, 0.03)'
+                zIndex: 10
               }}
             >
               {/* Brand Gradient Accent Line (Navy -> Pepsi Blue -> Saffron) */}
@@ -2894,109 +3802,187 @@ Instructions:
                 left: 0,
                 right: 0,
                 height: 3,
-                background: 'linear-gradient(90deg, #0a1d53 0%, #004b93 45%, #ff671f 100%)'
+                background: 'linear-gradient(90deg, #0a1d53 0%, #004b93 45%, #ff671f 100%)',
+                boxShadow: '0 1px 4px rgba(255, 103, 31, 0.3)'
               }} />
 
-              {/* Left Identity: Brand Logo + Title + Status */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                {/* Rectangular Video Logo with Crisp Border */}
-                <BrandVideoLogo
-                  width={40}
-                  height={25}
+              {/* Left Identity: Brand Seal Logo + Title + Status */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1, marginRight: 8 }}>
+                {/* Circular Brand Seal Logo with Beveled Glass Ring */}
+                <div
                   style={{
-                    borderRadius: 7,
-                    boxShadow: '0 2px 6px rgba(10, 29, 83, 0.12)',
-                    border: '1px solid rgba(10, 29, 83, 0.15)',
-                    flexShrink: 0
-                  }}
-                />
-
-                <div style={{ minWidth: 0 }}>
-                  <div style={{
-                    fontSize: 13.5,
-                    fontWeight: 800,
-                    letterSpacing: '-0.02em',
+                    width: 32,
+                    height: 32,
+                    borderRadius: '50%',
+                    background: 'linear-gradient(145deg, #ffffff 0%, #f1f5f9 100%)',
+                    border: isSpeaking ? '1.5px solid #ea580c' : '1.5px solid rgba(255, 255, 255, 0.95)',
+                    boxShadow: isSpeaking
+                      ? '0 0 0 3px rgba(234, 88, 12, 0.25), 0 3px 10px rgba(10, 29, 83, 0.2)'
+                      : '0 3px 10px rgba(10, 29, 83, 0.2), inset 0 1px 1.5px rgba(255, 255, 255, 1)',
+                    animation: isSpeaking ? 'talkingAvatarRing 1.5s infinite' : 'none',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 6,
-                    color: '#0a1d53'
+                    justifyContent: 'center',
+                    padding: 2,
+                    flexShrink: 0,
+                    position: 'relative',
+                    transition: 'border 0.2s ease, box-shadow 0.2s ease'
+                  }}
+                >
+                  <img
+                    src="/image.webp"
+                    alt="Ashirwad Enterprises"
+                    width="26"
+                    height="26"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => { e.currentTarget.src = '/ashirwad_logo_icon.webp' }}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      borderRadius: '50%'
+                    }}
+                  />
+                  <span
+                    style={{
+                      position: 'absolute',
+                      bottom: -1,
+                      right: -1,
+                      width: 8,
+                      height: 8,
+                      borderRadius: '50%',
+                      background: '#10b981',
+                      border: '1.5px solid #ffffff',
+                      boxShadow: '0 0 5px #10b981'
+                    }}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{
+                    fontSize: 12,
+                    fontWeight: 800,
+                    letterSpacing: '-0.01em',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    color: '#0a1d53',
+                    lineHeight: 1.2
                   }}>
-                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <span style={{ whiteSpace: 'nowrap' }}>
                       Ashirwad Assistant
                     </span>
                     <span style={{
-                      fontSize: 9,
+                      fontSize: 8,
                       background: 'linear-gradient(135deg, #ff671f 0%, #ea580c 100%)',
                       color: '#ffffff',
-                      padding: '1.5px 5.5px',
+                      padding: '1px 5px',
                       borderRadius: 5,
                       fontWeight: 900,
-                      letterSpacing: '0.4px',
-                      boxShadow: '0 2px 4px rgba(255, 103, 31, 0.35)',
+                      letterSpacing: '0.3px',
+                      boxShadow: '0 1.5px 4px rgba(255, 103, 31, 0.3)',
                       flexShrink: 0
                     }}>
                       AI
                     </span>
                   </div>
 
-                  <div style={{ fontSize: 10, color: '#64748b', display: 'flex', alignItems: 'center', gap: 5, marginTop: 1, fontWeight: 600 }}>
+                  <div style={{ fontSize: 9.5, color: '#64748b', display: 'flex', alignItems: 'center', gap: 5, marginTop: 1.5, fontWeight: 600, minWidth: 0 }}>
                     <span style={{
-                      width: 6,
-                      height: 6,
+                      width: 5.5,
+                      height: 5.5,
                       borderRadius: '50%',
                       background: '#10b981',
-                      boxShadow: '0 0 6px rgba(16, 185, 129, 0.7)',
                       display: 'inline-block',
+                      animation: 'liveRadarPing 2s infinite',
                       flexShrink: 0
                     }} />
-                    <span style={{ letterSpacing: '0.2px', whiteSpace: 'nowrap' }}>
-                      Live • Authorized AI
+                    <span style={{ letterSpacing: '0.1px', whiteSpace: 'nowrap', fontWeight: 700, color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 1 }}>
+                      {isGuestMode ? 'Verified Guest' : 'Authorized Distributor'}
                     </span>
+                    {headerFestival && (
+                      <span
+                        title={`${headerFestival.name} (${headerFestival.status === 'active' ? 'Active Festival' : 'Upcoming'})`}
+                        style={{
+                          fontSize: 8,
+                          background: 'rgba(254, 243, 199, 0.95)',
+                          color: '#9a3412',
+                          padding: '1px 5px',
+                          borderRadius: 4,
+                          fontWeight: 800,
+                          border: '1px solid rgba(251, 146, 60, 0.45)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 2.5,
+                          letterSpacing: '0.1px',
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        <span>{headerFestival.icon || '✨'}</span>
+                        <span>{headerFestival.name}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Right Action Icons (Crisp SVGs, Zero Emojis) */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              {/* Right Action Icons (Frosted Glass Pill Buttons) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 3.5, flexShrink: 0 }}>
+                {/* Guest Sign Out / Reset Session */}
+                {isGuestMode && (
+                  <button
+                    type="button"
+                    onClick={handleSignOutGuest}
+                    title="Exit guest chat session"
+                    className="chat-glass-icon-btn"
+                    style={{
+                      borderRadius: 7,
+                      color: '#fca5a5',
+                      background: 'rgba(239, 68, 68, 0.2)',
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      width: 26,
+                      height: 26,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                      <polyline points="16 17 21 12 16 7" />
+                      <line x1="21" y1="12" x2="9" y2="12" />
+                    </svg>
+                  </button>
+                )}
+
                 {/* 1. Summarize Conversation */}
                 <button
                   type="button"
                   onClick={handleSummarize}
                   disabled={isSummarizing || messages.length <= 1}
                   title={isSummarizing ? "Summarizing..." : "Summarize conversation"}
+                  className="chat-glass-icon-btn"
                   style={{
-                    background: 'rgba(10, 29, 83, 0.03)',
-                    border: '1px solid rgba(10, 29, 83, 0.08)',
                     borderRadius: 7,
-                    color: isSummarizing ? '#004b93' : '#475569',
-                    width: 28,
-                    height: 28,
+                    color: '#475569',
+                    width: 26,
+                    height: 26,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     cursor: messages.length <= 1 ? 'not-allowed' : 'pointer',
-                    opacity: messages.length <= 1 ? 0.45 : 1,
-                    transition: 'all 0.18s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    if (messages.length > 1) {
-                      e.currentTarget.style.background = 'rgba(0, 75, 147, 0.08)';
-                      e.currentTarget.style.color = '#004b93';
-                      e.currentTarget.style.borderColor = 'rgba(0, 75, 147, 0.2)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(10, 29, 83, 0.03)';
-                    e.currentTarget.style.color = isSummarizing ? '#004b93' : '#475569';
-                    e.currentTarget.style.borderColor = 'rgba(10, 29, 83, 0.08)';
+                    opacity: messages.length <= 1 ? 0.35 : 1
                   }}
                 >
                   {isSummarizing ? (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{ animation: 'spin 1s linear infinite' }}>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{ animation: 'spin 1s linear infinite' }}>
                       <path d="M21 12a9 9 0 1 1-6.219-8.56" />
                     </svg>
                   ) : (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                       <polyline points="14 2 14 8 20 8" />
                       <line x1="16" y1="13" x2="8" y2="13" />
@@ -3013,76 +3999,110 @@ Instructions:
                     setMessages([createWelcomeMessage()]);
                   }}
                   title="Reset conversation"
+                  className="chat-glass-icon-btn"
                   style={{
-                    background: 'rgba(10, 29, 83, 0.03)',
-                    border: '1px solid rgba(10, 29, 83, 0.08)',
                     borderRadius: 7,
                     color: '#475569',
-                    width: 28,
-                    height: 28,
+                    width: 26,
+                    height: 26,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    cursor: 'pointer',
-                    transition: 'all 0.18s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'rgba(0, 75, 147, 0.08)';
-                    e.currentTarget.style.color = '#004b93';
-                    e.currentTarget.style.borderColor = 'rgba(0, 75, 147, 0.2)';
-                    const icon = e.currentTarget.querySelector('svg');
-                    if (icon) icon.style.transform = 'rotate(180deg)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(10, 29, 83, 0.03)';
-                    e.currentTarget.style.color = '#475569';
-                    e.currentTarget.style.borderColor = 'rgba(10, 29, 83, 0.08)';
-                    const icon = e.currentTarget.querySelector('svg');
-                    if (icon) icon.style.transform = 'rotate(0deg)';
+                    cursor: 'pointer'
                   }}
                 >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: 'transform 0.3s ease' }}>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
                     <polyline points="3 3 3 8 8 8" />
                   </svg>
                 </button>
+
+                {/* 2.5 Voice Assistant Mode - Premium Account Holders (only for logged-in accounts; not shown in guest id feature) */}
+                {!isGuestMode && Boolean(effectiveUser?.id) && (
+                  <button
+                    type="button"
+                    onClick={() => setIsVoiceAssistantOpen(true)}
+                    title={checkIsUserPremium() ? "24/7 AI Voice Assistant (Hands-Free Voice Mode)" : "AI Voice Assistant (Exclusive to Premium Account Holders)"}
+                    aria-label="Open voice mode"
+                    className="chat-glass-icon-btn"
+                    style={{
+                      borderRadius: 7,
+                      color: checkIsUserPremium() ? '#0284c7' : '#d97706',
+                      background: checkIsUserPremium() ? 'rgba(2, 132, 199, 0.08)' : 'rgba(245, 158, 11, 0.1)',
+                      border: checkIsUserPremium() ? '1px solid rgba(2, 132, 199, 0.2)' : '1px solid rgba(245, 158, 11, 0.35)',
+                      width: 26,
+                      height: 26,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      position: 'relative',
+                      transition: 'all 0.15s ease'
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.background = checkIsUserPremium() ? 'rgba(2, 132, 199, 0.18)' : 'rgba(245, 158, 11, 0.2)';
+                      e.currentTarget.style.transform = 'scale(1.08)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = checkIsUserPremium() ? 'rgba(2, 132, 199, 0.08)' : 'rgba(245, 158, 11, 0.1)';
+                      e.currentTarget.style.transform = 'scale(1)';
+                    }}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                      <line x1="12" y1="19" x2="12" y2="22" />
+                    </svg>
+                    {!checkIsUserPremium() && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: -3.5,
+                          right: -3.5,
+                          fontSize: 8,
+                          lineHeight: 1,
+                          background: '#f59e0b',
+                          color: '#fff',
+                          borderRadius: '50%',
+                          width: 11,
+                          height: 11,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          boxShadow: '0 1px 3px rgba(0,0,0,0.2)'
+                        }}
+                        title="Premium Only"
+                      >
+                        👑
+                      </span>
+                    )}
+                  </button>
+                )}
 
                 {/* 3. Minimize / Expand */}
                 <button
                   type="button"
                   onClick={() => setIsMinimized(!isMinimized)}
                   title={isMinimized ? "Expand" : "Minimize"}
+                  className="chat-glass-icon-btn"
                   style={{
-                    background: 'rgba(10, 29, 83, 0.03)',
-                    border: '1px solid rgba(10, 29, 83, 0.08)',
                     borderRadius: 7,
                     color: '#475569',
-                    width: 28,
-                    height: 28,
+                    width: 26,
+                    height: 26,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    cursor: 'pointer',
-                    transition: 'all 0.18s ease'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'rgba(0, 75, 147, 0.08)';
-                    e.currentTarget.style.color = '#004b93';
-                    e.currentTarget.style.borderColor = 'rgba(0, 75, 147, 0.2)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(10, 29, 83, 0.03)';
-                    e.currentTarget.style.color = '#475569';
-                    e.currentTarget.style.borderColor = 'rgba(10, 29, 83, 0.08)';
+                    cursor: 'pointer'
                   }}
                 >
                   {isMinimized ? (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                       <line x1="12" y1="5" x2="12" y2="19" />
                       <line x1="5" y1="12" x2="19" y2="12" />
                     </svg>
                   ) : (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                       <line x1="5" y1="12" x2="19" y2="12" />
                     </svg>
                   )}
@@ -3093,18 +4113,18 @@ Instructions:
                   type="button"
                   onClick={() => setIsOpen(false)}
                   title="Close chat"
+                  className="chat-glass-icon-btn"
                   style={{
-                    background: 'rgba(239, 68, 68, 0.06)',
-                    border: '1px solid rgba(239, 68, 68, 0.2)',
                     borderRadius: 7,
                     color: '#dc2626',
-                    width: 28,
-                    height: 28,
+                    width: 26,
+                    height: 26,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     cursor: 'pointer',
-                    transition: 'all 0.18s ease'
+                    background: 'rgba(254, 226, 226, 0.7)',
+                    border: '1px solid rgba(252, 165, 165, 0.6)'
                   }}
                   onMouseEnter={(e) => {
                     e.currentTarget.style.background = '#ef4444';
@@ -3112,12 +4132,12 @@ Instructions:
                     e.currentTarget.style.borderColor = '#ef4444';
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'rgba(239, 68, 68, 0.06)';
+                    e.currentTarget.style.background = 'rgba(254, 226, 226, 0.7)';
                     e.currentTarget.style.color = '#dc2626';
-                    e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.2)';
+                    e.currentTarget.style.borderColor = 'rgba(252, 165, 165, 0.6)';
                   }}
                 >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                     <line x1="18" y1="6" x2="6" y2="18" />
                     <line x1="6" y1="6" x2="18" y2="18" />
                   </svg>
@@ -3125,19 +4145,296 @@ Instructions:
               </div>
             </div>
 
-            {/* Chat Body */}
-            {!isMinimized && (
+            {/* Chat Body or Guest Email Verification Gate */}
+            {!isMinimized && isGuestUnverified ? (
+              <div
+                style={{
+                  flex: 1,
+                  overflowY: 'auto',
+                  padding: '22px 18px',
+                  background: 'linear-gradient(180deg, #f8fafc 0%, #ffffff 100%)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'center',
+                  gap: 14
+                }}
+              >
+                <div style={{ textAlign: 'center', marginBottom: 2 }}>
+                  <div style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: '50%',
+                    background: '#ffffff',
+                    border: '1.5px solid #fed7aa',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    margin: '0 auto 10px',
+                    boxShadow: '0 6px 16px rgba(255, 103, 31, 0.15)',
+                    overflow: 'hidden'
+                  }}>
+                    <img 
+                      src="/image.webp" 
+                      alt="Ashirwad Logo" 
+                      width="38" 
+                      height="38" 
+                      onError={(e) => { e.currentTarget.src = '/ashirwad_logo_icon.webp' }}
+                      style={{ width: '90%', height: '90%', objectFit: 'contain', borderRadius: '50%' }}
+                    />
+                  </div>
+                  <h3 style={{ fontSize: 15, fontWeight: 800, color: '#0a1d53', margin: '0 0 4px' }}>
+                    Guest Visitor Verification
+                  </h3>
+                  <p style={{ fontSize: 11.5, color: '#64748b', margin: 0, lineHeight: 1.45 }}>
+                    {otpStep === 'details'
+                      ? 'Enter your basic details below to receive a secure email verification code. Start chatting immediately without registering an account!'
+                      : `Enter the 6-digit verification code sent to ${guestEmail}.`}
+                  </p>
+                </div>
+
+                {guestError && (
+                  <div style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(239, 68, 68, 0.08)',
+                    border: '1px solid rgba(239, 68, 68, 0.25)',
+                    color: '#dc2626',
+                    fontSize: 11.5,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6
+                  }}>
+                    <span>⚠️</span>
+                    <span>{guestError}</span>
+                  </div>
+                )}
+
+                {guestSuccess && (
+                  <div style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(16, 185, 129, 0.08)',
+                    border: '1px solid rgba(16, 185, 129, 0.25)',
+                    color: '#059669',
+                    fontSize: 11.5,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6
+                  }}>
+                    <span>✅</span>
+                    <span>{guestSuccess}</span>
+                  </div>
+                )}
+
+                {otpStep === 'details' ? (
+                  <form onSubmit={handleSendGuestOtp} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#334155', marginBottom: 3 }}>
+                        Full Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Rahul Sharma"
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 11px',
+                          borderRadius: 8,
+                          border: '1.5px solid #cbd5e1',
+                          fontSize: 12.5,
+                          boxSizing: 'border-box',
+                          outline: 'none',
+                          background: '#ffffff'
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#334155', marginBottom: 3 }}>
+                        Phone Number *
+                      </label>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <span style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          padding: '0 8px',
+                          borderRadius: 8,
+                          background: '#f1f5f9',
+                          border: '1.5px solid #cbd5e1',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: '#475569'
+                        }}>
+                          +91
+                        </span>
+                        <input
+                          type="tel"
+                          required
+                          maxLength={10}
+                          placeholder="10-digit mobile number"
+                          value={guestPhone}
+                          onChange={(e) => setGuestPhone(e.target.value.replace(/[^0-9]/g, ''))}
+                          style={{
+                            flex: 1,
+                            padding: '8px 11px',
+                            borderRadius: 8,
+                            border: '1.5px solid #cbd5e1',
+                            fontSize: 12.5,
+                            boxSizing: 'border-box',
+                            outline: 'none',
+                            background: '#ffffff'
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#334155', marginBottom: 3 }}>
+                        Email Address (for OTP) *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        placeholder="e.g. rahul@example.com"
+                        value={guestEmail}
+                        onChange={(e) => setGuestEmail(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 11px',
+                          borderRadius: 8,
+                          border: '1.5px solid #cbd5e1',
+                          fontSize: 12.5,
+                          boxSizing: 'border-box',
+                          outline: 'none',
+                          background: '#ffffff'
+                        }}
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={otpSending}
+                      style={{
+                        marginTop: 4,
+                        padding: '10px 14px',
+                        borderRadius: 9,
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #004b93 0%, #0a1d53 100%)',
+                        color: '#ffffff',
+                        fontSize: 12.5,
+                        fontWeight: 800,
+                        cursor: otpSending ? 'wait' : 'pointer',
+                        boxShadow: '0 4px 12px rgba(0, 75, 147, 0.22)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6
+                      }}
+                    >
+                      {otpSending ? 'Sending Verification Code...' : 'Send Verification Code 📩'}
+                    </button>
+
+                    <div style={{ textAlign: 'center', marginTop: 8, fontSize: 11, color: '#64748b' }}>
+                      Registered wholesale dealer?{' '}
+                      <a href="/login" style={{ color: '#ff671f', fontWeight: 700, textDecoration: 'none' }}>
+                        Log In Here
+                      </a>
+                    </div>
+                  </form>
+                ) : (
+                  <form onSubmit={handleVerifyGuestOtp} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#334155', marginBottom: 6, textAlign: 'center' }}>
+                        Enter 6-Digit Verification Code
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={6}
+                        autoFocus
+                        placeholder="• • • • • •"
+                        value={guestOtp}
+                        onChange={(e) => setGuestOtp(e.target.value.replace(/[^0-9]/g, ''))}
+                        style={{
+                          width: '100%',
+                          padding: '10px',
+                          borderRadius: 9,
+                          border: '2px solid #004b93',
+                          fontSize: 20,
+                          fontWeight: 800,
+                          textAlign: 'center',
+                          letterSpacing: '6px',
+                          boxSizing: 'border-box',
+                          outline: 'none',
+                          background: '#f8fafc',
+                          color: '#0a1d53'
+                        }}
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={otpVerifying || guestOtp.length < 6}
+                      style={{
+                        padding: '10px 14px',
+                        borderRadius: 9,
+                        border: 'none',
+                        background: guestOtp.length === 6 ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : '#94a3b8',
+                        color: '#ffffff',
+                        fontSize: 12.5,
+                        fontWeight: 800,
+                        cursor: (otpVerifying || guestOtp.length < 6) ? 'not-allowed' : 'pointer',
+                        boxShadow: '0 4px 12px rgba(16, 185, 129, 0.22)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6
+                      }}
+                    >
+                      {otpVerifying ? 'Verifying Code...' : 'Verify & Start Chatting 🚀'}
+                    </button>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, marginTop: 2 }}>
+                      <button
+                        type="button"
+                        onClick={() => { setOtpStep('details'); setGuestError(''); setGuestSuccess(''); }}
+                        style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                      >
+                        ← Change Details
+                      </button>
+                      <button
+                        type="button"
+                        disabled={otpCooldown > 0 || otpSending}
+                        onClick={handleSendGuestOtp}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: otpCooldown > 0 ? '#94a3b8' : '#004b93',
+                          fontWeight: 700,
+                          cursor: otpCooldown > 0 ? 'not-allowed' : 'pointer',
+                          padding: 0
+                        }}
+                      >
+                        {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend Code 🔄'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            ) : !isMinimized && (
               <>
                 <div
                   style={{
                     flex: 1,
                     overflowY: 'auto',
-                    padding: '14px 12px',
+                    padding: isMobile ? '8px 8px 18px' : '12px 10px 20px',
                     background: 'linear-gradient(180deg, rgba(248, 250, 252, 0.7) 0%, rgba(255, 255, 255, 0.9) 100%)',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 12,
-                    fontSize: 12.5
+                    gap: isMobile ? 8 : 10,
+                    fontSize: 11
                   }}
                 >
                   {(() => {
@@ -3157,7 +4454,8 @@ Instructions:
                     if (isWelcome) {
                       const isVip = msg.isPremium ?? checkIsUserPremium()
                       const displayName = msg.cleanName || userName
-                      const greeting = msg.greeting || getGreeting()
+                      const baseGreeting = getGreeting()
+                      const cleanTimeGreeting = String(baseGreeting).replace(/^[\p{Emoji}\s]+/u, '')
 
                       return (
                         <div
@@ -3187,80 +4485,98 @@ Instructions:
                                 boxShadow: '0 2px 6px rgba(0,0,0,0.06)'
                               }}
                             >
-                              <img src="/ashirwad_logo_icon.png" alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '50%' }} />
+                              <img src="/image.webp" alt="Logo" width="24" height="24" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.src = '/ashirwad_logo_icon.webp' }} style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '50%' }} />
                             </div>
 
                             <div
+                              className="chat-bot-bubble-glass"
                               style={{
                                 flex: 1,
-                                background: 'linear-gradient(165deg, #ffffff 0%, #fffbf5 60%, #f8fafc 100%)',
+                                background: '#ffffff',
                                 color: '#1e293b',
-                                padding: '12px 14px',
-                                borderRadius: '16px 16px 16px 4px',
-                                border: '1.5px solid rgba(254, 215, 170, 0.9)',
-                                boxShadow: '0 4px 16px -2px rgba(234, 88, 12, 0.08), 0 1px 3px rgba(0, 0, 0, 0.03)',
-                                position: 'relative',
-                                overflow: 'hidden'
+                                padding: '11px 13px',
+                                borderRadius: '18px 18px 18px 4px',
+                                border: '1.5px solid rgba(254, 215, 170, 0.85)',
+                                boxShadow: '0 6px 20px -4px rgba(234, 88, 12, 0.08)',
+                                position: 'relative'
                               }}
                             >
-                              {/* Top decorative accent ribbon */}
-                              <div
-                                style={{
-                                  position: 'absolute',
-                                  top: 0,
-                                  left: 0,
-                                  right: 0,
-                                  height: 3,
-                                  background: 'linear-gradient(90deg, #ea580c 0%, #f97316 45%, #0284c7 100%)'
-                                }}
-                              />
-
-                              {/* Speaker Audio Button */}
-                              <button
-                                onClick={() => handleSpeakText(`Hello ${displayName}, welcome to Ashirwad Enterprises wholesale portal. I'm your Ashirwad Enterprises Assistant. I am here to provide you with complete solutions regarding our company, wholesale catalog, and website operations. How can I help you today?`)}
-                                title="Listen to greeting"
-                                style={{
-                                  position: 'absolute',
-                                  top: 6,
-                                  right: 6,
-                                  background: 'transparent',
-                                  border: 'none',
-                                  borderRadius: 4,
-                                  cursor: 'pointer',
-                                  fontSize: 11,
-                                  color: '#94a3b8',
-                                  padding: '2px 4px',
-                                  transition: 'all 0.15s'
-                                }}
-                                onMouseEnter={(e) => { e.currentTarget.style.color = '#ea580c' }}
-                                onMouseLeave={(e) => { e.currentTarget.style.color = '#94a3b8' }}
-                              >
-                                🔊
-                              </button>
-
-                              {/* Personalized greeting & Partner Badge */}
-                              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5, marginBottom: 8, paddingRight: 20 }}>
-                                <span style={{ fontSize: 12.5, fontWeight: 900, color: '#0f172a' }}>
-                                  👋 {greeting}, {displayName}!
+                              {/* Top Row: Personalized greeting & audio toggle */}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 5 }}>
+                                <span style={{ fontSize: 12, fontWeight: 850, color: '#0a1d53' }}>
+                                  👋 {cleanTimeGreeting}, {displayName}!
                                 </span>
+
+                                {/* Audio Listen Icon Button with Interactive Real-Time Voice Waveform */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const speechText = `${msg.festival ? msg.festival.wish + ' ' : ''}Welcome ${displayName} to Ashirwad Enterprises wholesale portal. I'm your Ashirwad Enterprises Assistant. I am here to provide you with complete solutions regarding our company, wholesale catalog, and website operations. How can I help you today?`
+                                    handleSpeakText(speechText, msg.id || 'welcome', 'solution')
+                                  }}
+                                  title={isSpeaking && speakingMsgId === (msg.id || 'welcome') ? "Stop audio speech" : "Read greeting with real human AI voice"}
+                                  aria-label={isSpeaking && speakingMsgId === (msg.id || 'welcome') ? "Stop audio greeting" : "Read greeting"}
+                                  style={{
+                                    background: isSpeaking && speakingMsgId === (msg.id || 'welcome')
+                                      ? 'linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%)'
+                                      : 'linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)',
+                                    border: isSpeaking && speakingMsgId === (msg.id || 'welcome')
+                                      ? '1px solid rgba(239, 68, 68, 0.45)'
+                                      : '1px solid rgba(203, 213, 225, 0.8)',
+                                    borderRadius: 999,
+                                    cursor: 'pointer',
+                                    padding: '2.5px 8px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4.5,
+                                    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)',
+                                    transition: 'all 0.15s ease'
+                                  }}
+                                  onMouseEnter={(e) => { e.currentTarget.style.transform = 'scale(1.05)' }}
+                                  onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)' }}
+                                >
+                                  {isSpeaking && speakingMsgId === (msg.id || 'welcome') ? (
+                                    <>
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 1.5, height: 10 }}>
+                                        <span style={{ width: 2, height: 10, background: '#ef4444', borderRadius: 1, animation: 'audioWaveBar 0.7s ease-in-out infinite' }} />
+                                        <span style={{ width: 2, height: 6, background: '#f97316', borderRadius: 1, animation: 'audioWaveBar 0.7s ease-in-out infinite 0.15s' }} />
+                                        <span style={{ width: 2, height: 10, background: '#ef4444', borderRadius: 1, animation: 'audioWaveBar 0.7s ease-in-out infinite 0.3s' }} />
+                                      </span>
+                                      <span style={{ fontSize: 9.5, fontWeight: 800, color: '#dc2626' }}>Stop Greeting</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ea580c" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                                      </svg>
+                                      <span style={{ fontSize: 9.5, fontWeight: 700, color: '#475569' }}>Read Greeting</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+
+                              {/* Partner Badge Row with Festival Badge embedded */}
+                              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5, marginBottom: 8 }}>
                                 {isVip ? (
                                   <span
                                     style={{
                                       background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
                                       color: '#ffffff',
                                       border: '1px solid #fbbf24',
-                                      borderRadius: 10,
-                                      padding: '1px 7px',
-                                      fontSize: 9,
-                                      fontWeight: 900,
+                                      borderRadius: 6,
+                                      padding: '2px 7px',
+                                      fontSize: 8.5,
+                                      fontWeight: 800,
                                       letterSpacing: '0.2px',
                                       display: 'inline-flex',
                                       alignItems: 'center',
-                                      gap: 2,
-                                      boxShadow: '0 2px 6px rgba(217, 119, 6, 0.25)'
+                                      gap: 3.5,
+                                      boxShadow: '0 1.5px 4px rgba(217, 119, 6, 0.2)'
                                     }}
                                   >
-                                    👑 VIP PARTNER
+                                    👑 VIP Partner
                                   </span>
                                 ) : (
                                   <span
@@ -3268,27 +4584,75 @@ Instructions:
                                       background: '#f1f5f9',
                                       color: '#475569',
                                       border: '1px solid #e2e8f0',
-                                      borderRadius: 10,
-                                      padding: '1px 6px',
-                                      fontSize: 9,
-                                      fontWeight: 750
+                                      borderRadius: 6,
+                                      padding: '2px 7px',
+                                      fontSize: 8.5,
+                                      fontWeight: 750,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3.5
                                     }}
                                   >
                                     🏢 Wholesale Partner
                                   </span>
                                 )}
+
+                                {/* Embedded Festive Indicator */}
+                                {msg.festival && (
+                                  <span
+                                    style={{
+                                      background: 'rgba(254, 243, 199, 0.85)',
+                                      color: '#9a3412',
+                                      border: '1px solid rgba(251, 146, 60, 0.45)',
+                                      borderRadius: 6,
+                                      padding: '2px 7px',
+                                      fontSize: 8.5,
+                                      fontWeight: 800,
+                                      letterSpacing: '0.15px',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3.5
+                                    }}
+                                  >
+                                    <span>{msg.festival.icon || '✨'}</span>
+                                    <span>{String(msg.festival.name).replace(/^[\p{Emoji}\s]+/u, '')}</span>
+                                  </span>
+                                )}
                               </div>
 
-                              {/* Formatted Text Message Content */}
-                              <div style={{ fontSize: 12, color: '#334155', lineHeight: 1.55, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              {/* Clean Body Text Content with compact typography */}
+                              <div style={{ fontSize: 11, color: '#334155', lineHeight: 1.45, display: 'flex', flexDirection: 'column', gap: 6.5 }}>
                                 <div>
-                                  Welcome to <strong style={{ color: '#0f172a' }}>Ashirwad Enterprises</strong> wholesale portal.<br />
-                                  I'm your <strong style={{ color: '#0f172a' }}>Ashirwad Enterprises Assistant</strong>.
+                                  Welcome to <strong style={{ color: '#0a1d53' }}>Ashirwad Enterprises</strong> wholesale portal.
                                 </div>
+
+                                {/* Embedded Festival Greeting Wish directly inside this card */}
+                                {msg.festival && (
+                                  <div
+                                    style={{
+                                      padding: '6px 9px',
+                                      background: 'rgba(255, 247, 237, 0.75)',
+                                      borderLeft: '2.5px solid #ea580c',
+                                      borderRadius: '0 6px 6px 0',
+                                      fontSize: 10.5,
+                                      lineHeight: 1.4,
+                                      color: '#9a3412',
+                                      fontWeight: 650
+                                    }}
+                                  >
+                                    ✨ {String(msg.festival.wish || '').replace(/^[\p{Emoji}\s]+/u, '')}
+                                  </div>
+                                )}
+
+                                <div>
+                                  I'm your <strong style={{ color: '#0a1d53' }}>Ashirwad Enterprises Assistant</strong>.
+                                </div>
+
                                 <div>
                                   I am here to provide you with complete solutions regarding our company, wholesale catalog, and website operations. I am always ready to assist you with any query.
                                 </div>
-                                <div style={{ fontWeight: 750, color: '#0f172a', marginTop: 2 }}>
+
+                                <div style={{ fontWeight: 800, color: '#0a1d53', fontSize: 11.5, marginTop: 2 }}>
                                   How can I help you today?
                                 </div>
                               </div>
@@ -3326,48 +4690,47 @@ Instructions:
                                 boxShadow: '0 2px 6px rgba(0,0,0,0.06)'
                               }}
                             >
-                              <img src="/ashirwad_logo_icon.png" alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '50%' }} />
+                              <img src="/image.webp" alt="Logo" width="24" height="24" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.src = '/ashirwad_logo_icon.webp' }} style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '50%' }} />
                             </div>
                           )}
 
                           <div
+                            className={isBot ? "chat-bot-bubble-glass" : "chat-user-bubble-glass"}
                             style={{
-                              background: isBot
-                                ? 'rgba(255, 255, 255, 0.95)'
-                                : 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)',
                               color: isBot ? '#1e293b' : '#ffffff',
-                              padding: '10px 14px',
-                              borderRadius: isBot ? '16px 16px 16px 4px' : '16px 16px 4px 16px',
-                              border: isBot ? '1px solid rgba(226, 232, 240, 0.9)' : 'none',
-                              boxShadow: isBot
-                                ? '0 3px 12px rgba(0, 0, 0, 0.04)'
-                                : '0 4px 14px rgba(234, 88, 12, 0.25)',
-                              position: 'relative'
+                              padding: isBot ? '10px 13px' : '7px 12px',
+                              borderRadius: isBot ? '18px 18px 18px 4px' : '18px 18px 4px 18px',
+                              position: 'relative',
+                              maxWidth: '100%'
                             }}
                           >
-                            {renderFormattedMessage(msg.text, (url) => {
-                              setIsOpen(false)
-                              navigate(url)
-                            }, effectiveDistributorTitle)}
+                            {!isBot ? (
+                              <div style={{ fontSize: 11.5, fontWeight: 650, color: '#ffffff', lineHeight: 1.4, wordBreak: 'break-word' }}>
+                                {msg.text}
+                              </div>
+                            ) : (
+                              renderFormattedMessage(msg.text, (url) => {
+                                setIsOpen(false)
+                                navigate(url)
+                              }, effectiveDistributorTitle)
+                            )}
 
                             {/* Direct 1-Click Settings Navigation Action Button */}
                             {msg.matchedSetting && (
                               <div
+                                className="chat-setting-glass-card"
                                 style={{
                                   marginTop: 8,
-                                  padding: '8px 10px',
-                                  background: 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)',
-                                  borderRadius: 10,
-                                  border: '1.5px solid #fdba74',
+                                  padding: '8px 12px',
+                                  borderRadius: 12,
                                   display: 'flex',
                                   alignItems: 'center',
                                   justifyContent: 'space-between',
-                                  gap: 8,
-                                  boxShadow: '0 2px 8px rgba(234, 88, 12, 0.08)'
+                                  gap: 8
                                 }}
                               >
-                                <div style={{ fontSize: 11, fontWeight: 800, color: '#9a3412', display: 'flex', alignItems: 'center', gap: 5 }}>
-                                  <span>{msg.matchedSetting.icon || '⚙️'}</span>
+                                <div style={{ fontSize: 11, fontWeight: 800, color: '#9a3412', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span style={{ fontSize: 13 }}>{msg.matchedSetting.icon || '⚙️'}</span>
                                   <span>{msg.matchedSetting.label}</span>
                                 </div>
                                 <button
@@ -3377,18 +4740,27 @@ Instructions:
                                     navigate(msg.matchedSetting.url)
                                   }}
                                   style={{
-                                    background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)',
+                                    background: 'linear-gradient(135deg, #ff6b00 0%, #ea580c 100%)',
                                     color: '#fff',
                                     border: 'none',
-                                    borderRadius: 7,
-                                    padding: '5px 11px',
+                                    borderRadius: 8,
+                                    padding: '5px 12px',
                                     fontSize: 10.5,
                                     fontWeight: 800,
                                     cursor: 'pointer',
                                     display: 'inline-flex',
                                     alignItems: 'center',
-                                    gap: 4,
-                                    boxShadow: '0 2px 6px rgba(234, 88, 12, 0.25)'
+                                    gap: 5,
+                                    boxShadow: '0 2px 8px rgba(234, 88, 12, 0.35)',
+                                    transition: 'all 0.15s ease'
+                                  }}
+                                  onMouseEnter={(e) => {
+                                    e.currentTarget.style.transform = 'translateY(-1px)'
+                                    e.currentTarget.style.boxShadow = '0 4px 12px rgba(234, 88, 12, 0.45)'
+                                  }}
+                                  onMouseLeave={(e) => {
+                                    e.currentTarget.style.transform = 'none'
+                                    e.currentTarget.style.boxShadow = '0 2px 8px rgba(234, 88, 12, 0.35)'
                                   }}
                                 >
                                   <span>Open Settings</span>
@@ -3397,81 +4769,10 @@ Instructions:
                               </div>
                             )}
 
-                            {/* Direct 1-Click Page Navigation Action Buttons Row */}
-                            {isBot && (() => {
-                              const sanitizedText = sanitizeBotReply(msg.text, effectiveDistributorTitle);
-                              const pageRoutes = extractPageRoutesFromText(sanitizedText)
-                                .filter(r => !msg.matchedSetting || msg.matchedSetting.url !== r.url);
-                              if (!pageRoutes || pageRoutes.length === 0) return null;
-                              return (
-                                <div
-                                  style={{
-                                    marginTop: 8,
-                                    padding: '8px 10px',
-                                    background: 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)',
-                                    borderRadius: 10,
-                                    border: '1.5px solid #fed7aa',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 6,
-                                    boxShadow: '0 2px 6px rgba(234, 88, 12, 0.08)'
-                                  }}
-                                >
-                                  <div style={{ fontSize: 10.5, fontWeight: 800, color: '#9a3412', display: 'flex', alignItems: 'center', gap: 5, letterSpacing: '0.01em', textTransform: 'uppercase' }}>
-                                    <span>🚀</span>
-                                    <span>Direct Navigation:</span>
-                                  </div>
-                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                    {pageRoutes.map((r, rIdx) => {
-                                      const details = getRouteNavDetails(r.url) || { icon: '🔗', label: r.label };
-                                      const btnLabel = details.label || r.label || 'Go to Page';
-                                      return (
-                                        <button
-                                          key={rIdx}
-                                          type="button"
-                                          onClick={() => {
-                                            setIsOpen(false);
-                                            navigate(normalizeChatbotNavUrl(r.url));
-                                          }}
-                                          style={{
-                                            background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)',
-                                            color: '#ffffff',
-                                            border: 'none',
-                                            borderRadius: 7,
-                                            padding: '5px 11px',
-                                            fontSize: 10.5,
-                                            fontWeight: 800,
-                                            cursor: 'pointer',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 5,
-                                            boxShadow: '0 2px 6px rgba(234, 88, 12, 0.25)',
-                                            transition: 'all 0.15s ease'
-                                          }}
-                                          onMouseEnter={(e) => {
-                                            e.currentTarget.style.transform = 'translateY(-1px)';
-                                            e.currentTarget.style.boxShadow = '0 4px 10px rgba(234, 88, 12, 0.35)';
-                                          }}
-                                          onMouseLeave={(e) => {
-                                            e.currentTarget.style.transform = 'translateY(0)';
-                                            e.currentTarget.style.boxShadow = '0 2px 6px rgba(234, 88, 12, 0.25)';
-                                          }}
-                                        >
-                                          <span>{details.icon}</span>
-                                          <span>{btnLabel}</span>
-                                          <span style={{ fontSize: 10 }}>➔</span>
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              );
-                            })()}
-
-                            {/* Verified Source Citations & Confidence Indicator */}
-                            {isBot && ((msg.sources && msg.sources.length > 0) || msg.confidence) && (
-                              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, marginTop: 7, paddingTop: 5, borderTop: '1px solid rgba(226, 232, 240, 0.6)' }}>
-                                {msg.sources && msg.sources.slice(0, 2).map((src, sIdx) => (
+                            {/* Verified Source Citations */}
+                            {isBot && msg.sources && msg.sources.length > 0 && (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 8, paddingTop: 6, borderTop: '1px solid rgba(226, 232, 240, 0.65)' }}>
+                                {msg.sources.slice(0, 2).map((src, sIdx) => (
                                   <a
                                     key={sIdx}
                                     href={normalizeChatbotNavUrl(src.url) || '#'}
@@ -3484,124 +4785,242 @@ Instructions:
                                     }}
                                     style={{
                                       fontSize: 9.5,
-                                      background: '#f8fafc',
+                                      background: 'rgba(255, 255, 255, 0.85)',
+                                      backdropFilter: 'blur(8px)',
                                       color: '#475569',
-                                      padding: '2px 6px',
-                                      borderRadius: 4,
-                                      border: '1px solid #e2e8f0',
+                                      padding: '2.5px 8px',
+                                      borderRadius: 6,
+                                      border: '1px solid rgba(226, 232, 240, 0.85)',
                                       textDecoration: 'none',
                                       display: 'inline-flex',
                                       alignItems: 'center',
-                                      gap: 3,
-                                      fontWeight: 650,
-                                      cursor: 'pointer'
+                                      gap: 4,
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
                                     }}
                                   >
                                     <span>📚</span>
                                     <span>{src.title}</span>
                                   </a>
                                 ))}
-                                {msg.confidence && (
-                                  <span style={{ fontSize: 9, color: '#15803d', fontWeight: 800, marginLeft: 'auto', background: '#f0fdf4', padding: '1.5px 5px', borderRadius: 4, border: '1px solid #bbf7d0' }}>
-                                    🟢 {Math.round(msg.confidence * 100)}% match
-                                  </span>
-                                )}
                               </div>
                             )}
 
-                            {/* User Feedback & Helpfulness Rating */}
+                            {/* Integrated Bottom Toolbar for Bot: Feedback & Copy/Listen */}
                             {isBot && (
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, marginTop: 4, paddingTop: 3 }}>
-                                {feedbackSubmitted[msg.id] ? (
-                                  <span style={{ fontSize: 9.5, color: '#16a34a', fontWeight: 750 }}>✓ Feedback recorded</span>
-                                ) : (
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                    <span style={{ fontSize: 9, color: '#94a3b8' }}>Helpful?</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleFeedback(msg, true)}
-                                      title="Yes, helpful"
-                                      style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: 11, padding: '1px 3px', color: '#64748b' }}
-                                    >
-                                      👍
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleFeedback(msg, false)}
-                                      title="No, not helpful"
-                                      style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: 11, padding: '1px 3px', color: '#64748b' }}
-                                    >
-                                      👎
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
+                              <div style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                marginTop: 8,
+                                paddingTop: 6,
+                                borderTop: '1px solid rgba(241, 245, 249, 0.95)'
+                              }}>
+                                {/* Feedback */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                  {feedbackSubmitted[msg.id] ? (
+                                    <span style={{ fontSize: 9.5, color: '#16a34a', fontWeight: 750 }}>✓ Feedback recorded</span>
+                                  ) : (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                      <span style={{ fontSize: 9.5, color: '#94a3b8' }}>Helpful?</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleFeedback(msg, true)}
+                                        title="Yes, helpful"
+                                        style={{
+                                          background: '#f8fafc',
+                                          border: '1px solid #e2e8f0',
+                                          borderRadius: 6,
+                                          cursor: 'pointer',
+                                          fontSize: 11,
+                                          padding: '1.5px 5px',
+                                          color: '#64748b',
+                                          transition: 'all 0.15s ease'
+                                        }}
+                                        onMouseEnter={(e) => { e.currentTarget.style.background = '#fff7ed'; e.currentTarget.style.borderColor = '#fdba74'; }}
+                                        onMouseLeave={(e) => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#e2e8f0'; }}
+                                      >
+                                        👍
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleFeedback(msg, false)}
+                                        title="No, not helpful"
+                                        style={{
+                                          background: '#f8fafc',
+                                          border: '1px solid #e2e8f0',
+                                          borderRadius: 6,
+                                          cursor: 'pointer',
+                                          fontSize: 11,
+                                          padding: '1.5px 5px',
+                                          color: '#64748b',
+                                          transition: 'all 0.15s ease'
+                                        }}
+                                        onMouseEnter={(e) => { e.currentTarget.style.background = '#fff7ed'; e.currentTarget.style.borderColor = '#fdba74'; }}
+                                        onMouseLeave={(e) => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#e2e8f0'; }}
+                                      >
+                                        👎
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
 
-                            {isBot && (
-                              <button
-                                onClick={() => handleSpeakText(sanitizeBotReply(msg.text, effectiveDistributorTitle))}
-                                title="Listen"
-                                style={{
-                                  position: 'absolute',
-                                  top: 4,
-                                  right: 4,
-                                  background: 'transparent',
-                                  border: 'none',
-                                  borderRadius: 4,
-                                  cursor: 'pointer',
-                                  fontSize: 10,
-                                  color: '#94a3b8',
-                                  padding: '2px 4px'
-                                }}
-                              >
-                                🔊
-                              </button>
+                                {/* Copy & Listen Actions (No text collision) */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyMessage(msg.id, msg.text)}
+                                    title={copiedMsgId === msg.id ? "Copied to clipboard!" : "Copy response"}
+                                    style={{
+                                      background: copiedMsgId === msg.id ? 'rgba(16, 185, 129, 0.12)' : '#f8fafc',
+                                      border: `1px solid ${copiedMsgId === msg.id ? '#10b981' : '#e2e8f0'}`,
+                                      borderRadius: 6,
+                                      cursor: 'pointer',
+                                      fontSize: 10,
+                                      color: copiedMsgId === msg.id ? '#10b981' : '#64748b',
+                                      padding: '2.5px 7px',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3,
+                                      fontWeight: 700,
+                                      transition: 'all 0.15s ease'
+                                    }}
+                                    onMouseEnter={(e) => { e.currentTarget.style.borderColor = '#cbd5e1'; e.currentTarget.style.background = '#f1f5f9'; }}
+                                    onMouseLeave={(e) => { e.currentTarget.style.borderColor = '#e2e8f0'; e.currentTarget.style.background = '#f8fafc'; }}
+                                  >
+                                    {copiedMsgId === msg.id ? (
+                                      <>
+                                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                          <polyline points="20 6 9 17 4 12" />
+                                        </svg>
+                                        <span style={{ fontSize: 9 }}>Copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                        </svg>
+                                        <span style={{ fontSize: 9.5 }}>Copy</span>
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSpeakText(sanitizeBotReply(msg.text, effectiveDistributorTitle), msg.id, 'solution')}
+                                    title={isSpeaking && speakingMsgId === msg.id ? "Stop reading solution" : "Read solution with real human AI voice"}
+                                    aria-label={isSpeaking && speakingMsgId === msg.id ? "Stop reading solution" : "Read solution"}
+                                    style={{
+                                      background: isSpeaking && speakingMsgId === msg.id ? '#fef2f2' : '#f8fafc',
+                                      border: isSpeaking && speakingMsgId === msg.id ? '1px solid #fecaca' : '1px solid #e2e8f0',
+                                      borderRadius: 6,
+                                      cursor: 'pointer',
+                                      fontSize: 10,
+                                      color: isSpeaking && speakingMsgId === msg.id ? '#dc2626' : '#64748b',
+                                      padding: '2.5px 7px',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3.5,
+                                      fontWeight: 700,
+                                      transition: 'all 0.15s ease'
+                                    }}
+                                    onMouseEnter={(e) => {
+                                      if (!(isSpeaking && speakingMsgId === msg.id)) {
+                                        e.currentTarget.style.borderColor = '#cbd5e1';
+                                        e.currentTarget.style.background = '#f1f5f9';
+                                      }
+                                    }}
+                                    onMouseLeave={(e) => {
+                                      if (!(isSpeaking && speakingMsgId === msg.id)) {
+                                        e.currentTarget.style.borderColor = '#e2e8f0';
+                                        e.currentTarget.style.background = '#f8fafc';
+                                      }
+                                    }}
+                                  >
+                                    {isSpeaking && speakingMsgId === msg.id ? (
+                                      <>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 1.5, height: 10 }}>
+                                          <span style={{ width: 2, height: 10, background: '#dc2626', borderRadius: 1, animation: 'audioWaveBar 0.7s ease-in-out infinite' }} />
+                                          <span style={{ width: 2, height: 6, background: '#ea580c', borderRadius: 1, animation: 'audioWaveBar 0.7s ease-in-out infinite 0.15s' }} />
+                                          <span style={{ width: 2, height: 10, background: '#dc2626', borderRadius: 1, animation: 'audioWaveBar 0.7s ease-in-out infinite 0.3s' }} />
+                                        </span>
+                                        <span style={{ fontSize: 9.5, fontWeight: 800 }}>Stop Solution</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#ea580c" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                                          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                                        </svg>
+                                        <span style={{ fontSize: 9.5 }}>Read Solution</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
                             )}
                           </div>
                         </div>
 
+                        {/* Message Timestamp & Delivery State */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            marginTop: 1,
+                            padding: isBot ? '0 0 0 32px' : '0 4px 0 0',
+                            fontSize: 10,
+                            color: '#94a3b8',
+                            userSelect: 'none'
+                          }}
+                        >
+                          <span>{formatMsgTime(msg.timestamp) || 'Just now'}</span>
+                          {!isBot ? (
+                            <span style={{ color: '#ea580c', fontWeight: 750, display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="20 6 9 17 4 12" />
+                                <polyline points="15 6 4 17" />
+                              </svg>
+                              <span>Delivered</span>
+                            </span>
+                          ) : (
+                            <span style={{ color: '#059669', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                              <span style={{ fontSize: 9 }}>⚡</span>
+                              <span>Verified AI</span>
+                            </span>
+                          )}
+                        </div>
+
                         {/* Dynamic Contextual Smart Follow-Up Question Chips (Active on Latest Bot Turn) */}
                         {isBot && isLatestBot && msg.followUps && msg.followUps.length > 0 && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 6, width: '100%', paddingLeft: 30 }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 7, width: '100%', paddingLeft: 30 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                               <span style={{ fontSize: 9.5, color: '#9a3412', fontWeight: 800, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
                                 Suggested follow-ups:
                               </span>
                             </div>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                              {msg.followUps.slice(0, 3).map((q, qIdx) => (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {msg.followUps.slice(0, 4).map((q, qIdx) => (
                                 <button
                                   key={qIdx}
                                   type="button"
                                   onClick={() => handleSendMessage(q)}
+                                  className="chat-followup-glass-chip"
                                   style={{
-                                    background: '#ffffff',
-                                    border: '1.5px solid #fed7aa',
                                     color: '#c2410c',
                                     borderRadius: 12,
-                                    padding: '4px 10px',
-                                    fontSize: 10.5,
+                                    padding: '4px 9px',
+                                    fontSize: 9.5,
                                     fontWeight: 750,
                                     cursor: 'pointer',
                                     textAlign: 'left',
-                                    boxShadow: '0 1.5px 4px rgba(234, 88, 12, 0.08)',
-                                    transition: 'all 0.15s ease',
                                     display: 'inline-flex',
                                     alignItems: 'center',
-                                    gap: 5
-                                  }}
-                                  onMouseEnter={(e) => {
-                                    e.currentTarget.style.background = '#fff7ed';
-                                    e.currentTarget.style.borderColor = '#f97316';
-                                    e.currentTarget.style.transform = 'translateY(-1px)';
-                                    e.currentTarget.style.boxShadow = '0 3px 8px rgba(234, 88, 12, 0.16)';
-                                  }}
-                                  onMouseLeave={(e) => {
-                                    e.currentTarget.style.background = '#ffffff';
-                                    e.currentTarget.style.borderColor = '#fed7aa';
-                                    e.currentTarget.style.transform = 'translateY(0)';
-                                    e.currentTarget.style.boxShadow = '0 1.5px 4px rgba(234, 88, 12, 0.08)';
+                                    gap: 4
                                   }}
                                 >
                                   <span style={{ fontSize: '0.95em' }}>💬</span>
@@ -4881,6 +6300,10 @@ Instructions:
                             const isVip = checkIsUserPremium(pData)
 
                              if (isVip) {
+                               const shouldShowVipQr = Boolean(msg.showQrCard || msg.isQrQuery || (msg.text && /\b(qr|q\.r)\b|vip\s*pass|membership\s*pass|accreditation|certificate.*qr|scannable\s*qr|show.*(qr|pass|card)/i.test(msg.text)))
+                               if (!shouldShowVipQr) {
+                                 return null
+                               }
                               return (
                                 <div
                                   style={{
@@ -5371,267 +6794,520 @@ Instructions:
                   <AnimatePresence>
                     {loading && (
                       <div style={{ display: 'flex', alignItems: 'flex-start', margin: '4px 0 10px', width: '100%' }}>
-                        <AshirwadTypingIndicator />
+                        <AshirwadTypingIndicator userQuery={lastSentQuery || inputText || ''} />
                       </div>
                     )}
                   </AnimatePresence>
 
-                  <div ref={messagesEndRef} style={{ height: 12, flexShrink: 0 }} />
+                  <div ref={messagesEndRef} style={{ height: 18, flexShrink: 0 }} />
                 </div>
 
-                {/* Drop-Up Quick Actions Popup Menu (Single Column Scrollable Suite) */}
+                {/* Drop-Up Quick Actions Popup Menu (Executive Bento Intelligence Suite) */}
                 <AnimatePresence>
                   {isDropUpOpen && (
                     <motion.div
+                      key="quick-suite-backdrop"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.15 }}
+                      onClick={() => setIsDropUpOpen(false)}
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        zIndex: 65,
+                        background: 'rgba(15, 23, 42, 0.10)',
+                        backdropFilter: 'blur(2px)',
+                        WebkitBackdropFilter: 'blur(2px)'
+                      }}
+                    />
+                  )}
+                  {isDropUpOpen && (
+                    <motion.div
+                      key="quick-suite-sheet"
                       initial={{ opacity: 0, y: 12, scale: 0.97 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 12, scale: 0.97 }}
                       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                      className="quick-suite-glass-sheet"
                       style={{
                         position: 'absolute',
-                        bottom: 54,
+                        bottom: isMobile ? 58 : 64,
                         left: 8,
                         right: 8,
-                        background: 'rgba(255, 255, 255, 0.94)',
-                        backdropFilter: 'blur(20px) saturate(190%)',
-                        WebkitBackdropFilter: 'blur(20px) saturate(190%)',
                         borderRadius: 16,
-                        border: '1px solid rgba(254, 215, 170, 0.8)',
-                        boxShadow: '0 20px 45px -8px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.9) inset',
-                        padding: '10px 10px 8px',
+                        padding: '10px 10px 9px',
                         zIndex: 70,
+                        overflow: 'hidden',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: 8,
-                        maxHeight: 'min(340px, 60vh)'
+                        maxHeight: isMobile ? 'min(380px, 68vh)' : 'min(390px, 65vh)'
                       }}
                     >
                       {/* Glass Header */}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(226, 232, 240, 0.8)', paddingBottom: 7, paddingLeft: 4, paddingRight: 2 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#ea580c', display: 'inline-block', boxShadow: '0 0 8px rgba(234, 88, 12, 0.8)' }} />
-                          <span style={{ fontSize: 12, fontWeight: 900, color: '#0f172a', letterSpacing: '-0.2px' }}>
-                            Wholesale Quick Suite
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsDropUpOpen(false)}
-                          style={{
-                            border: '1px solid rgba(226, 232, 240, 0.9)',
-                            background: 'rgba(255, 255, 255, 0.9)',
-                            color: '#64748b',
-                            borderRadius: '50%',
-                            width: 22,
-                            height: 22,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontWeight: 800,
-                            fontSize: 11,
-                            transition: 'all 0.15s ease'
-                          }}
-                        >
-                          ✕
-                        </button>
-                      </div>
-
-                      {/* Single Column Scrollable Actions List */}
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 6,
-                          maxHeight: 'min(270px, 48vh)',
-                          overflowY: 'auto',
-                          overflowX: 'hidden',
-                          paddingRight: 3
-                        }}
-                      >
-                        {quickActionItems.map(item => (
-                          <button
-                            key={item.label}
-                            type="button"
-                            onClick={() => {
-                              setIsDropUpOpen(false)
-                              handleSendMessage(item.query)
-                            }}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(226, 232, 240, 0.7)', paddingBottom: 7, paddingLeft: 2, paddingRight: 2 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                          <div
                             style={{
-                              background: 'rgba(255, 255, 255, 0.88)',
-                              backdropFilter: 'blur(8px)',
-                              WebkitBackdropFilter: 'blur(8px)',
-                              color: '#0f172a',
-                              border: '1px solid rgba(226, 232, 240, 0.9)',
-                              borderRadius: 12,
-                              padding: '8px 12px',
+                              width: 26,
+                              height: 26,
+                              borderRadius: 8,
+                              background: 'linear-gradient(135deg, #0a1d53 0%, #004b93 100%)',
                               display: 'flex',
                               alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: 10,
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                              width: '100%',
-                              transition: 'all 0.16s cubic-bezier(0.16, 1, 0.3, 1)',
-                              boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
-                            }}
-                            onMouseEnter={(e) => {
-                              e.currentTarget.style.borderColor = '#ea580c'
-                              e.currentTarget.style.background = 'rgba(255, 247, 237, 0.95)'
-                              e.currentTarget.style.transform = 'translateX(3px)'
-                              e.currentTarget.style.boxShadow = '0 4px 12px rgba(234, 88, 12, 0.14)'
-                            }}
-                            onMouseLeave={(e) => {
-                              e.currentTarget.style.borderColor = 'rgba(226, 232, 240, 0.9)'
-                              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.88)'
-                              e.currentTarget.style.transform = 'none'
-                              e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.03)'
+                              justifyContent: 'center',
+                              color: '#ff671f',
+                              boxShadow: '0 2px 6px rgba(10, 29, 83, 0.25)',
+                              flexShrink: 0
                             }}
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                              <span style={{
-                                width: 32,
-                                height: 32,
-                                borderRadius: 8,
-                                background: '#fff7ed',
-                                border: '1px solid #fed7aa',
-                                display: 'grid',
-                                placeItems: 'center',
-                                fontSize: 16,
-                                flexShrink: 0
-                              }}>
-                                {item.icon || '⚡'}
-                              </span>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
-                                <span style={{ fontSize: 12.5, fontWeight: 900, color: '#0f172a', lineHeight: 1.2 }}>
-                                  {item.label}
-                                </span>
-                                <span style={{ fontSize: 10, fontWeight: 600, color: '#64748b', lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {item.desc}
-                                </span>
-                              </div>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+                            </svg>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 900, color: '#0a1d53', letterSpacing: '-0.2px', lineHeight: 1.2 }}>
+                              Wholesale Quick Suite
                             </div>
-                            <span style={{ fontSize: 13, fontWeight: 800, color: '#ea580c', flexShrink: 0 }}>
-                              →
-                            </span>
+                            <div style={{ fontSize: 9.5, fontWeight: 600, color: '#64748b', lineHeight: 1.2 }}>
+                              Enterprise tools & quick operations
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span
+                            style={{
+                              background: 'rgba(255, 237, 213, 0.9)',
+                              color: '#ea580c',
+                              border: '1px solid rgba(254, 215, 170, 0.9)',
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              fontSize: 9.5,
+                              fontWeight: 800,
+                              letterSpacing: '-0.1px'
+                            }}
+                          >
+                            ⚡ Fast Tools
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsDropUpOpen(false)}
+                            aria-label="Close wholesale suite"
+                            className="chat-glass-icon-btn"
+                            style={{
+                              borderRadius: '50%',
+                              width: 24,
+                              height: 24,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontWeight: 800,
+                              fontSize: 11,
+                              color: '#64748b'
+                            }}
+                          >
+                            ✕
                           </button>
-                        ))}
+                        </div>
                       </div>
+
+                      {/* Suite Actions Content: Featured Voice Hero + 2-Column Responsive Bento Grid */}
+                      {(() => {
+                        const voiceItem = activeSuiteItems.find(item => item.isVoiceAssistant)
+                        const gridItems = activeSuiteItems.filter(item => !item.isVoiceAssistant)
+
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 7, overflow: 'hidden' }}>
+                            {/* Featured AI Voice Assistant Hero Banner (If Available) */}
+                            {voiceItem && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsDropUpOpen(false)
+                                  setIsVoiceAssistantOpen(true)
+                                }}
+                                className="quick-suite-hero-voice"
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 11px',
+                                  borderRadius: 13,
+                                  background: 'linear-gradient(135deg, #0a1d53 0%, #004b93 60%, #1e3a8a 100%)',
+                                  border: '1.2px solid rgba(255, 103, 31, 0.45)',
+                                  boxShadow: '0 4px 14px rgba(10, 29, 83, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.25)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 10,
+                                  cursor: 'pointer',
+                                  textAlign: 'left',
+                                  position: 'relative',
+                                  overflow: 'hidden'
+                                }}
+                              >
+                                {/* Ambient Glow Orb */}
+                                <div
+                                  style={{
+                                    position: 'absolute',
+                                    top: -15,
+                                    right: -15,
+                                    width: 80,
+                                    height: 80,
+                                    borderRadius: '50%',
+                                    background: 'radial-gradient(circle, rgba(255, 103, 31, 0.35) 0%, transparent 70%)',
+                                    filter: 'blur(12px)',
+                                    pointerEvents: 'none'
+                                  }}
+                                />
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1, zIndex: 1 }}>
+                                  <div
+                                    style={{
+                                      width: 32,
+                                      height: 32,
+                                      borderRadius: '50%',
+                                      background: 'rgba(255, 255, 255, 0.15)',
+                                      border: '1.2px solid rgba(255, 255, 255, 0.35)',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      fontSize: 15,
+                                      flexShrink: 0,
+                                      boxShadow: '0 0 10px rgba(255, 103, 31, 0.3)'
+                                    }}
+                                  >
+                                    🎙️
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                      <span style={{ fontSize: 12, fontWeight: 900, color: '#ffffff', letterSpacing: '-0.2px' }}>
+                                        AI Voice Assistant
+                                      </span>
+                                      <span style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 3,
+                                        background: 'rgba(16, 185, 129, 0.25)',
+                                        border: '1px solid rgba(16, 185, 129, 0.5)',
+                                        color: '#a7f3d0',
+                                        fontSize: 8.5,
+                                        fontWeight: 800,
+                                        padding: '1px 5px',
+                                        borderRadius: 999
+                                      }}>
+                                        <span style={{ width: 4.5, height: 4.5, borderRadius: '50%', background: '#34d399' }} />
+                                        LIVE
+                                      </span>
+                                    </div>
+                                    <span style={{ fontSize: 9.5, fontWeight: 600, color: 'rgba(255, 255, 255, 0.82)', lineHeight: 1.25 }}>
+                                      Speak naturally to order, track & query
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 3.5,
+                                    background: 'linear-gradient(135deg, #ff671f 0%, #ea580c 100%)',
+                                    color: '#ffffff',
+                                    padding: '4.5px 9px',
+                                    borderRadius: 999,
+                                    fontSize: 10,
+                                    fontWeight: 800,
+                                    boxShadow: '0 2px 8px rgba(234, 88, 12, 0.35)',
+                                    flexShrink: 0,
+                                    zIndex: 1
+                                  }}
+                                >
+                                  <span>Start</span>
+                                  <span style={{ fontSize: 10 }}>→</span>
+                                </div>
+                              </button>
+                            )}
+
+                            {/* Responsive 2-Column Bento Grid of Quick Actions */}
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(2, 1fr)',
+                                gap: 6,
+                                maxHeight: isMobile ? 'min(240px, 44vh)' : 'min(255px, 46vh)',
+                                overflowY: 'auto',
+                                overflowX: 'hidden',
+                                padding: '2px 2px 3px',
+                                scrollbarWidth: 'none',
+                                msOverflowStyle: 'none'
+                              }}
+                            >
+                              {gridItems.map((item) => {
+                                const theme = SUITE_ITEM_THEMES[item.icon] || {
+                                  bg: 'linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 100%)',
+                                  border: 'rgba(203, 213, 225, 0.85)',
+                                  shadow: 'rgba(15, 23, 42, 0.04)'
+                                }
+                                return (
+                                  <button
+                                    key={item.label}
+                                    type="button"
+                                    onClick={() => {
+                                      setIsDropUpOpen(false)
+                                      if (item.isVoiceAssistant) {
+                                        setIsVoiceAssistantOpen(true)
+                                        return
+                                      }
+                                      handleSendMessage(item.query)
+                                    }}
+                                    className="quick-suite-tile-btn"
+                                    style={{
+                                      background: 'rgba(255, 255, 255, 0.92)',
+                                      border: '1px solid rgba(226, 232, 240, 0.9)',
+                                      borderRadius: 12,
+                                      padding: '7px 8px',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 7.5,
+                                      cursor: 'pointer',
+                                      textAlign: 'left',
+                                      width: '100%',
+                                      position: 'relative',
+                                      boxShadow: '0 1.5px 4px rgba(15, 23, 42, 0.02)',
+                                      transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
+                                    }}
+                                  >
+                                    <span
+                                      style={{
+                                        width: 30,
+                                        height: 30,
+                                        borderRadius: 9,
+                                        background: theme.bg,
+                                        border: `1px solid ${theme.border}`,
+                                        display: 'grid',
+                                        placeItems: 'center',
+                                        fontSize: 15,
+                                        flexShrink: 0,
+                                        boxShadow: `0 2px 6px ${theme.shadow}`
+                                      }}
+                                    >
+                                      {item.icon || '⚡'}
+                                    </span>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: 1 }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 3 }}>
+                                        <span
+                                          style={{
+                                            fontSize: 11,
+                                            fontWeight: 850,
+                                            color: '#0f172a',
+                                            lineHeight: 1.25,
+                                            whiteSpace: 'nowrap',
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis'
+                                          }}
+                                        >
+                                          {item.label}
+                                        </span>
+                                        <span style={{ fontSize: 9.5, fontWeight: 800, color: '#ea580c', opacity: 0.65, flexShrink: 0 }}>
+                                          →
+                                        </span>
+                                      </div>
+                                      <span
+                                        style={{
+                                          fontSize: 9,
+                                          fontWeight: 600,
+                                          color: '#64748b',
+                                          lineHeight: 1.35,
+                                          whiteSpace: 'nowrap',
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis'
+                                        }}
+                                      >
+                                        {item.desc}
+                                      </span>
+                                    </div>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })()}
                     </motion.div>
                   )}
                 </AnimatePresence>
 
-                {/* Footer Input Bar */}
+                {/* Footer Input Bar (Matching Image 1 & Image 2) */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault()
                     handleSendMessage()
                   }}
+                  className="chat-glass-input-dock"
                   style={{
-                    padding: '10px 12px',
-                    borderTop: '1px solid rgba(226, 232, 240, 0.8)',
-                    background: 'rgba(255, 255, 255, 0.95)',
+                    position: 'relative',
+                    zIndex: 30,
+                    padding: isMobile ? '6px 8px 6px' : '7px 10px 7px',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 6
+                    gap: isMobile ? 4.5 : 6,
+                    width: '100%',
+                    background: '#ffffff',
+                    borderTop: '1px solid rgba(226, 232, 240, 0.85)'
                   }}
                 >
-                  {/* Drop-Up Features Menu Trigger Button (Three Horizontal Lines) */}
+                  {/* Drop-Up Features Menu Trigger Button (Squircle ☰ matching Image 1) */}
                   <button
                     type="button"
                     onClick={() => setIsDropUpOpen(prev => !prev)}
-                    title="Toggle Quick Actions Menu"
+                    title="Wholesale Intelligence Tools"
                     aria-label="Toggle Quick Actions"
+                    className="chat-squircle-btn"
                     style={{
-                      background: isDropUpOpen ? '#ea580c' : '#f8fafc',
+                      background: isDropUpOpen
+                        ? 'linear-gradient(135deg, #0a1d53 0%, #004b93 100%)'
+                        : '#f8fafc',
                       color: isDropUpOpen ? '#ffffff' : '#334155',
-                      border: isDropUpOpen ? '1px solid #ea580c' : '1px solid #e2e8f0',
-                      borderRadius: 9,
-                      width: 30,
-                      height: 30,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                      flexShrink: 0,
-                      transition: 'all 0.2s ease',
-                      boxShadow: isDropUpOpen ? '0 2px 6px rgba(234, 88, 12, 0.3)' : 'none'
+                      border: isDropUpOpen ? '1px solid #004b93' : '1px solid #e2e8f0',
+                      boxShadow: isDropUpOpen
+                        ? '0 3px 10px rgba(10, 29, 83, 0.25)'
+                        : '0 1px 2px rgba(15, 23, 42, 0.04)'
                     }}
                   >
-                    <svg width="13" height="10" viewBox="0 0 13 10" fill="none" xmlns="http://www.w3.org/2000/svg">
-                      <path d="M1 1.5H12M1 5H12M1 8.5H12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                    <svg width={isMobile ? "13" : "15"} height={isMobile ? "13" : "15"} viewBox="0 0 24 24" fill="none" stroke={isDropUpOpen ? "#ffffff" : "#334155"} strokeWidth="2.4" strokeLinecap="round">
+                      <line x1="4" y1="6" x2="20" y2="6" />
+                      <line x1="4" y1="12" x2="20" y2="12" />
+                      <line x1="4" y1="18" x2="20" y2="18" />
                     </svg>
                   </button>
 
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    value={inputText}
-                    onChange={(e) => setInputText(e.target.value)}
-                    placeholder="Ask about chips, drinks, order ID, tickets..."
+                  {/* Unified Command Pill with Warm Peach Border (Matching Image 1) */}
+                  <div
+                    className="chat-unified-input-capsule"
                     style={{
                       flex: 1,
-                      border: '1.5px solid #fed7aa',
-                      borderRadius: 14,
-                      padding: '8px 12px',
-                      fontSize: 12,
-                      outline: 'none',
-                      color: '#0f172a',
-                      background: '#f8fafc'
-                    }}
-                  />
-
-                  {/* Mic Voice Button */}
-                  <button
-                    type="button"
-                    onClick={handleVoiceInput}
-                    title="Speak"
-                    style={{
-                      background: isListening ? '#fee2e2' : '#f1f5f9',
-                      color: isListening ? '#ef4444' : '#64748b',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: 12,
-                      width: 36,
-                      height: 36,
+                      minWidth: 0,
+                      height: isMobile ? 32 : 36,
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 15,
-                      cursor: 'pointer',
-                      flexShrink: 0
+                      background: '#ffffff',
+                      border: isListening ? '1.5px solid #ef4444' : '1.5px solid #fed7aa',
+                      borderRadius: 999,
+                      padding: isMobile ? '0 10px 0 13px' : '0 12px 0 15px',
+                      boxShadow: isListening
+                        ? '0 2px 8px rgba(239, 68, 68, 0.18)'
+                        : 'none',
+                      outline: 'none',
+                      transition: 'border-color 0.18s ease'
                     }}
                   >
-                    {isListening ? '🎙️' : '🎤'}
+                    {/* Listening waveform if active */}
+                    {isListening && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 1.5, height: 11, marginRight: 6, flexShrink: 0 }}>
+                        <span style={{ width: 2, height: 9, background: '#ef4444', borderRadius: 2, animation: 'audioWaveBar 0.7s ease-in-out infinite' }} />
+                        <span style={{ width: 2, height: 6, background: '#f97316', borderRadius: 2, animation: 'audioWaveBar 0.7s ease-in-out infinite 0.15s' }} />
+                        <span style={{ width: 2, height: 11, background: '#ef4444', borderRadius: 2, animation: 'audioWaveBar 0.7s ease-in-out infinite 0.3s' }} />
+                      </span>
+                    )}
+
+                    {/* Real-time Streaming Voice / Text Input - Clean entry without leading sparkle */}
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      value={inputText}
+                      onChange={(e) => setInputText(e.target.value)}
+                      placeholder={
+                        isListening
+                          ? (isMobile ? "Listening... speak now" : "Listening in real-time... speak now")
+                          : "Ask about chips, drinks, order ID, tickets..."
+                      }
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        border: 'none',
+                        outline: 'none',
+                        boxShadow: 'none',
+                        background: 'transparent',
+                        fontSize: isMobile ? 10.5 : 11.5,
+                        color: '#0f172a',
+                        fontWeight: 500,
+                        padding: 0,
+                        WebkitAppearance: 'none',
+                        fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif"
+                      }}
+                    />
+
+                    {/* Clear text button if input is populated and not listening */}
+                    {!isListening && inputText && (
+                      <button
+                        type="button"
+                        onClick={() => setInputText('')}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: '#94a3b8',
+                          cursor: 'pointer',
+                          padding: 0,
+                          marginLeft: 4,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 10
+                        }}
+                        title="Clear input"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Separate Vector Mic Voice Button (Squircle matching Image 1 & Image 2) */}
+                  <button
+                    type="button"
+                    onClick={handleAskBoxVoiceInput}
+                    title={isListening ? "Listening in real-time... click to stop speech" : "Speak to type question (real-time voice)"}
+                    aria-label={isListening ? "Stop voice listening" : "Speak to type question"}
+                    className="chat-squircle-btn"
+                    style={{
+                      background: isListening ? '#fee2e2' : '#f8fafc',
+                      color: isListening ? '#ef4444' : '#0a1d53',
+                      border: isListening ? '1.5px solid #ef4444' : '1px solid #e2e8f0',
+                      animation: isListening ? 'voicePulsingRing 1.5s infinite' : 'none',
+                      boxShadow: isListening
+                        ? '0 2px 8px rgba(239, 68, 68, 0.2)'
+                        : '0 1px 2px rgba(15, 23, 42, 0.04)'
+                    }}
+                  >
+                    {isListening ? (
+                      <span style={{ width: 7, height: 7, borderRadius: 1.5, background: '#ef4444' }} />
+                    ) : (
+                      <svg width={isMobile ? "13" : "15"} height={isMobile ? "13" : "15"} viewBox="0 0 24 24" fill="none" stroke="#0a1d53" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" y1="19" x2="12" y2="22" />
+                      </svg>
+                    )}
                   </button>
 
-                  {/* Send Button */}
+                  {/* Elevated Send Button (Squircle matching Image 1) */}
                   <button
                     type="submit"
                     disabled={!inputText.trim() || loading}
                     aria-label="Send message"
                     title="Send message"
+                    className="chat-squircle-btn"
                     style={{
                       background: !inputText.trim() || loading
-                        ? '#ffedd5'
-                        : 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)',
-                      color: !inputText.trim() || loading ? '#ea580c' : '#ffffff',
-                      border: '1px solid #fed7aa',
-                      borderRadius: 12,
-                      width: 36,
-                      height: 36,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 15,
+                        ? '#f8fafc'
+                        : 'linear-gradient(135deg, #ff671f 0%, #ea580c 100%)',
+                      color: !inputText.trim() || loading ? '#94a3b8' : '#ffffff',
+                      border: !inputText.trim() || loading ? '1px solid #e2e8f0' : '1px solid rgba(255, 255, 255, 0.4)',
                       cursor: !inputText.trim() || loading ? 'not-allowed' : 'pointer',
-                      flexShrink: 0,
-                      boxShadow: !inputText.trim() ? 'none' : '0 3px 10px rgba(234, 88, 12, 0.35)',
-                      transition: 'all 0.2s ease'
+                      boxShadow: !inputText.trim() || loading ? '0 1px 2px rgba(15, 23, 42, 0.04)' : '0 3px 10px rgba(234, 88, 12, 0.35)'
                     }}
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <line x1="22" y1="2" x2="11" y2="13"></line>
-                      <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                    <svg width={isMobile ? "12" : "14"} height={isMobile ? "12" : "14"} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13" />
+                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
                     </svg>
                   </button>
                 </form>
@@ -5640,6 +7316,29 @@ Instructions:
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Immersive AI Voice Chat Assistant Interface (Speaking to Ai bot) - Only for registered accounts */}
+      {!isGuestMode && Boolean(effectiveUser?.id) && (
+        <VoiceChatAssistantModal
+          isOpen={isOpen && isVoiceAssistantOpen}
+          onClose={() => setIsVoiceAssistantOpen(false)}
+          onDismissAll={() => {
+            setIsVoiceAssistantOpen(false)
+            setIsOpen(false)
+          }}
+          userName={userName}
+          isPremium={checkIsUserPremium()}
+          onUpgradePremium={() => {
+            setIsVoiceAssistantOpen(false)
+            setIsOpen(false)
+            navigate('/dashboard/premium')
+          }}
+          onSendQuery={async (spokenQuery) => {
+            const res = await handleSendMessage(spokenQuery)
+            return res
+          }}
+        />
+      )}
     </>
   )
 }

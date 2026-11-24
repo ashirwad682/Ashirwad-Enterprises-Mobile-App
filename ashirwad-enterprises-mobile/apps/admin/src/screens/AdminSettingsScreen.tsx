@@ -5,12 +5,14 @@ import {
   ScrollView,
   StyleSheet,
   Alert,
+  Modal,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
 import { AshirwadCard, AshirwadButton, AshirwadInput } from '@ashirwad/ui';
 import { settingsApi } from '@ashirwad/api';
 import { DistributorBranding } from '@ashirwad/types';
+import { AdminReleaseNotesScreen } from './AdminReleaseNotesScreen';
 
 export const AdminSettingsScreen: React.FC = () => {
   const { theme, isDark, toggleTheme } = useTheme();
@@ -21,6 +23,7 @@ export const AdminSettingsScreen: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showReleaseManager, setShowReleaseManager] = useState(false);
 
   useEffect(() => {
     settingsApi.getBranding().then((data) => {
@@ -120,6 +123,22 @@ export const AdminSettingsScreen: React.FC = () => {
           />
         </AshirwadCard>
 
+        {/* Release Notes Management */}
+        <AshirwadCard style={styles.card}>
+          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+            🚀 App Versions & Release Notes
+          </Text>
+          <Text style={[styles.cardSub, { color: theme.textMuted }]}>
+            Publish and manage dynamic version release notes across Android, iOS & Web
+          </Text>
+          <AshirwadButton
+            title="Manage & Publish Release Notes 🚀"
+            variant="primary"
+            onPress={() => setShowReleaseManager(true)}
+            style={{ marginTop: 10 }}
+          />
+        </AshirwadCard>
+
         {/* Theme & Session Control */}
         <AshirwadCard style={styles.card}>
           <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
@@ -137,6 +156,11 @@ export const AdminSettingsScreen: React.FC = () => {
             onPress={logout}
           />
         </AshirwadCard>
+
+        {/* Fullscreen Release Notes Manager Modal */}
+        <Modal visible={showReleaseManager} animationType="slide">
+          <AdminReleaseNotesScreen onBack={() => setShowReleaseManager(false)} />
+        </Modal>
       </View>
     </ScrollView>
   );

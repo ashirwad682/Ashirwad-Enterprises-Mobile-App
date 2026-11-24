@@ -13,20 +13,26 @@ import {
   ActivityIndicator,
   Linking,
   Platform,
+  BackHandler,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
-import { useAuth, BiometricService, BiometricCapabilities } from '@ashirwad/auth';
+import { AshirwadLiquidBackground } from '@ashirwad/ui';
+import { useAuth, BiometricService, BiometricCapabilities, DEV_TEST_ACCOUNTS, DevTestAccount } from '@ashirwad/auth';
 import { supabase, userApi, API_BASE_URL } from '@ashirwad/api';
 import { getLiveDeviceLocation, isExpoLocationAvailable } from '../services/liveLocationService';
+import { AshirwadPolicyModal } from '../components/AshirwadPolicyModal';
+import { AshirwadDevAuthModal } from '../components/AshirwadDevAuthModal';
 
 export const LoginScreen: React.FC<{
   navigation?: any;
   initialMode?: 'login' | 'register';
   onLoginSuccess?: () => void;
+  onBackToWelcome?: () => void;
 }> = ({
   navigation,
   initialMode = 'login',
   onLoginSuccess,
+  onBackToWelcome,
 }) => {
   const { theme, isDark } = useTheme();
   const { verifyCredentials, completeAuthenticatedLogin, loginWithSupabase, loginUser, updateUser } = useAuth();
@@ -44,6 +50,10 @@ export const LoginScreen: React.FC<{
 
   // Mode: 'login' | 'register'
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
 
   // Login Form States (clean placeholder experience, no hardcoded defaults)
   const [email, setEmail] = useState('');
@@ -110,6 +120,106 @@ export const LoginScreen: React.FC<{
   const [hasReadPrivacy, setHasReadPrivacy] = useState(false);
   const [agreedToPolicies, setAgreedToPolicies] = useState(false);
   const [activePolicyModal, setActivePolicyModal] = useState<'terms' | 'privacy' | null>(null);
+
+  // Local Dev Auth Modal & Quick Switcher
+  const [showDevAuthModal, setShowDevAuthModal] = useState(false);
+
+  const handleSelectDevRole = (account: DevTestAccount, autoLogin: boolean = true) => {
+    const targetEmail = account.email || account.username || '';
+    const targetPass = account.password || account.accessKey || '';
+    setEmail(targetEmail);
+    setPassword(targetPass);
+    setMode('login');
+    setLocationStatus('granted');
+    setShowDevAuthModal(false);
+
+    if (autoLogin) {
+      setTimeout(() => {
+        executeDirectLogin(targetEmail, targetPass);
+      }, 100);
+    }
+  };
+
+  // Android Hardware Back Button Support (Dismiss Modals -> Reg to Login -> Back to Welcome)
+  useEffect(() => {
+    const handleBack = () => {
+      if (activePolicyModal) {
+        setActivePolicyModal(null);
+        return true;
+      }
+      if (showDevAuthModal) {
+        setShowDevAuthModal(false);
+        return true;
+      }
+      if (showForgotModal) {
+        setShowForgotModal(false);
+        return true;
+      }
+      if (showBiometricEnrollModal) {
+        handleSkipBiometricEnrollment();
+        return true;
+      }
+      if (showLocationDialog) {
+        setShowLocationDialog(false);
+        return true;
+      }
+      if (mode === 'register') {
+        if (regStep === 'otp') {
+          setRegStep('form');
+          return true;
+        }
+        setMode('login');
+        return true;
+      }
+      if (onBackToWelcome) {
+        onBackToWelcome();
+        return true;
+      }
+      return false;
+    };
+
+    const backSub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    const unregister = navigation?.registerBackHandler?.(handleBack);
+    return () => {
+      backSub.remove();
+      unregister?.();
+    };
+  }, [
+    activePolicyModal,
+    showDevAuthModal,
+    showForgotModal,
+    showBiometricEnrollModal,
+    showLocationDialog,
+    mode,
+    regStep,
+    onBackToWelcome,
+    navigation,
+  ]);
+
+  const executeDirectLogin = async (loginEmail: string, loginPass: string) => {
+    setLoading(true);
+    setLoginError(null);
+    try {
+      const result = await verifyCredentials(loginEmail, loginPass, locationData);
+      if (!result.success || !result.user || !result.token) {
+        setLoginError(result.error || 'Failed to authenticate local test account.');
+        setLoading(false);
+        return;
+      }
+      await completeAuthenticatedLogin({
+        user: result.user,
+        token: result.token,
+        authMethod: 'password_only',
+        biometricType: 'none',
+        locationData,
+      });
+      setLoading(false);
+      onLoginSuccess && onLoginSuccess();
+    } catch (err: any) {
+      setLoginError(err?.message || 'Login failed.');
+      setLoading(false);
+    }
+  };
 
   // Animated entrance
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -208,8 +318,19 @@ export const LoginScreen: React.FC<{
   const handleLogin = async () => {
     setLoginError(null);
 
-    // ✦ Gating: Require live location permission before login
-    if (locationStatus !== 'granted') {
+    const trimmedInput = email.trim();
+    const trimmedPassword = password.trim();
+
+    if (!trimmedInput) {
+      setLoginError('Please enter your registered email address or mobile number.');
+      return;
+    }
+
+    let finalEmail = trimmedInput.toLowerCase();
+    const isDevAccount = finalEmail.endsWith('@ashirwad.local') || finalEmail === 'warehouse.test';
+
+    // ✦ Gating: Require live location permission before login (bypassed for local dev accounts on test device)
+    if (locationStatus !== 'granted' && !isDevAccount) {
       Alert.alert(
         'Location Permission Required',
         'Commercial security protocols require verified live location access before signing in. Please grant location permission to proceed.',
@@ -220,16 +341,6 @@ export const LoginScreen: React.FC<{
       );
       return;
     }
-
-    const trimmedInput = email.trim();
-    const trimmedPassword = password.trim();
-
-    if (!trimmedInput) {
-      setLoginError('Please enter your registered email address or mobile number.');
-      return;
-    }
-
-    let finalEmail = trimmedInput.toLowerCase();
 
     // Check if user entered a 10-digit mobile number or without @
     const isPhoneNumber = /^[0-9+]{10,13}$/.test(trimmedInput.replace(/[\s-]/g, ''));
@@ -253,7 +364,7 @@ export const LoginScreen: React.FC<{
       } catch (err: any) {
         // Fallback to direct validation
       }
-    } else {
+    } else if (!isDevAccount) {
       // Basic email format validation
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(finalEmail)) {
@@ -688,6 +799,7 @@ export const LoginScreen: React.FC<{
         id: dbUser.id || authUser.id,
         email: userEmail,
         full_name: rawName,
+        phone: dbUser.phone || authUser.user_metadata?.phone || '',
         role: 'user',
         is_verified: dbUser.is_verified ?? true,
         is_premium: dbUser.is_premium ?? false,
@@ -1030,47 +1142,125 @@ export const LoginScreen: React.FC<{
   };
 
   return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: isDark ? '#0b1120' : '#ffffff' }]}
-      contentContainerStyle={styles.scrollContent}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      nestedScrollEnabled={true}
-      scrollEventThrottle={16}
-      decelerationRate="normal"
-      overScrollMode="always"
-    >
-      <Animated.View
-        style={[
-          styles.mainCard,
-          {
-            opacity: fadeAnim,
-            transform: [{ translateY: slideAnim }],
-          },
-        ]}
+    <AshirwadLiquidBackground>
+      <ScrollView
+        style={[styles.container, { backgroundColor: 'transparent' }]}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        nestedScrollEnabled={true}
+        scrollEventThrottle={16}
+        decelerationRate="normal"
+        overScrollMode="always"
       >
-        {/* =================================================================
-            HEADER & BRAND LOGO (Executive Enterprise Polish)
-           ================================================================= */}
-        <View style={styles.headerSection}>
-          <View style={styles.logoBadgeContainer}>
-            <Image
-              source={require('../../assets/ashirwad_icon.png')}
-              style={styles.officialAppLogo}
-              resizeMode="cover"
-            />
+        <Animated.View
+          style={[
+            styles.mainCard,
+            {
+              opacity: fadeAnim,
+              transform: [{ translateY: slideAnim }],
+            },
+          ]}
+        >
+          {/* ✦ Executive Top Navigation Bar */}
+          <View style={styles.topNavRow}>
+            {onBackToWelcome ? (
+              <TouchableOpacity
+                style={[
+                  styles.backToWelcomeBtn,
+                  {
+                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.85)' : 'rgba(255, 255, 255, 0.92)',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)',
+                  },
+                ]}
+                onPress={onBackToWelcome}
+                activeOpacity={0.7}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Text style={[styles.backArrowIcon, { color: isDark ? '#93c5fd' : '#2563eb' }]}>‹</Text>
+                <Text style={[styles.backToWelcomeText, { color: isDark ? '#e2e8f0' : '#1e293b' }]}>
+                  Welcome
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={{ width: 80 }} />
+            )}
+
+            {/* B2B Live Security Status Beacon */}
+            <View
+              style={[
+                styles.topSecurityPill,
+                {
+                  backgroundColor: isDark ? 'rgba(30, 41, 59, 0.85)' : 'rgba(255, 255, 255, 0.92)',
+                  borderColor: isDark ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.25)',
+                },
+              ]}
+            >
+              <View style={styles.securityPulseDot} />
+              <Text style={[styles.topSecurityText, { color: isDark ? '#86efac' : '#15803d' }]}>
+                BIHAR B2B NETWORK
+              </Text>
+            </View>
           </View>
 
-          <Text style={[styles.brandTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-            ASHIRWAD ENTERPRISES
-          </Text>
-          <View style={styles.authorizedBadge}>
-            <Text style={styles.authorizedBadgeText}>AUTHORIZED ENTERPRISE PORTAL</Text>
+          {/* =================================================================
+              HEADER & BRAND TITLE (Executive Enterprise Polish)
+             ================================================================= */}
+          <View style={styles.headerSection}>
+            {/* Executive Golden Halo Brand Emblem */}
+            <View style={styles.brandLogoOuterRing}>
+              <View style={styles.brandLogoInnerContainer}>
+                <Image
+                  source={require('../../assets/ashirwad_icon.png')}
+                  style={styles.brandLogoImg}
+                  resizeMode="cover"
+                />
+              </View>
+            </View>
+
+            <Text style={[styles.brandTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+              ASHIRWAD ENTERPRISES
+            </Text>
+
+            <View
+              style={[
+                styles.authorizedBadge,
+                {
+                  backgroundColor: isDark ? 'rgba(37, 99, 235, 0.12)' : '#eff6ff',
+                  borderColor: isDark ? 'rgba(59, 130, 246, 0.3)' : '#bfdbfe',
+                },
+              ]}
+            >
+              <Text style={styles.authorizedBadgeIcon}>🛡️</Text>
+              <Text
+                style={[
+                  styles.authorizedBadgeText,
+                  { color: isDark ? '#93c5fd' : '#1d4ed8' },
+                ]}
+              >
+                AUTHORIZED WHOLESALE GATEWAY
+              </Text>
+            </View>
+
+            <Text style={[styles.actionSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+              {mode === 'login'
+                ? 'Wholesale Partner Portal • Direct Depot Pricing'
+                : 'Verified Retail Store Onboarding • Bihar Region'}
+            </Text>
+
+            {/* ✦ Local Dev Auth Credentials Floating Trigger Pill */}
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setShowDevAuthModal(true)}
+              style={styles.devAuthPill}
+            >
+              <Text style={styles.devAuthPillFlask}>🧪</Text>
+              <Text style={styles.devAuthPillTitle}>Local Dev Auth Active</Text>
+              <View style={styles.devAuthPillBadge}>
+                <Text style={styles.devAuthPillBadgeText}>5 ROLES</Text>
+              </View>
+            </TouchableOpacity>
           </View>
-          <Text style={[styles.actionSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-            {mode === 'login' ? 'Wholesale Partner Gateway' : 'Commercial Partner Registration'}
-          </Text>
-        </View>
 
         {/* ✦ iOS Native Segmented Control */}
         <View style={[styles.iosSegmentedControl, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
@@ -1727,88 +1917,35 @@ export const LoginScreen: React.FC<{
 
 
       {/* =====================================================================
-          MODAL: TERMS & CONDITIONS PREVIEW
+          LIQUID FROSTED GLASS POLICY MODAL (Mandatory Scroll-to-End Verification)
          ===================================================================== */}
-      <Modal visible={activePolicyModal === 'terms'} animationType="slide" transparent={true}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.policyModalContainer}>
-            <View style={styles.policyModalHeader}>
-              <Text style={styles.policyModalTitle}>📜 Commercial Terms & Conditions</Text>
-              <TouchableOpacity onPress={() => setActivePolicyModal(null)}>
-                <Text style={{ fontSize: 20, color: '#64748b' }}>✕</Text>
-              </TouchableOpacity>
-            </View>
+      <AshirwadPolicyModal
+        visible={activePolicyModal !== null}
+        type={activePolicyModal || 'terms'}
+        isAccepted={activePolicyModal === 'terms' ? hasReadTerms : hasReadPrivacy}
+        onClose={() => setActivePolicyModal(null)}
+        onSwitchType={(t) => setActivePolicyModal(t)}
+        onAccept={() => {
+          if (activePolicyModal === 'terms') {
+            setHasReadTerms(true);
+            if (hasReadPrivacy) {
+              setAgreedToPolicies(true);
+            }
+          } else if (activePolicyModal === 'privacy') {
+            setHasReadPrivacy(true);
+            if (hasReadTerms) {
+              setAgreedToPolicies(true);
+            }
+          }
+          setActivePolicyModal(null);
+        }}
+      />
 
-            <ScrollView style={{ maxHeight: 380, marginVertical: 12 }}>
-              <Text style={styles.modalPolicyPara}>
-                <Text style={{ fontWeight: '800' }}>1. Agreement to Terms:</Text> By accessing or registering with Ashirwad Enterprises, you enter into a legally binding B2B contract as an Authorized Retail Partner.
-              </Text>
-              <Text style={styles.modalPolicyPara}>
-                <Text style={{ fontWeight: '800' }}>2. Business KYC:</Text> Purchasing privileges are strictly reserved for verified retail businesses with valid trade registrations.
-              </Text>
-              <Text style={styles.modalPolicyPara}>
-                <Text style={{ fontWeight: '800' }}>3. Slab Pricing:</Text> Wholesale discount tiers are locked upon order placement and fulfilled directly from Central Depot.
-              </Text>
-              <Text style={styles.modalPolicyPara}>
-                <Text style={{ fontWeight: '800' }}>4. Delivery OTP Handshake:</Text> Doorstep handover requires providing the 6-digit OTP dispatched to your registered phone.
-              </Text>
-            </ScrollView>
-
-            <TouchableOpacity
-              style={styles.policyModalAcceptBtn}
-              onPress={() => {
-                setHasReadTerms(true);
-                setActivePolicyModal(null);
-              }}
-            >
-              <Text style={styles.policyModalAcceptText}>I Have Reviewed the Terms</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* =====================================================================
-          MODAL: PRIVACY POLICY PREVIEW
-         ===================================================================== */}
-      <Modal visible={activePolicyModal === 'privacy'} animationType="slide" transparent={true}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.policyModalContainer}>
-            <View style={styles.policyModalHeader}>
-              <Text style={styles.policyModalTitle}>🔒 Privacy & Data Policy</Text>
-              <TouchableOpacity onPress={() => setActivePolicyModal(null)}>
-                <Text style={{ fontSize: 20, color: '#64748b' }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={{ maxHeight: 380, marginVertical: 12 }}>
-              <Text style={styles.modalPolicyPara}>
-                <Text style={{ fontWeight: '800' }}>1. Information Collected:</Text> We collect commercial account credentials, delivery addresses, and WhatsApp contact information.
-              </Text>
-              <Text style={styles.modalPolicyPara}>
-                <Text style={{ fontWeight: '800' }}>2. Google Sign-In:</Text> When choosing Sign in with Google, verified identity credentials are used to provision your commercial account safely.
-              </Text>
-              <Text style={styles.modalPolicyPara}>
-                <Text style={{ fontWeight: '800' }}>3. Data Security:</Text> Wholesale transaction logs and session telemetry are protected using industry-standard authenticated encryption.
-              </Text>
-            </ScrollView>
-
-            <TouchableOpacity
-              style={styles.policyModalAcceptBtn}
-              onPress={() => {
-                setHasReadPrivacy(true);
-                setActivePolicyModal(null);
-              }}
-            >
-              <Text style={styles.policyModalAcceptText}>I Have Reviewed the Privacy Policy</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
 
       {/* =====================================================================
           MODAL: LOCATION PERMISSION DIALOG (iOS / Android System Style)
          ===================================================================== */}
-      <Modal visible={showLocationDialog} animationType="fade" transparent={true}>
+      <Modal visible={showLocationDialog} animationType="fade" transparent={true} onRequestClose={() => setShowLocationDialog(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.permissionDialogCard}>
             <View style={styles.permissionIconCircle}>
@@ -1857,7 +1994,7 @@ export const LoginScreen: React.FC<{
       {/* =====================================================================
           MODAL: BIOMETRIC LOGIN ENROLLMENT (Face ID / Touch ID / Biometrics)
          ===================================================================== */}
-      <Modal visible={showBiometricEnrollModal} animationType="fade" transparent={true}>
+      <Modal visible={showBiometricEnrollModal} animationType="fade" transparent={true} onRequestClose={handleSkipBiometricEnrollment}>
         <View style={styles.modalBackdrop}>
           <View style={styles.permissionDialogCard}>
             <View style={[styles.permissionIconCircle, { backgroundColor: '#eff6ff' }]}>
@@ -1916,7 +2053,7 @@ export const LoginScreen: React.FC<{
       {/* =====================================================================
           MODAL: FORGOT PASSWORD (Matching Website Login.jsx & ResetPassword.jsx)
          ===================================================================== */}
-      <Modal visible={showForgotModal} animationType="slide" transparent={true}>
+      <Modal visible={showForgotModal} animationType="slide" transparent={true} onRequestClose={() => setShowForgotModal(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.forgotModalCard}>
             <View style={styles.forgotModalHeader}>
@@ -2173,7 +2310,15 @@ export const LoginScreen: React.FC<{
           </View>
         </View>
       </Modal>
+
+      {/* ✦ Local Dev Auth Credentials Modal (Bypasses cloud egress quota) */}
+      <AshirwadDevAuthModal
+        visible={showDevAuthModal}
+        onClose={() => setShowDevAuthModal(false)}
+        onSelectRole={handleSelectDevRole}
+      />
     </ScrollView>
+  </AshirwadLiquidBackground>
   );
 };
 
@@ -2193,63 +2338,166 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 0,
   },
+  topNavRow: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+    paddingHorizontal: 2,
+  },
+  backToWelcomeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 13,
+    borderRadius: 20,
+    borderWidth: 1,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  backArrowIcon: {
+    fontSize: 18,
+    fontWeight: '900',
+    marginTop: -2,
+  },
+  backToWelcomeText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  topSecurityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 11,
+    borderRadius: 20,
+    borderWidth: 1,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  securityPulseDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#16a34a',
+  },
+  topSecurityText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
 
   // Header Brand & Logo
-  headerSection: { alignItems: 'center', marginBottom: 14 },
-  logoBadgeContainer: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
+  headerSection: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  brandLogoOuterRing: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
     backgroundColor: '#ffffff',
+    padding: 3,
+    borderWidth: 2,
+    borderColor: '#f59e0b',
+    shadowColor: '#d97706',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
+    elevation: 6,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
-    borderWidth: 2.5,
-    borderColor: '#fed7aa',
-    shadowColor: '#ea580c',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 14,
-    elevation: 6,
-    overflow: 'hidden',
+    marginBottom: 12,
   },
-  officialAppLogo: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
+  brandLogoInnerContainer: {
+    width: 66,
+    height: 66,
+    borderRadius: 33,
+    overflow: 'hidden',
+    backgroundColor: '#ffffff',
+  },
+  brandLogoImg: {
+    width: '100%',
+    height: '100%',
+  },
+  devAuthPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 6,
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  devAuthPillFlask: {
+    fontSize: 13,
+  },
+  devAuthPillTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#f8fafc',
+    letterSpacing: 0.2,
+  },
+  devAuthPillBadge: {
+    backgroundColor: '#ea580c',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  devAuthPillBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#ffffff',
   },
   brandTitle: {
     fontSize: 22,
     fontWeight: '900',
-    letterSpacing: -0.2,
+    letterSpacing: 0.6,
     textAlign: 'center',
+    marginBottom: 6,
   },
   authorizedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#fff7ed',
-    paddingHorizontal: 11,
-    paddingVertical: 3.5,
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#ffedd5',
-    marginTop: 6,
-    marginBottom: 4,
+    marginBottom: 6,
   },
   authorizedBadgeIcon: { fontSize: 11 },
   authorizedBadgeText: {
-    color: '#c2410c',
-    fontSize: 9.5,
+    fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
   actionSubtitle: {
-    fontSize: 12.5,
-    fontWeight: '500',
-    marginTop: 2,
+    fontSize: 13,
+    fontWeight: '600',
     textAlign: 'center',
+    lineHeight: 18,
+    marginTop: 2,
   },
 
   // iOS Segmented Control

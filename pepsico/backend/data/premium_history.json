@@ -7,13 +7,13 @@
       "amount": 999,
       "invoiceNo": "PEP-INV-D59A27",
       "membershipId": "MEM-E32C53",
-      "startDate": "2026-10-05T03:20:25.064Z",
-      "scheduledExpiryDate": "2027-10-04T18:30:00.000Z",
+      "startDate": "2026-08-21T05:22:28.656Z",
+      "scheduledExpiryDate": "2027-08-20T18:30:00.000Z",
       "endDate": null,
       "status": "ACTIVE",
       "terminationType": "ACTIVE",
       "cancellationReason": null,
-      "createdAt": "2026-10-05T03:20:25.064Z"
+      "createdAt": "2026-08-21T05:39:59.907Z"
     }
   ],
   "3d85319d-1ec5-48fa-8797-cfe7771b2a84": [

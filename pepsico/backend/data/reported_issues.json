@@ -1,5 +1,181 @@
 [
   {
+    "id": "issue_1795117516032",
+    "ticket_id": "ASHR-TKT-2643",
+    "error_id": "ERR-6A61F1",
+    "user_id": "dev-user-001",
+    "user_name": "Ashirwad Test [PREMIUM]",
+    "user_email": "user.test@ashirwad.local",
+    "user_phone": "",
+    "issue_title": ", ,m/,;',m;lkl",
+    "issue_summary": ", ,m/,;',m;lkl",
+    "category": "Technical Error / Crash",
+    "priority": "Medium",
+    "details": "l\n;',,",
+    "browser": "Google Chrome",
+    "operating_system": "macOS",
+    "device_type": "Desktop",
+    "app_version": "v2.8.4-production",
+    "current_page": "http://localhost:5173/",
+    "page_name": "Home / Wholesale Portal",
+    "section": "Full Page",
+    "screen_resolution": "1352 × 657 (2x DPR)",
+    "screenshots": [
+      {
+        "url": "/uploads/issue_screenshots/issue_ASHR-TKT-2643_1_1795117516031.jpg",
+        "filename": "issue_ASHR-TKT-2643_1_1795117516031.jpg",
+        "size": 50139,
+        "timestamp": "2026-11-19T19:45:16.031Z"
+      }
+    ],
+    "attachments": [],
+    "status": "Open",
+    "assigned_manager": "",
+    "internal_notes": [],
+    "resolution_notes": "",
+    "history": [
+      {
+        "type": "created",
+        "text": "Ticket ASHR-TKT-2643 registered with 1 screenshot(s).",
+        "timestamp": "2026-11-19T19:45:16.031Z"
+      }
+    ],
+    "created_at": "2026-11-19T19:45:16.031Z",
+    "updated_at": "2026-11-19T19:45:16.031Z"
+  },
+  {
+    "id": "issue_1795117224531",
+    "ticket_id": "ASHR-TKT-7231",
+    "error_id": "ERR-902F71",
+    "user_id": "dev-user-001",
+    "user_name": "Ashirwad Test [PREMIUM]",
+    "user_email": "user.test@ashirwad.local",
+    "user_phone": "",
+    "issue_title": ", ,m/,;',m;lkl",
+    "issue_summary": ", ,m/,;',m;lkl",
+    "category": "UI/UX & Visual Layout",
+    "priority": "Medium",
+    "details": "l\n;',,",
+    "browser": "Google Chrome",
+    "operating_system": "macOS",
+    "device_type": "Desktop",
+    "app_version": "v2.8.4-production",
+    "current_page": "http://localhost:5173/support/chat?ticket=ASHR-TKT-7319",
+    "page_name": "Live Chat Assistance",
+    "section": "Full Page",
+    "screen_resolution": "1352 × 657 (2x DPR)",
+    "screenshots": [
+      {
+        "url": "/uploads/issue_screenshots/issue_ASHR-TKT-7231_1_1795117224531.jpg",
+        "filename": "issue_ASHR-TKT-7231_1_1795117224531.jpg",
+        "size": 11818,
+        "timestamp": "2026-11-19T19:40:24.531Z"
+      }
+    ],
+    "attachments": [],
+    "status": "Open",
+    "assigned_manager": "",
+    "internal_notes": [],
+    "resolution_notes": "",
+    "history": [
+      {
+        "type": "created",
+        "text": "Ticket ASHR-TKT-7231 registered with 1 screenshot(s).",
+        "timestamp": "2026-11-19T19:40:24.531Z"
+      }
+    ],
+    "created_at": "2026-11-19T19:40:24.531Z",
+    "updated_at": "2026-11-19T19:40:24.531Z"
+  },
+  {
+    "id": "issue_1795117172355",
+    "ticket_id": "ASHR-TKT-9349",
+    "error_id": "ERR-0E03CA",
+    "user_id": "dev-user-001",
+    "user_name": "Ashirwad Test [PREMIUM]",
+    "user_email": "user.test@ashirwad.local",
+    "user_phone": "",
+    "issue_title": ", ,m/,;',m;lkl",
+    "issue_summary": ", ,m/,;',m;lkl",
+    "category": "UI/UX & Visual Layout",
+    "priority": "Medium",
+    "details": "l\n;',,",
+    "browser": "Google Chrome",
+    "operating_system": "macOS",
+    "device_type": "Desktop",
+    "app_version": "v2.8.4-production",
+    "current_page": "http://localhost:5173/",
+    "page_name": "Home / Wholesale Portal",
+    "section": "Full Page",
+    "screen_resolution": "1352 × 657 (2x DPR)",
+    "screenshots": [
+      {
+        "url": "/uploads/issue_screenshots/issue_ASHR-TKT-9349_1_1795117172355.jpg",
+        "filename": "issue_ASHR-TKT-9349_1_1795117172355.jpg",
+        "size": 50212,
+        "timestamp": "2026-11-19T19:39:32.354Z"
+      }
+    ],
+    "attachments": [],
+    "status": "Open",
+    "assigned_manager": "",
+    "internal_notes": [],
+    "resolution_notes": "",
+    "history": [
+      {
+        "type": "created",
+        "text": "Ticket ASHR-TKT-9349 registered with 1 screenshot(s).",
+        "timestamp": "2026-11-19T19:39:32.354Z"
+      }
+    ],
+    "created_at": "2026-11-19T19:39:32.354Z",
+    "updated_at": "2026-11-19T19:39:32.354Z"
+  },
+  {
+    "id": "issue_1795116988925",
+    "ticket_id": "ASHR-TKT-7319",
+    "error_id": "ERR-B63539",
+    "user_id": "dev-user-001",
+    "user_name": "Ashirwad Test [PREMIUM]",
+    "user_email": "user.test@ashirwad.local",
+    "user_phone": "",
+    "issue_title": ", ,m/,;',m;lkl",
+    "issue_summary": ", ,m/,;',m;lkl",
+    "category": "UI/UX & Visual Layout",
+    "priority": "Medium",
+    "details": "l\n;',,",
+    "browser": "Google Chrome",
+    "operating_system": "macOS",
+    "device_type": "Desktop",
+    "app_version": "v2.8.4-production",
+    "current_page": "http://localhost:5173/",
+    "page_name": "Home / Wholesale Portal",
+    "section": "Footer & Policies",
+    "screen_resolution": "1352 × 657 (2x DPR)",
+    "screenshots": [
+      {
+        "url": "/uploads/issue_screenshots/issue_ASHR-TKT-7319_1_1795116988921.png",
+        "filename": "issue_ASHR-TKT-7319_1_1795116988921.png",
+        "size": 874531,
+        "timestamp": "2026-11-19T19:36:28.919Z"
+      }
+    ],
+    "attachments": [],
+    "status": "Open",
+    "assigned_manager": "",
+    "internal_notes": [],
+    "resolution_notes": "",
+    "history": [
+      {
+        "type": "created",
+        "text": "Ticket ASHR-TKT-7319 registered with 1 screenshot(s).",
+        "timestamp": "2026-11-19T19:36:28.919Z"
+      }
+    ],
+    "created_at": "2026-11-19T19:36:28.919Z",
+    "updated_at": "2026-11-19T19:36:28.919Z"
+  },
+  {
     "id": "issue_1787765128548",
     "error_id": "ERR-FBDEE8",
     "user_id": "d75742a9-ab01-434f-ae7e-ed664f39966d",
@@ -11,7 +187,16 @@
     "app_version": "v2.8.4-production",
     "current_page": "/dashboard/settings#support",
     "screen_resolution": "1440 × 900",
-    "status": "Open",
-    "created_at": "2026-08-26T17:25:28.548Z"
+    "status": "In Progress",
+    "created_at": "2026-08-26T17:25:28.548Z",
+    "resolution_notes": "",
+    "history": [
+      {
+        "type": "status_change",
+        "text": "Status updated from Open to In Progress",
+        "timestamp": "2026-11-19T19:33:41.284Z"
+      }
+    ],
+    "updated_at": "2026-11-19T19:33:41.284Z"
   }
 ]

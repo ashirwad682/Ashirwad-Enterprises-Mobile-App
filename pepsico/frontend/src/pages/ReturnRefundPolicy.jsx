@@ -239,10 +239,13 @@ export default function ReturnRefundPolicy() {
       <section className="screen-only" style={{
         position: 'relative',
         background: 'linear-gradient(135deg, #ffffff 0%, #fbf8f3 50%, #f6f0e6 100%)',
-        padding: isMobile ? '30px 16px 22px' : '42px 24px 28px',
+        marginTop: isMobile ? '-58px' : '-66px',
+        paddingTop: isMobile ? '74px' : '86px',
+        paddingBottom: isMobile ? '22px' : '28px',
+        paddingLeft: isMobile ? '16px' : '24px',
+        paddingRight: isMobile ? '16px' : '24px',
         color: '#0f172a',
         overflow: 'hidden',
-        borderTop: '3.5px solid #059669',
         borderBottom: '1px solid #e2e8f0'
       }}>
         <div style={{

@@ -1,5 +1,28 @@
 [
   {
+    "id": "5f1302c3-dd92-4a6f-b40c-96b0c1f11078",
+    "admin_id": "admin",
+    "promotion_id": "180631b5-d7f0-4328-a0a8-c0923dc6a4bf",
+    "action": "PUBLISHED",
+    "details": {
+      "template_name": "Chhath Puja Maha Utsav",
+      "slug": "chhath-puja-maha-utsav-872636",
+      "version": 1
+    },
+    "created_at": "2026-11-12T15:29:47.987Z"
+  },
+  {
+    "id": "216f517f-b0a1-4f6f-ab7d-14f50026dd9e",
+    "admin_id": "admin",
+    "promotion_id": "180631b5-d7f0-4328-a0a8-c0923dc6a4bf",
+    "action": "CREATED",
+    "details": {
+      "template_name": "Chhath Puja Maha Utsav",
+      "slug": "chhath-puja-maha-utsav-872636"
+    },
+    "created_at": "2026-11-12T15:29:45.169Z"
+  },
+  {
     "id": "166ef874-367c-4f89-9114-552a0b155bbc",
     "admin_id": "admin",
     "promotion_id": "ade76428-b130-40a2-b9f9-951196bc982e",

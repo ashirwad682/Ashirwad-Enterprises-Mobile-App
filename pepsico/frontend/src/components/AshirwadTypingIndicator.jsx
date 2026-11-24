@@ -18,25 +18,66 @@ import { motion, AnimatePresence } from 'framer-motion'
 export default function AshirwadTypingIndicator({
   customMessage = null,
   showPhases = true,
+  userQuery = '',
   onCancel = null
 }) {
   const [phaseIndex, setPhaseIndex] = useState(0)
 
-  // Enterprise AI thought phases that rotate smoothly during generation
-  const AI_PHASES = [
-    'Connecting to live distributor database…',
-    'Analyzing catalog & promotional offers…',
-    'Formulating personalized response…',
-    'Synthesizing verified solution…'
-  ]
+  // Enterprise dynamic AI thought phases tailored to user question
+  const getDynamicPhases = (query) => {
+    const lower = String(query || '').toLowerCase().trim()
+    if (/\b(?:order|track|driver|delivery\s*partner|status|last\s*order|recent\s*order)\b/i.test(lower)) {
+      return [
+        'Retrieving latest order details…',
+        'Checking Patna Central Hub dispatch status…',
+        'Synthesizing order tracking…'
+      ]
+    }
+    if (/\b(?:stock|inventory|product|catalog|available|pepsi|sting|dew|lays)\b/i.test(lower)) {
+      return [
+        'Checking Patna warehouse inventory levels…',
+        'Verifying SKU stock & wholesale pricing…',
+        'Synthesizing stock breakdown…'
+      ]
+    }
+    if (/\b(?:discount|slab|offer|deal|final\s*price|calculate|how\s*much\s*i\s*pay)\b/i.test(lower)) {
+      return [
+        'Fetching active wholesale volume slabs…',
+        'Calculating discount tier thresholds…',
+        'Synthesizing net payable pricing…'
+      ]
+    }
+    if (/\b(?:invoice|tax|gst|bill)\b/i.test(lower)) {
+      return [
+        'Accessing GST tax invoice guidelines…',
+        'Verifying digital invoice records…',
+        'Synthesizing step-by-step instructions…'
+      ]
+    }
+    if (/\b(?:date|time|timing|schedule)\b/i.test(lower)) {
+      return [
+        'Verifying Indian Standard Time & calendar…',
+        'Checking Patna warehouse operating status…',
+        'Synthesizing date response…'
+      ]
+    }
+    return [
+      'Connecting to live distributor database…',
+      'Analyzing catalog & promotional offers…',
+      'Synthesizing verified solution…'
+    ]
+  }
+
+  const AI_PHASES = getDynamicPhases(userQuery)
 
   useEffect(() => {
     if (!showPhases) return
+    setPhaseIndex(0)
     const interval = setInterval(() => {
       setPhaseIndex((prev) => (prev + 1) % AI_PHASES.length)
-    }, 2400)
+    }, 2000)
     return () => clearInterval(interval)
-  }, [showPhases, AI_PHASES.length])
+  }, [showPhases, userQuery])
 
   return (
     <motion.div
@@ -255,8 +296,13 @@ export default function AshirwadTypingIndicator({
           >
             {/* The Authentic Ashirwad Logo Icon */}
             <img
-              src="/ashirwad_logo_icon.png"
+              src="/image.webp"
               alt="Ashirwad Logo"
+              width="24"
+              height="24"
+              loading="lazy"
+              decoding="async"
+              onError={(e) => { e.currentTarget.src = '/ashirwad_logo_icon.webp' }}
               style={{
                 width: '88%',
                 height: '88%',

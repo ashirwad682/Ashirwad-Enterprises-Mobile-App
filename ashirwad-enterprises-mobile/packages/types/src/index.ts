@@ -254,3 +254,34 @@ export interface RefundRecord {
   created_at?: string;
   updated_at?: string;
 }
+
+export type ReleaseType = 'major' | 'minor' | 'patch' | 'feature' | 'bugfix';
+export type ReleasePlatform = 'all' | 'android' | 'ios' | 'web';
+export type ReleaseStatus = 'published' | 'draft' | 'archived';
+
+export interface ReleaseNote {
+  id: string;
+  version: string;
+  build_number?: number;
+  android_build_number?: number;
+  ios_build_number?: number;
+  release_date: string;
+  release_type: ReleaseType;
+  platform: ReleasePlatform;
+  status: ReleaseStatus;
+  codename?: string;
+  summary: string;
+  highlights?: string[];
+  new_features?: string[];
+  improvements?: string[];
+  bug_fixes?: string[];
+  security_updates?: string[];
+  database_and_sync?: string[];
+  known_issues?: string[];
+  is_current?: boolean;
+  min_app_version?: string;
+  created_by?: string;
+  updated_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}

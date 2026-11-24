@@ -36,6 +36,29 @@ export default function ScrollToTop() {
     const t2 = setTimeout(resetScroll, 80);
     const t3 = setTimeout(resetScroll, 180);
 
+    // Synchronize global root and body theme classes for seamless dashboard background
+    const isDashboard = location.pathname.startsWith('/dashboard') || location.pathname.startsWith('/refund');
+    if (isDashboard) {
+      document.body?.classList.add('user-dashboard-active');
+      document.documentElement?.classList.add('user-dashboard-active');
+    } else {
+      document.body?.classList.remove('user-dashboard-active');
+      document.documentElement?.classList.remove('user-dashboard-active');
+    }
+
+    // Synchronize seamless background for corporate & support pages (About, Contact, Support Ticket)
+    const isCorporatePage = location.pathname === '/about'
+      || location.pathname === '/contact'
+      || location.pathname === '/support/ticket'
+      || location.pathname.startsWith('/support');
+    if (isCorporatePage) {
+      document.body?.classList.add('corporate-page-active');
+      document.documentElement?.classList.add('corporate-page-active');
+    } else {
+      document.body?.classList.remove('corporate-page-active');
+      document.documentElement?.classList.remove('corporate-page-active');
+    }
+
     return () => {
       cancelAnimationFrame(rafId);
       clearTimeout(t1);

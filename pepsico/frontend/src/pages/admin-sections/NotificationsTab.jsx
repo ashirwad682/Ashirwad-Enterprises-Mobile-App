@@ -4,7 +4,7 @@ import { useAdminAuth } from '../../context/AdminAuthContext'
 import WhatsAppGatewaySection from '../../components/WhatsAppGatewaySection'
 
 const rawBase = (import.meta.env.VITE_API_BASE || '').trim();
-const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : 'http://localhost:5001';
+const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : (import.meta.env.PROD ? '' : 'http://localhost:5001');
 
 // Inline SVGs for elegant, zero-dependency modern iconography
 const AnnouncementIcon = () => (

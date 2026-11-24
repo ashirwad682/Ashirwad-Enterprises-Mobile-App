@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { supabase } from '../lib/supabaseClient'
-import { fetchOffers, fetchUserOrders, fetchDashboardSummary, getCachedDataSync, setCachedData } from '../api/client'
+import { fetchOffers, fetchUserOrders, getCachedDataSync, setCachedData } from '../api/client'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import { useBranding } from '../context/BrandingContext'
 
@@ -139,32 +139,28 @@ export default function DashboardHome() {
   const isCompact = useMediaQuery('(max-width: 1024px)')
   const now = new Date()
 
-  // Fetch user data, orders, and offers in one compact roundtrip
+  // Fetch user data and orders
   useEffect(() => {
-    let isMounted = true
     const fetchUserAndOrders = async () => {
       try {
         const { data: { user: authUser } } = await supabase.auth.getUser()
         
         if (authUser) {
-          // 1. Fetch compact summary (user, orders, activeOffers)
-          const summary = await fetchDashboardSummary(authUser.id)
-          if (!isMounted) return
+          const { data: userData } = await supabase
+            .from('users')
+            .select('*')
+            .eq('id', authUser.id)
+            .single()
+          
+          setUser(userData || { email: authUser.email })
 
-          if (summary?.user) {
-            setUser(summary.user)
-          } else {
-            const { data: userData } = await supabase
-              .from('users')
-              .select('*')
-              .eq('id', authUser.id)
-              .single()
-            if (isMounted) setUser(userData || { email: authUser.email })
-          }
+          // Fetch orders for this user using deduplicated SWR cache
+          const ordersData = await fetchUserOrders(authUser.id)
 
-          if (summary?.orders && Array.isArray(summary.orders)) {
-            setOrders(summary.orders)
-            setRecentActivity(summary.orders.slice(0, 3).map(order => ({
+          if (ordersData && Array.isArray(ordersData)) {
+            setOrders(ordersData)
+            
+            setRecentActivity(ordersData.slice(0, 3).map(order => ({
               id: order.id,
               type: 'order',
               title: `Order #${order.order_id || order.id.slice(0, 8).toUpperCase()}`,
@@ -179,46 +175,18 @@ export default function DashboardHome() {
                 ? 'Payment verified. Packing in progress.'
                 : order.status
             })))
-          } else {
-            const ordersData = await fetchUserOrders(authUser.id)
-            if (isMounted && ordersData && Array.isArray(ordersData)) {
-              setOrders(ordersData)
-              setRecentActivity(ordersData.slice(0, 3).map(order => ({
-                id: order.id,
-                type: 'order',
-                title: `Order #${order.order_id || order.id.slice(0, 8).toUpperCase()}`,
-                description: `Order status: ${order.status}`,
-                status: order.status,
-                timestamp: order.created_at,
-                details: order.status === 'Delivered' 
-                  ? 'Delivered to Main Office reception.'
-                  : order.status === 'Dispatched'
-                  ? 'Package has left the warehouse.'
-                  : order.status === 'Approved'
-                  ? 'Payment verified. Packing in progress.'
-                  : order.status
-              })))
-            }
-          }
-
-          if (summary?.activeOffers && Array.isArray(summary.activeOffers)) {
-            setOffers(summary.activeOffers)
-            setOffersLoading(false)
           }
         }
       } catch (err) {
-        console.error('Error fetching dashboard summary:', err)
+        console.error('Error fetching user data:', err)
       }
     }
 
     fetchUserAndOrders()
-    return () => { isMounted = false }
   }, [])
 
-  // Fetch offers if not already populated by dashboard summary
+  // Fetch offers
   useEffect(() => {
-    if (offers.length > 0) return
-
     const loadOffers = async () => {
       try {
         if (!cachedOffers) {
@@ -235,7 +203,7 @@ export default function DashboardHome() {
       }
     }
     loadOffers()
-  }, [cachedOffers, user, offers.length])
+  }, [cachedOffers, user])
 
   const getStatusBadge = (status) => {
     const badges = {

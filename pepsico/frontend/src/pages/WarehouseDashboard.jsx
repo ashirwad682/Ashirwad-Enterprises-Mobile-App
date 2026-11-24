@@ -4,9 +4,10 @@ import CashValidationModal from '../components/CashValidationModal'
 import OTPVerificationModal from '../components/OTPVerificationModal'
 import DeliveryJourneyModal from '../components/DeliveryJourneyModal'
 import { useWarehouseAuth } from '../context/WarehouseAuthContext'
+import { useMediaQuery } from '../lib/useMediaQuery'
 
 const rawBase = (import.meta.env.VITE_API_BASE || '').trim();
-const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : 'http://localhost:5001';
+const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : (import.meta.env.PROD ? '' : 'http://localhost:5001');
 const STATUS_SEQUENCE = ['pending', 'assigned', 'packed', 'delivered']
 
 const normalizeStatus = (status) => {
@@ -112,6 +113,7 @@ const parseOrderItems = (rawItems) => {
 
 export default function WarehouseDashboard() {
   const { warehouse, authToken, logout } = useWarehouseAuth()
+  const isMobile = useMediaQuery('(max-width: 768px)')
   const [orders, setOrders] = useState([])
   const [stats, setStats] = useState({ total: 0, pending: 0, deliveredToday: 0, codCollected: 0 })
   const [loading, setLoading] = useState(true)
@@ -353,8 +355,8 @@ export default function WarehouseDashboard() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: 'linear-gradient(180deg, #fffaf0 0%, #f8fafc 42%, #ffffff 100%)', paddingBottom: 48 }}>
-      <div style={{ maxWidth: 1180, margin: '0 auto', padding: '28px 20px 48px' }}>
+    <div style={{ minHeight: '100vh', background: 'transparent', position: 'relative', zIndex: 1, paddingBottom: 48 }}>
+      <div style={{ maxWidth: 1180, margin: '0 auto', padding: isMobile ? '16px 12px 36px' : '28px 20px 48px' }}>
         {error && (
           <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="alert error" style={{ marginBottom: 16 }}>
             {error}
@@ -374,8 +376,8 @@ export default function WarehouseDashboard() {
           style={{
             position: 'relative',
             background: 'rgba(255,255,255,0.92)',
-            borderRadius: 24,
-            padding: 28,
+            borderRadius: isMobile ? 18 : 24,
+            padding: isMobile ? '20px 16px' : 28,
             color: '#0f172a',
             boxShadow: '0 18px 40px rgba(15, 23, 42, 0.08)',
             marginBottom: 24,
@@ -385,19 +387,19 @@ export default function WarehouseDashboard() {
         >
           <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(900px circle at 10% 10%, rgba(251, 191, 36, 0.18), transparent 55%), radial-gradient(900px circle at 90% 30%, rgba(59, 130, 246, 0.12), transparent 55%)' }} />
           <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
-              <div style={{ width: 74, height: 74, borderRadius: '50%', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', display: 'grid', placeItems: 'center', fontSize: 34, fontWeight: 800, color: '#fff', boxShadow: '0 14px 30px rgba(245, 158, 11, 0.24)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? 12 : 18, flexWrap: 'wrap' }}>
+              <div style={{ width: isMobile ? 54 : 74, height: isMobile ? 54 : 74, borderRadius: '50%', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', display: 'grid', placeItems: 'center', fontSize: isMobile ? 26 : 34, fontWeight: 800, color: '#fff', boxShadow: '0 14px 30px rgba(245, 158, 11, 0.24)', flexShrink: 0 }}>
                 {(warehouse?.name || 'W').charAt(0)}
               </div>
-              <div style={{ display: 'grid', gap: 8 }}>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 12px', borderRadius: 999, background: '#fffbeb', color: '#92400e', fontWeight: 700, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', width: 'fit-content', border: '1px solid #fde68a' }}>
+              <div style={{ display: 'grid', gap: 6 }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999, background: '#fffbeb', color: '#92400e', fontWeight: 700, fontSize: 11, letterSpacing: 0.8, textTransform: 'uppercase', width: 'fit-content', border: '1px solid #fde68a' }}>
                   <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#92400e' }} />
                   Warehouse Pickup Portal
                 </div>
-                <div style={{ fontSize: 32, fontWeight: 900, color: '#0f172a' }}>
+                <div style={{ fontSize: isMobile ? 22 : 32, fontWeight: 900, color: '#0f172a' }}>
                   {warehouse?.name || 'Warehouse'}
                 </div>
-                <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 13, color: '#64748b', fontWeight: 600 }}>
+                <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 13, color: '#64748b', fontWeight: 600 }}>
                   <span>📍 {warehouse?.address || 'Address unavailable'}</span>
                   {warehouse?.contact_number && <span>📞 {warehouse.contact_number}</span>}
                 </div>
@@ -406,13 +408,13 @@ export default function WarehouseDashboard() {
 
             <button
               onClick={logout}
-              style={{ padding: '10px 16px', background: '#fff', color: '#111827', borderRadius: 12, border: '1px solid #e2e8f0', fontWeight: 700, cursor: 'pointer', fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 8, boxShadow: '0 2px 8px rgba(15, 23, 42, 0.05)' }}
+              style={{ padding: '9px 15px', background: '#fff', color: '#111827', borderRadius: 12, border: '1px solid #e2e8f0', fontWeight: 700, cursor: 'pointer', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 8, boxShadow: '0 2px 8px rgba(15, 23, 42, 0.05)' }}
             >
               ⤴️ Logout
             </button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 18, marginTop: 24, position: 'relative' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 14, marginTop: 20, position: 'relative' }}>
             <StatCard label="Assigned Pickup Orders" value={stats.total} icon="📋" color="#4f46e5" />
             <StatCard label="Active Pickup Queue" value={stats.pending} icon="🏬" color="#f97316" />
             <StatCard label="Completed Today" value={stats.deliveredToday} icon="✓" color="#ec4899" />
@@ -753,6 +755,7 @@ function PackChecklistModal({ order, submitting, onClose, onSubmit }) {
 }
 
 function WarehouseOrderCard({ order, onAdvanceStatus, onShowJourney, statusUpdating }) {
+  const isMobile = useMediaQuery('(max-width: 768px)')
   const normalizedStatus = normalizeStatus(order.delivery_status)
   const nextStatus = getNextStatusKey(normalizedStatus)
   const actionLabel = getStatusActionLabel(normalizedStatus)
@@ -766,63 +769,63 @@ function WarehouseOrderCard({ order, onAdvanceStatus, onShowJourney, statusUpdat
   const status = statusConfig[normalizedStatus] || statusConfig.pending
 
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="card" style={{ padding: 20, borderRadius: 12, border: '1px solid #e5e7eb' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 20, alignItems: 'start' }}>
-        <div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 14, alignItems: 'center' }}>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#0b5fff', fontFamily: 'monospace' }}>
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="card" style={{ padding: isMobile ? '16px 14px' : 20, borderRadius: 14, border: '1px solid #e5e7eb' }}>
+      <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', gap: 18, alignItems: isMobile ? 'stretch' : 'start' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 12, alignItems: 'center' }}>
+            <div style={{ fontSize: 18, fontWeight: 900, color: '#0a1d53', fontFamily: 'monospace' }}>
               #{String(order.id || '').slice(0, 8).toUpperCase()}
             </div>
-            <span style={{ padding: '8px 14px', borderRadius: 8, background: status.color, color: '#fff', fontSize: 13, fontWeight: 700 }}>
+            <span style={{ padding: '6px 12px', borderRadius: 8, background: status.color, color: '#fff', fontSize: 12, fontWeight: 700 }}>
               {status.label}
             </span>
-            <span style={{ padding: '6px 12px', borderRadius: 999, background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d', fontWeight: 700, fontSize: 12 }}>
+            <span style={{ padding: '5px 10px', borderRadius: 999, background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d', fontWeight: 700, fontSize: 11 }}>
               Pickup & Drive
             </span>
           </div>
 
-          <div style={{ display: 'grid', gap: 8, fontSize: 14 }}>
-            <div style={{ color: '#555' }}>
-              <strong>Customer:</strong> {order.customer_name || order.users?.full_name || 'Unknown'}
+          <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
+            <div style={{ color: '#475569' }}>
+              <strong style={{ color: '#1e293b' }}>Customer:</strong> {order.customer_name || order.users?.full_name || 'Unknown'}
               {order.customer_email ? ` (${order.customer_email})` : ''}
             </div>
             {order.customer_phone && (
-              <div style={{ color: '#555' }}>
-                <strong>Phone:</strong> {order.customer_phone}
+              <div style={{ color: '#475569' }}>
+                <strong style={{ color: '#1e293b' }}>Phone:</strong> {order.customer_phone}
               </div>
             )}
-            <div style={{ color: '#92400e', fontWeight: 600 }}>
-              <strong>Pickup Window:</strong> {formatPickupWindow(order)}
+            <div style={{ color: '#b45309', fontWeight: 600 }}>
+              <strong style={{ color: '#92400e' }}>Pickup Window:</strong> {formatPickupWindow(order)}
             </div>
-            <div style={{ color: '#555' }}>
-              <strong>Items:</strong> {items.length} product{items.length !== 1 ? 's' : ''}
+            <div style={{ color: '#475569' }}>
+              <strong style={{ color: '#1e293b' }}>Items:</strong> {items.length} product{items.length !== 1 ? 's' : ''}
             </div>
-            <div style={{ color: '#777', fontSize: 13 }}>
+            <div style={{ color: '#64748b', fontSize: 12 }}>
               Ordered: {new Date(order.created_at).toLocaleDateString()} at {new Date(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 220, alignItems: 'flex-end' }}>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#0b5fff' }}>₹{formatCurrency(order.total_amount)}</div>
-            <div style={{ fontSize: 12, color: '#999' }}>Total</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: isMobile ? '100%' : 200, alignItems: isMobile ? 'stretch' : 'flex-end', borderTop: isMobile ? '1px solid #f1f5f9' : 'none', paddingTop: isMobile ? 12 : 0 }}>
+          <div style={{ textAlign: isMobile ? 'left' : 'right', display: isMobile ? 'flex' : 'block', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ fontSize: 12, color: '#64748b' }}>Total</div>
+            <div style={{ fontSize: 20, fontWeight: 900, color: '#0a1d53' }}>₹{formatCurrency(order.total_amount)}</div>
           </div>
 
           <button
             onClick={onShowJourney}
-            style={{ padding: '10px 14px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8, fontWeight: 700, color: '#334155', cursor: 'pointer', width: '100%' }}
+            style={{ padding: '9px 14px', background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, fontWeight: 700, color: '#334155', cursor: 'pointer', width: '100%', fontSize: 13 }}
           >
             View Journey
           </button>
 
           {actionLabel && (
             <motion.button
-              whileHover={{ scale: statusUpdating ? 1 : 1.03 }}
-              whileTap={{ scale: statusUpdating ? 1 : 0.97 }}
+              whileHover={{ scale: statusUpdating ? 1 : 1.02 }}
+              whileTap={{ scale: statusUpdating ? 1 : 0.98 }}
               onClick={onAdvanceStatus}
               disabled={statusUpdating}
-              style={{ padding: '10px 16px', background: statusUpdating ? '#cbd5e1' : 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#fff', borderRadius: 8, fontWeight: 700, border: 0, cursor: statusUpdating ? 'not-allowed' : 'pointer', fontSize: 13, width: '100%' }}
+              style={{ padding: '10px 16px', background: statusUpdating ? '#cbd5e1' : 'linear-gradient(135deg, #ff671f, #ea580c)', color: '#fff', borderRadius: 8, fontWeight: 700, border: 0, cursor: statusUpdating ? 'not-allowed' : 'pointer', fontSize: 13, width: '100%', boxShadow: '0 4px 12px rgba(234, 88, 12, 0.2)' }}
             >
               {statusUpdating ? 'Updating...' : actionLabel}
             </motion.button>

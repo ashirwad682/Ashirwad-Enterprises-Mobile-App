@@ -22,9 +22,9 @@ export const ManagerDashboardScreen: React.FC<{ navigation: any; permissions: st
   const [stats, setStats] = useState<any>({});
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadData = async () => {
+  const loadData = async (forceRefresh = false) => {
     try {
-      const data = await adminApi.getStats().catch(() => ({}));
+      const data = await managerApi.getDashboardStats(user?.id, forceRefresh).catch(() => ({}));
       setStats(data);
     } finally {
       setRefreshing(false);
@@ -32,7 +32,7 @@ export const ManagerDashboardScreen: React.FC<{ navigation: any; permissions: st
   };
 
   useEffect(() => {
-    loadData();
+    loadData(false);
   }, []);
 
   const hasPerm = (perm: string) => permissions.length === 0 || permissions.includes(perm);
@@ -40,7 +40,7 @@ export const ManagerDashboardScreen: React.FC<{ navigation: any; permissions: st
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: theme.background }]}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadData(); }} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadData(true); }} />}
     >
       <View style={styles.content}>
         {/* Welcome Header */}
@@ -66,7 +66,7 @@ export const ManagerDashboardScreen: React.FC<{ navigation: any; permissions: st
           {hasPerm('orders') && (
             <View style={[styles.kpiCard, { backgroundColor: isDark ? '#1e293b' : '#eff6ff', borderColor: '#bfdbfe' }]}>
               <Text style={styles.kpiIcon}>🛒</Text>
-              <Text style={[styles.kpiVal, { color: '#1e40af' }]}>{stats.orders || 18}</Text>
+              <Text style={[styles.kpiVal, { color: '#1e40af' }]}>{stats.orders ?? 0}</Text>
               <Text style={[styles.kpiLabel, { color: '#3b82f6' }]}>Active Orders</Text>
             </View>
           )}
@@ -74,7 +74,7 @@ export const ManagerDashboardScreen: React.FC<{ navigation: any; permissions: st
           {hasPerm('pending') && (
             <View style={[styles.kpiCard, { backgroundColor: isDark ? '#1e293b' : '#fffbeb', borderColor: '#fde68a' }]}>
               <Text style={styles.kpiIcon}>⏳</Text>
-              <Text style={[styles.kpiVal, { color: '#b45309' }]}>{stats.pending || 6}</Text>
+              <Text style={[styles.kpiVal, { color: '#b45309' }]}>{stats.pending ?? 0}</Text>
               <Text style={[styles.kpiLabel, { color: '#d97706' }]}>Pending Packing</Text>
             </View>
           )}
@@ -83,7 +83,7 @@ export const ManagerDashboardScreen: React.FC<{ navigation: any; permissions: st
             <View style={[styles.kpiCard, { backgroundColor: isDark ? '#1e293b' : '#ecfdf5', borderColor: '#a7f3d0' }]}>
               <Text style={styles.kpiIcon}>💵</Text>
               <Text style={[styles.kpiVal, { color: '#046a38' }]}>
-                {formatCurrency(stats.settlementDue || 14250)}
+                {formatCurrency(stats.settlementDue ?? 0)}
               </Text>
               <Text style={[styles.kpiLabel, { color: '#10b981' }]}>COD to Collect</Text>
             </View>
@@ -92,7 +92,7 @@ export const ManagerDashboardScreen: React.FC<{ navigation: any; permissions: st
           {hasPerm('delivery-attendance') && (
             <View style={[styles.kpiCard, { backgroundColor: isDark ? '#1e293b' : '#fdf2f8', borderColor: '#fbcfe8' }]}>
               <Text style={styles.kpiIcon}>🛵</Text>
-              <Text style={[styles.kpiVal, { color: '#9d174d' }]}>8 / 10</Text>
+              <Text style={[styles.kpiVal, { color: '#9d174d' }]}>{stats.fleetOnDuty || '0 / 0'}</Text>
               <Text style={[styles.kpiLabel, { color: '#db2777' }]}>Fleet on Duty</Text>
             </View>
           )}

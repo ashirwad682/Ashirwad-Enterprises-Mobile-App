@@ -1,5 +1,5 @@
 import { Platform, Dimensions } from 'react-native';
-import { supabase } from '@ashirwad/api';
+import { supabase, API_BASE_URL } from '@ashirwad/api';
 import { UserProfile, UserRole } from '@ashirwad/types';
 import { BiometricType } from './biometric';
 
@@ -377,7 +377,7 @@ export class SessionService {
 
     // 7. Notify backend telemetry endpoint if reachable
     try {
-      const backendBase = Platform.OS === 'android' ? 'http://10.0.2.2:5001' : 'http://localhost:5001';
+      const backendBase = API_BASE_URL;
       fetch(`${backendBase}/api/sessions/record`, {
         method: 'POST',
         headers: {
@@ -546,7 +546,7 @@ export class SessionService {
     // 5. Notify backend revoke endpoint if reachable
     try {
       if (userId) {
-        const backendBase = Platform.OS === 'android' ? 'http://10.0.2.2:5001' : 'http://localhost:5001';
+        const backendBase = API_BASE_URL;
         fetch(`${backendBase}/api/sessions/revoke`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -642,7 +642,7 @@ export class SessionService {
 
     // 3. Sync with backend update-location endpoint
     try {
-      const backendBase = Platform.OS === 'android' ? 'http://10.0.2.2:5001' : 'http://localhost:5001';
+      const backendBase = API_BASE_URL;
       fetch(`${backendBase}/api/sessions/update-location`, {
         method: 'POST',
         headers: {

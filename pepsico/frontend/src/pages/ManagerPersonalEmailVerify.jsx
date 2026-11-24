@@ -48,7 +48,7 @@ export default function ManagerPersonalEmailVerify() {
   }, [token])
 
   return (
-    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 20, background: '#f8fafc' }}>
+    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 20, background: 'transparent' }}>
       <div style={{ width: '100%', maxWidth: 460, background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', padding: 28, textAlign: 'center' }}>
         <h2 style={{ margin: 0, marginBottom: 12, color: '#0f172a' }}>Manager Email Verification</h2>
 

@@ -188,7 +188,7 @@
       },
       "webhooks": []
     },
-    "updatedAt": "2026-10-13T03:37:34.872Z",
+    "updatedAt": "2026-11-11T12:37:36.901Z",
     "whatsappPreferences": {
       "enabled": true,
       "otp": true,
@@ -210,8 +210,8 @@
     },
     "liquidGlass": {
       "enabled": true,
-      "transparency": 0,
-      "blur": 2,
+      "transparency": 0.32,
+      "blur": 28,
       "tintColor": "#ffffff",
       "tintOpacity": 0.2,
       "borderOpacity": 0.35,
@@ -224,7 +224,7 @@
         "modals": true,
         "searchBars": true,
         "floatingControls": true,
-        "notifications": true,
+        "notifications": false,
         "author": true,
         "other": true
       },
@@ -1139,8 +1139,8 @@
   },
   "__global_liquid_glass__": {
     "enabled": true,
-    "transparency": 0,
-    "blur": 2,
+    "transparency": 0.32,
+    "blur": 28,
     "tintColor": "#ffffff",
     "tintOpacity": 0.2,
     "borderOpacity": 0.35,
@@ -1153,9 +1153,9 @@
       "modals": true,
       "searchBars": true,
       "floatingControls": true,
-      "notifications": true,
-      "other": true,
-      "author": true
+      "notifications": false,
+      "author": true,
+      "other": true
     },
     "userId": "liquid-glass",
     "profilePreferences": {
@@ -1251,6 +1251,128 @@
       },
       "webhooks": []
     },
-    "updatedAt": "2026-10-13T03:37:34.876Z"
+    "updatedAt": "2026-11-11T12:37:36.903Z"
+  },
+  "dev-user-001": {
+    "userId": "dev-user-001",
+    "profilePreferences": {
+      "timezone": "Asia/Calcutta",
+      "language": "en"
+    },
+    "notifications": {
+      "channels": {
+        "orderUpdates": {
+          "push": true,
+          "email": true,
+          "sms": false,
+          "whatsapp": false
+        },
+        "payments": {
+          "push": true,
+          "email": true,
+          "sms": false,
+          "whatsapp": false
+        },
+        "offers": {
+          "push": true,
+          "email": false,
+          "sms": false,
+          "whatsapp": false
+        },
+        "security": {
+          "push": true,
+          "email": true,
+          "sms": false,
+          "whatsapp": false
+        }
+      },
+      "categories": {
+        "orderPlaced": true,
+        "orderConfirmed": true,
+        "orderDispatched": true,
+        "outForDelivery": true,
+        "delivered": true,
+        "cancelled": true,
+        "stockAlerts": true,
+        "newOffers": true
+      }
+    },
+    "whatsappPreferences": {
+      "enabled": false,
+      "otp": false,
+      "orderConfirmation": false,
+      "dispatchAlerts": false,
+      "deliveryUpdates": false,
+      "paymentAlerts": false
+    },
+    "emailPreferences": {
+      "orderEmails": true,
+      "invoiceEmails": true,
+      "paymentEmails": true,
+      "securityEmails": true,
+      "promotionalEmails": false,
+      "productAnnouncements": true,
+      "weeklyReports": false
+    },
+    "deliveryPreferences": {
+      "preferredSlot": "Morning (09:00 AM - 01:00 PM)",
+      "specialInstructions": "",
+      "allowPartialDelivery": true
+    },
+    "appPreferences": {
+      "appearance": "light",
+      "language": "en",
+      "dashboardLayout": "comfortable",
+      "currency": "INR (₹)",
+      "dateFormat": "DD/MM/YYYY",
+      "numberFormat": "Indian (1,00,000)",
+      "fontSize": "medium",
+      "reducedMotion": false,
+      "highContrast": false,
+      "keyboardNav": true
+    },
+    "privacyData": {
+      "profileVisibility": "Private",
+      "dataSharing": false,
+      "personalization": true,
+      "analyticsConsent": true,
+      "marketingConsent": false
+    },
+    "apiDeveloper": {
+      "keys": [],
+      "defaultScopes": {
+        "products": true,
+        "orders": true,
+        "payments": false,
+        "reports": false
+      },
+      "webhooks": []
+    },
+    "liquidGlass": {
+      "enabled": false,
+      "transparency": 0.25,
+      "blur": 32,
+      "tintColor": "#ffffff",
+      "tintOpacity": 0.2,
+      "borderOpacity": 0.35,
+      "shadowIntensity": 0.25,
+      "intensity": 1,
+      "applyTo": {
+        "cards": true,
+        "buttons": true,
+        "navigation": true,
+        "modals": true,
+        "searchBars": true,
+        "floatingControls": true,
+        "notifications": true,
+        "other": true
+      }
+    },
+    "kycDetails": {
+      "aadhaar_number": "777887668676",
+      "pan_number": "",
+      "gstin_number": ""
+    },
+    "updatedAt": "2026-11-15T11:18:56.546Z"
   }
 }

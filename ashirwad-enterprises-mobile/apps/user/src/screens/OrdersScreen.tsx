@@ -12,6 +12,7 @@ import {
   Linking,
   Platform,
   Animated,
+  BackHandler,
 } from 'react-native';
 
 // Safe access to native Share
@@ -261,6 +262,31 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
   // Product catalog cache for resolving missing product names
   const [productNamesMap, setProductNamesMap] = useState<Record<string, string>>({});
+
+  // Hardware and navigation back press handling for open modal dialogs
+  useEffect(() => {
+    const onBackPress = () => {
+      if (isInvoiceModalVisible) {
+        setIsInvoiceModalVisible(false);
+        return true;
+      }
+      if (showStatusFilterModal) {
+        setShowStatusFilterModal(false);
+        return true;
+      }
+      return false;
+    };
+
+    let unregisterNav: (() => void) | undefined;
+    if (navigation?.registerBackHandler) {
+      unregisterNav = navigation.registerBackHandler(onBackPress);
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => {
+      unregisterNav?.();
+      sub.remove();
+    };
+  }, [navigation, isInvoiceModalVisible, showStatusFilterModal]);
 
   useEffect(() => {
     // Populate product names map from cache (0ms, 0 network egress)

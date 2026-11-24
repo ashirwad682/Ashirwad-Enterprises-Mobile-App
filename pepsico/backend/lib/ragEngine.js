@@ -133,32 +133,71 @@ export function detectIntents(queryText) {
   return Array.from(intents);
 }
 
+// Comprehensive English Stopwords to prevent generic words from triggering keyword/token overlaps
+const STOPWORDS = new Set([
+  'a', 'about', 'above', 'after', 'again', 'against', 'all', 'am', 'an', 'and', 'any', 'are', 'as', 'at',
+  'be', 'because', 'been', 'before', 'being', 'below', 'between', 'both', 'but', 'by',
+  'can', 'could', 'did', 'do', 'does', 'doing', 'down', 'during',
+  'each', 'few', 'for', 'from', 'further',
+  'had', 'has', 'have', 'having', 'he', 'her', 'here', 'hers', 'herself', 'him', 'himself', 'his', 'how',
+  'i', 'if', 'in', 'into', 'is', 'it', 'its', 'itself',
+  'just', 'me', 'more', 'most', 'my', 'myself',
+  'no', 'nor', 'not', 'now', 'of', 'off', 'on', 'once', 'only', 'or', 'other', 'our', 'ours', 'ourselves', 'out', 'over', 'own',
+  'same', 'she', 'should', 'so', 'some', 'such',
+  'than', 'that', 'the', 'their', 'theirs', 'them', 'themselves', 'then', 'there', 'these', 'they', 'this', 'those', 'through', 'to', 'too',
+  'under', 'until', 'up', 'very',
+  'was', 'we', 'were', 'what', 'when', 'where', 'which', 'while', 'who', 'whom', 'why', 'with', 'would',
+  'you', 'your', 'yours', 'yourself', 'yourselves'
+]);
+
 /**
  * Precise Settings Section Matcher
  * Finds exact matching settings section (1 of 16) from user query
  */
 export function matchSettingsSection(queryText) {
-  const lower = String(queryText || '').toLowerCase();
+  const lower = String(queryText || '').toLowerCase().trim();
   const tokens = tokenize(queryText);
+
+  // Operational & Domain Query Exclusion Guard:
+  // If the query is an operational question about invoices, orders, delivery drivers/tracking,
+  // products, pricing, or company info, and lacks explicit settings keywords, it must NOT match Settings.
+  const hasExplicitSettingKeyword = /\b(?:settings?|preferences?|configure|configuration|setup|dashboard\/settings)\b/i.test(lower);
+  const isOperationalInquiry = (
+    /\b(?:invoices?|bills?|receipts?|tax\s*invoice|download\s*invoice)\b/i.test(lower) ||
+    /\b(?:drivers?|delivery\s*partner|riders?|who\s*is\s*delivering|delivery\s*boy)\b/i.test(lower) ||
+    /\b(?:track\s*order|tracking|where\s*is\s*my\s*order|order\s*status|last\s*order|latest\s*order|my\s*orders?)\b/i.test(lower) ||
+    /\b(?:cancel\s*order|place\s*order|new\s*order|order\s*history|past\s*orders?)\b/i.test(lower) ||
+    /\b(?:today(?:'s)?\s*date|date\s*today|current\s*date|what\s*(?:is\s*)?(?:the\s*)?date|current\s*time|what\s*time\s*is\s*it|tarikh)\b/i.test(lower) ||
+    /\b(?:check\s*stock|stock\s*status|in\s*stock|available\s*stock|stock\s*availability)\b/i.test(lower) ||
+    /\b(?:final\s*price|price\s*after\s*discount|calculate\s*discount|slab\s*calculation)\b/i.test(lower) ||
+    /\b(?:available\s*offers?|active\s*offers?|volume\s*offers?|slab\s*discounts?)\b/i.test(lower) ||
+    /\b(?:delivery\s*time|delivery\s*schedule|shipping\s*time|how\s*long\s*delivery)\b/i.test(lower) ||
+    /\b(?:pepsi|sting|dew|7up|lays|kurkure|doritos|beverages?|drinks?)\b/i.test(lower) ||
+    /\b(?:contact\s*support|customer\s*care|helpline|office\s*address|company\s*address|headquarters\s*address)\b/i.test(lower)
+  );
+
+  if (isOperationalInquiry && !hasExplicitSettingKeyword) {
+    return null;
+  }
 
   // Exact Keyword Heuristic Map for High Accuracy
   const SECTION_MAP = [
-    { id: 'security', patterns: [/password/i, /change\s*password/i, /reset\s*password/i, /update\s*password/i, /2fa/i, /two\s*factor/i, /mfa/i, /passkey/i, /security\s*score/i] },
-    { id: 'sessions', patterns: [/active\s*session/i, /devices/i, /logged\s*in\s*devices/i, /remote\s*logout/i, /terminate\s*session/i, /revoke\s*session/i, /macbook/i, /who\s*is\s*logged/i] },
-    { id: 'addresses', patterns: [/address/i, /delivery\s*address/i, /add\s*address/i, /warehouse\s*location/i, /shipping\s*address/i, /pincode/i, /godown\s*address/i, /default\s*address/i] },
-    { id: 'documents', patterns: [/kyc/i, /aadhaar/i, /pan\s*card/i, /gst\s*certificate/i, /trade\s*license/i, /fssai/i, /upload\s*document/i, /verify\s*document/i, /compliance\s*doc/i] },
-    { id: 'privacy', patterns: [/export\s*data/i, /download\s*my\s*data/i, /download\s*data/i, /privacy\s*setting/i, /consent/i, /telemetry/i, /gdpr/i, /dpdpa/i, /purge\s*data/i] },
-    { id: 'app_prefs', patterns: [/dark\s*mode/i, /light\s*mode/i, /theme/i, /switch\s*theme/i, /change\s*language/i, /hindi/i, /english/i, /density/i, /app\s*preference/i, /appearance/i] },
+    { id: 'security', patterns: [/\bpassword\b/i, /change\s*password/i, /reset\s*password/i, /update\s*password/i, /\b2fa\b/i, /two\s*factor/i, /\bmfa\b/i, /\bpasskey/i, /security\s*score/i] },
+    { id: 'sessions', patterns: [/\bactive\s*sessions?\b/i, /\blogged\s*in\s*devices?\b/i, /remote\s*logout/i, /terminate\s*session/i, /revoke\s*session/i, /\bwho\s*is\s*logged\s*in\b/i, /log\s*out\s*(?:of|from)\s*(?:other|all)\s*devices/i] },
+    { id: 'addresses', patterns: [/delivery\s*address/i, /warehouse\s*(?:address|location)/i, /add\s*(?:new\s*)?address/i, /shipping\s*address/i, /\bpincode\b/i, /godown\s*address/i, /default\s*address/i, /saved\s*address/i, /change\s*address/i] },
+    { id: 'documents', patterns: [/\bkyc\b/i, /\baadhaar\b/i, /\bpan\s*card\b/i, /gst\s*certificate/i, /trade\s*license/i, /\bfssai\b/i, /upload\s*(?:compliance\s*)?doc/i, /verify\s*(?:compliance\s*)?doc/i, /compliance\s*doc/i] },
+    { id: 'privacy', patterns: [/export\s*(?:my\s*)?data/i, /download\s*(?:my\s*)?data\s*archive/i, /download\s*account\s*data/i, /privacy\s*setting/i, /\btelemetry\b/i, /\bgdpr\b/i, /\bdpdpa\b/i, /purge\s*data/i, /consent\s*setting/i] },
+    { id: 'app_prefs', patterns: [/dark\s*mode/i, /light\s*mode/i, /\btheme\b/i, /switch\s*theme/i, /change\s*language/i, /\bhindi\b/i, /\benglish\b/i, /\bdensity\b/i, /app\s*preference/i, /\bappearance\b/i] },
     { id: 'notifications', patterns: [/notification\s*channel/i, /push\s*notification/i, /order\s*alert/i, /disable\s*notification/i, /notification\s*preference/i, /turn\s*off\s*notification/i] },
-    { id: 'email', patterns: [/email\s*preference/i, /unsubscribe/i, /stop\s*marketing\s*email/i, /promotional\s*email/i, /invoice\s*email/i, /newsletter/i] },
+    { id: 'email', patterns: [/email\s*preference/i, /\bunsubscribe\b/i, /stop\s*marketing\s*email/i, /promotional\s*email/i, /invoice\s*email\s*preference/i, /\bnewsletter\b/i] },
     { id: 'sms_whatsapp', patterns: [/whatsapp/i, /whatsapp\s*gateway/i, /whatsapp\s*alert/i, /sms\s*alert/i, /mobile\s*binding/i, /driver\s*arrival\s*alert/i] },
-    { id: 'payments', patterns: [/saved\s*payment/i, /upi\s*id/i, /saved\s*card/i, /default\s*payment/i, /gstin\s*billing/i, /payment\s*preference/i] },
-    { id: 'wallet', patterns: [/wallet\s*setting/i, /top-up\s*wallet/i, /recharge\s*wallet/i, /download\s*statement/i, /ledger\s*statement/i] },
-    { id: 'connected_accounts', patterns: [/connected\s*account/i, /google\s*login/i, /microsoft\s*login/i, /apple\s*login/i, /sso/i, /link\s*account/i, /unlink\s*account/i] },
-    { id: 'api_developer', patterns: [/api\s*key/i, /developer\s*access/i, /generate\s*key/i, /webhook/i, /erp\s*integration/i, /api\s*token/i, /scopes/i] },
-    { id: 'support', patterns: [/support\s*system/i, /diagnostics/i, /network\s*test/i, /latency\s*test/i, /system\s*health/i, /report\s*issue/i] },
-    { id: 'danger_zone', patterns: [/delete\s*account/i, /deactivate\s*account/i, /danger\s*zone/i, /close\s*account/i, /terminate\s*account/i, /permanent\s*deletion/i] },
-    { id: 'profile', patterns: [/profile/i, /edit\s*name/i, /business\s*name/i, /store\s*name/i, /change\s*phone/i, /gstin/i, /pan\s*number/i, /account\s*uid/i, /avatar/i] }
+    { id: 'payments', patterns: [/saved\s*payment/i, /upi\s*id/i, /saved\s*card/i, /default\s*payment/i, /gstin\s*billing\s*setting/i, /payment\s*preference/i] },
+    { id: 'wallet', patterns: [/wallet\s*setting/i, /top-up\s*wallet/i, /recharge\s*wallet/i, /download\s*(?:wallet\s*)?statement/i, /ledger\s*statement/i] },
+    { id: 'connected_accounts', patterns: [/connected\s*account/i, /google\s*login/i, /microsoft\s*login/i, /apple\s*login/i, /\bsso\b/i, /link\s*account/i, /unlink\s*account/i] },
+    { id: 'api_developer', patterns: [/api\s*key/i, /developer\s*access/i, /generate\s*key/i, /\bwebhook/i, /erp\s*integration/i, /api\s*token/i, /\bscopes\b/i] },
+    { id: 'support', patterns: [/support\s*system/i, /diagnostics/i, /network\s*test/i, /latency\s*test/i, /system\s*health/i] },
+    { id: 'danger_zone', patterns: [/delete\s*(?:my\s*)?account/i, /deactivate\s*(?:my\s*)?account/i, /danger\s*zone/i, /close\s*(?:my\s*)?account/i, /terminate\s*(?:my\s*)?account/i, /permanent\s*(?:deletion|delete)/i] },
+    { id: 'profile', patterns: [/\bprofile\b/i, /edit\s*name/i, /business\s*name/i, /store\s*name/i, /change\s*phone/i, /\bgstin\b/i, /pan\s*number/i, /account\s*uid/i, /\bavatar\b/i] }
   ];
 
   for (const item of SECTION_MAP) {
@@ -167,18 +206,19 @@ export function matchSettingsSection(queryText) {
     }
   }
 
-  // Fallback: Token overlap scoring ONLY if query indicates settings/configuration intent
-  const hasSettingsIntent = /setting|settings|preference|configure|configuration|how\s*to\s*(?:change|update|edit|set|enable|disable|toggle)|manage/i.test(lower);
-  if (!hasSettingsIntent) {
+  // Fallback: Meaningful token overlap scoring over settings keywords
+  // Exclude stopwords and generic verbs/nouns to avoid false positives
+  const meaningfulTokens = tokens.filter(t => !STOPWORDS.has(t) && t.length > 2 && !['download', 'order', 'orders', 'view', 'get', 'show', 'check', 'assigned'].includes(t));
+  if (meaningfulTokens.length < 2) {
     return null;
   }
 
   let bestSec = null;
   let bestScore = 0;
   for (const sec of SETTINGS_SECTIONS) {
-    const secTokens = tokenize(sec.searchKeywords);
+    const secTokens = tokenize(sec.searchKeywords).filter(t => !STOPWORDS.has(t));
     let matchCount = 0;
-    for (const t of tokens) {
+    for (const t of meaningfulTokens) {
       if (secTokens.includes(t)) matchCount++;
     }
     if (matchCount > bestScore) {
@@ -326,6 +366,18 @@ export function generateSmartFollowUps({
     candidates.push('Can I view my order details?');
     candidates.push('Who is my assigned delivery driver?');
     candidates.push('How do I download the GST invoice for my order?');
+  }
+
+  // 2.1 INVOICE & BILLING CONTEXT
+  const isInvoiceContext = intentsList.includes('invoice') ||
+    /\b(invoice|invoices|bill|bills|receipt|receipts|gst\s*invoice|tax\s*invoice)\b/i.test(lowerQ) ||
+    /\b(invoice\s*pdf|tax\s*invoice|download\s*tax\s*invoice|hsn|itc)\b/i.test(lowerA);
+
+  if (isInvoiceContext && candidates.length < 3) {
+    candidates.push('How do I download the GST invoice for my order?');
+    candidates.push('Where can I see all past order invoices?');
+    candidates.push('Is a digitally signed tax invoice sent to my email?');
+    candidates.push('What is my latest order total?');
   }
 
   // 3. SETTINGS & PREFERENCES CONTEXT

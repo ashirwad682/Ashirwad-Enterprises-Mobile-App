@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, BackHandler } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, BackHandler, Platform } from 'react-native';
+
+const ToastAndroid = (require('react-native') as any).ToastAndroid;
 import { ThemeProvider, useTheme } from '@ashirwad/theme';
 import { AuthProvider } from '@ashirwad/auth';
 import { AdminOverviewScreen } from './src/screens/AdminOverviewScreen';
@@ -14,6 +16,7 @@ type Tab = 'Overview' | 'Orders' | 'Users' | 'Products' | 'Financials' | 'Settin
 function MainAdminApp() {
   const { theme, isDark } = useTheme();
   const [currentTab, setCurrentTab] = useState<Tab>('Overview');
+  const lastBackPressTimeRef = useRef(0);
 
   const navigation = {
     navigate: (screen: string) => {
@@ -24,7 +27,7 @@ function MainAdminApp() {
   };
 
   // ——— Hardware/System Back Button Handler ———
-  // Priority: non-Overview tab → exit
+  // Priority: non-Overview tab → double-back exit confirmation
   useEffect(() => {
     const onBackPress = () => {
       // 1. Navigate non-Overview tabs back to Overview
@@ -32,8 +35,17 @@ function MainAdminApp() {
         setCurrentTab('Overview');
         return true;
       }
-      // 2. At Overview → allow default (exit app)
-      return false;
+      // 2. Double-back exit confirmation at Overview
+      const now = Date.now();
+      if (now - lastBackPressTimeRef.current < 2000) {
+        BackHandler.exitApp();
+        return true;
+      }
+      lastBackPressTimeRef.current = now;
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Press back again to exit', ToastAndroid.SHORT);
+      }
+      return true;
     };
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);

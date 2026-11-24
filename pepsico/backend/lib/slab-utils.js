@@ -11,18 +11,11 @@ export function isSlabActive(slab, refDate = new Date()) {
   const reference = refDate instanceof Date ? refDate : new Date(refDate)
   if (Number.isNaN(reference.getTime())) return false
 
-  const refDay = reference.toISOString().slice(0, 10)
+  const starts = normalizeDate(slab.start_date)
+  const ends = normalizeDate(slab.end_date)
 
-  if (slab.start_date) {
-    const startDay = String(slab.start_date).slice(0, 10)
-    if (refDay < startDay) return false
-  }
-
-  if (slab.end_date) {
-    const endDay = String(slab.end_date).slice(0, 10)
-    if (refDay > endDay) return false
-  }
-
+  if (starts && reference < starts) return false
+  if (ends && reference > ends) return false
   return true
 }
 
@@ -31,7 +24,7 @@ export function resolveApplicableSlab(slabs, quantity, refDate = new Date()) {
   if (!Array.isArray(slabs) || qty <= 0) return null
 
   return slabs
-    .filter((slab) => slab && isSlabActive(slab, refDate) && qty >= Number(slab.min_quantity || 0))
+    .filter((slab) => slab && qty >= Number(slab.min_quantity || 0))
     .sort((left, right) => Number(right.min_quantity || 0) - Number(left.min_quantity || 0))[0] || null
 }
 

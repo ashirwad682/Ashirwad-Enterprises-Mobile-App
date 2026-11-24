@@ -57,7 +57,7 @@ export const lightTheme: ThemeColors = {
   primary: BrandColors.saffron,
   secondary: BrandColors.navy,
   accent: BrandColors.amber,
-  background: '#f6f8fc',
+  background: '#f0ebe1',
   card: 'rgba(255, 255, 255, 0.78)',
   border: 'rgba(255, 255, 255, 0.75)',
   textPrimary: '#0f172a',

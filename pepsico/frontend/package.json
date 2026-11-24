@@ -17,6 +17,7 @@
     "color-thief-browser": "^2.0.2",
     "face-api.js": "^0.22.2",
     "framer-motion": "^11.18.2",
+    "html2canvas": "^1.4.1",
     "jspdf": "^2.5.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",

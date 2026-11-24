@@ -23,7 +23,7 @@ import {
   deriveBrand,
   isSlabActive,
 } from '@ashirwad/utils';
-import { productsApi, brandsApi, persistentCache } from '@ashirwad/api';
+import { productsApi, brandsApi, persistentCache, API_BASE_URL } from '@ashirwad/api';
 import { Product, ProductSlab, OrderItem } from '@ashirwad/types';
 
 interface ProductsScreenProps {
@@ -101,7 +101,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/pepsi.png',
     description: 'Iconic carbonated cola beverage crafted for maximum refreshment.',
     accent_color: '#e32219',
-    product_count: 6,
   },
   {
     id: '7up',
@@ -113,7 +112,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/7up.png',
     description: 'Uplifting lemon-lime soda naturally flavored for crisp refreshment.',
     accent_color: '#e52d27',
-    product_count: 3,
   },
   {
     id: 'aquafina',
@@ -125,7 +123,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/aquafina.png',
     description: 'Purified drinking water with rigorous 7-step filtration system.',
     accent_color: '#ffffff',
-    product_count: 1,
   },
   {
     id: 'lays',
@@ -137,7 +134,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/lays.png',
     description: 'Crispy golden potato chips in irresistible spices and classic flavors.',
     accent_color: '#d9232a',
-    product_count: 5,
   },
   {
     id: 'doritos',
@@ -149,7 +145,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/doritos.png',
     description: 'Crunchy tortilla chips loaded with explosive cheese and nacho heat.',
     accent_color: '#ff6f00',
-    product_count: 1,
   },
   {
     id: 'cheetos',
@@ -161,7 +156,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/cheetos.png',
     description: 'Puffed and crunchy cheesy corn snacks loved across all age groups.',
     accent_color: '#ffb300',
-    product_count: 1,
   },
   {
     id: 'kurkure',
@@ -173,7 +167,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/kurkure.png',
     description: 'Authentic Indian crunchy corn puffs infused with desi chatpata masala.',
     accent_color: '#ff6f00',
-    product_count: 3,
   },
   {
     id: 'gatorade',
@@ -185,7 +178,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/gatorade.png',
     description: 'Electrolyte-replenishing sports energy drink engineered for peak performance.',
     accent_color: '#ff6d00',
-    product_count: 1,
   },
   {
     id: 'mountain-dew',
@@ -197,7 +189,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/mountain-dew.png',
     description: 'High-octane citrus soda packed with intense energizing thrill.',
     accent_color: '#c62828',
-    product_count: 2,
   },
   {
     id: 'mirinda',
@@ -209,7 +200,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/mirinda.png',
     description: 'Vibrant and zesty orange carbonated soft drink bursting with citrus fizz.',
     accent_color: '#ef6c00',
-    product_count: 2,
   },
   {
     id: 'quaker',
@@ -221,7 +211,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/quaker.png',
     description: 'Wholesome oats and multigrain breakfast cereals packed with soluble fiber.',
     accent_color: '#d32f2f',
-    product_count: 2,
   },
   {
     id: 'tropicana',
@@ -233,7 +222,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/tropicana.png',
     description: 'Sun-ripened fruit juices and nectars packed with natural vitamins.',
     accent_color: '#4caf50',
-    product_count: 1,
   },
   {
     id: 'uncle-chipps',
@@ -245,7 +233,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/uncle-chipps.png',
     description: 'Crispy crinkle-cut potato chips seasoned with authentic Indian herbs and spices.',
     accent_color: '#b45309',
-    product_count: 1,
   },
   {
     id: 'sting',
@@ -257,7 +244,6 @@ const DEFAULT_AUTHORIZED_BRANDS: any[] = [
     logo_url: '/brands/sting.png',
     description: 'Invigorating caffeinated energy drink with ginseng and vitamin B charge.',
     accent_color: '#be123c',
-    product_count: 1,
   },
 ];
 
@@ -300,7 +286,7 @@ const BrandLogoImage: React.FC<{
   if (brand?.logo_url) {
     const uri = brand.logo_url.startsWith('http')
       ? brand.logo_url
-      : `http://localhost:5001${brand.logo_url.startsWith('/') ? '' : '/'}${brand.logo_url}`;
+      : `${API_BASE_URL}${brand.logo_url.startsWith('/') ? '' : '/'}${brand.logo_url}`;
     return <Image source={{ uri }} style={style} resizeMode={resizeMode} />;
   }
 
@@ -623,7 +609,10 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
 
   const loadProducts = async (forceRefresh = false) => {
     try {
-      const data = await productsApi.getAll(forceRefresh);
+      const [data] = await Promise.all([
+        productsApi.getAll(forceRefresh),
+        productsApi.fetchAllSlabs(forceRefresh),
+      ]);
       if (Array.isArray(data) && data.length > 0) {
         setProducts(data);
       }
@@ -650,18 +639,38 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
     loadBrands(true);
   };
 
-  // Hardware back press on Android to return from brand catalog to All Brands showcase
+  // Hardware back press on Android to dismiss modals, sheets, and brand filters cleanly
   useEffect(() => {
     const onBackPress = () => {
+      if (Boolean(detailModalProduct)) {
+        setDetailModalProduct(null);
+        return true;
+      }
+      if (Boolean(packModalProduct)) {
+        setPackModalProduct(null);
+        return true;
+      }
+      if (showFilterModal) {
+        setShowFilterModal(false);
+        return true;
+      }
       if (selectedBrand) {
         setSelectedBrand(null);
         return true;
       }
       return false;
     };
+
+    let unregisterNav: (() => void) | undefined;
+    if (navigation?.registerBackHandler) {
+      unregisterNav = navigation.registerBackHandler(onBackPress);
+    }
     const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
-    return () => sub.remove();
-  }, [selectedBrand]);
+    return () => {
+      unregisterNav?.();
+      sub.remove();
+    };
+  }, [navigation, selectedBrand, detailModalProduct, packModalProduct, showFilterModal]);
 
   // Group products with the same name into variant groups (different MRP options in DB)
   const groupedProducts: ProductGroup[] = useMemo(() => {
@@ -718,7 +727,7 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
   const getBrandProductCount = (b: any): number => {
     const key = normalizeBrandKey(b.slug || b.name);
     const lower = (b.name || '').toLowerCase();
-    return brandProductCounts[key] || brandProductCounts[lower] || b.product_count || 0;
+    return brandProductCounts[key] || brandProductCounts[lower] || 0;
   };
 
   const activeBrandObj = useMemo(() => {
@@ -1323,7 +1332,7 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: isDark ? '#0b1120' : '#f8f9fa' }}>
+    <View style={{ flex: 1, backgroundColor: 'transparent' }}>
       {selectedBrand &&
         (selectedCategory !== 'All' ||
           inStockOnly ||

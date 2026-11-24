@@ -77,20 +77,17 @@ export async function fetchAllSlabs(options = {}) {
     }
 
     if (slabs.length === 0 && supabase) {
-      for (const table of ['produt slab', 'product_slabs']) {
-        try {
-          const { data: supaSlabs, error: supaErr } = await supabase
-            .from(table)
-            .select('*')
-            .order('min_quantity', { ascending: true })
+      try {
+        const { data: supaSlabs, error: supaErr } = await supabase
+          .from('product_slabs')
+          .select('*')
+          .order('min_quantity', { ascending: true })
 
-          if (!supaErr && Array.isArray(supaSlabs) && supaSlabs.length > 0) {
-            slabs = supaSlabs
-            break
-          }
-        } catch (sErr) {
-          console.warn(`Supabase ${table} fallback error:`, sErr)
+        if (!supaErr && Array.isArray(supaSlabs)) {
+          slabs = supaSlabs
         }
+      } catch (sErr) {
+        console.warn('Supabase bulk slabs fallback error:', sErr)
       }
     }
 
@@ -131,30 +128,26 @@ export async function fetchProductSlabs(productId) {
       const res = await fetch(apiUrl(`/api/products/${productId}/slabs`));
       if (res.ok) {
         const data = await res.json();
-        const validList = Array.isArray(data) ? data : [];
-        setCachedData(cacheKey, validList)
-        return validList;
+        setCachedData(cacheKey, data)
+        return Array.isArray(data) ? data : [];
       }
     } catch (err) {
       console.warn('fetchProductSlabs API error, attempting Supabase fallback:', err)
     }
 
     if (supabase) {
-      for (const table of ['produt slab', 'product_slabs']) {
-        try {
-          const { data: supaSlabs, error: supaErr } = await supabase
-            .from(table)
-            .select('*')
-            .eq('product_id', productId)
-            .order('min_quantity', { ascending: true })
+      try {
+        const { data: supaSlabs, error: supaErr } = await supabase
+          .from('product_slabs')
+          .select('*')
+          .eq('product_id', productId)
 
-          if (!supaErr && Array.isArray(supaSlabs) && supaSlabs.length > 0) {
-            setCachedData(cacheKey, supaSlabs)
-            return supaSlabs
-          }
-        } catch (sErr) {
-          console.warn(`Supabase ${table} slabs fallback error:`, sErr)
+        if (!supaErr && Array.isArray(supaSlabs)) {
+          setCachedData(cacheKey, supaSlabs)
+          return supaSlabs
         }
+      } catch (sErr) {
+        console.warn('Supabase slabs fallback error:', sErr)
       }
     }
 
@@ -186,7 +179,9 @@ export const rawBase = (import.meta.env.VITE_API_BASE || '').trim();
 export const API_BASE = rawBase 
   ? rawBase.replace(/\/$/, '') 
   : (import.meta.env.PROD 
-      ? '' 
+      ? (typeof window !== 'undefined' && window.location?.hostname?.includes('vercel.app')
+          ? 'https://pepsico-backend.vercel.app'
+          : '') 
       : `${window.location.protocol}//${window.location.hostname}:5001`);
 
 export function apiUrl(path) {
@@ -199,54 +194,9 @@ export function apiUrl(path) {
   return `${API_BASE}${cleanPath}`;
 }
 
-export async function fetchBrands(options = {}) {
-  const { forceRefresh = false } = options
-  const cacheKey = 'brand_catalog'
-  if (!forceRefresh) {
-    const cached = getCachedDataSync(cacheKey, 120000)
-    if (cached && Array.isArray(cached) && cached.length > 0) return cached
-  }
-
-  return dedupeRequest(cacheKey, async () => {
-    try {
-      const res = await fetch(apiUrl('/api/brands'))
-      if (res.ok) {
-        const data = await res.json()
-        if (Array.isArray(data) && data.length > 0) {
-          setCachedData(cacheKey, data)
-          return data
-        }
-      }
-    } catch (err) {
-      console.warn('fetchBrands API call failed, attempting Supabase fallback:', err)
-    }
-
-    if (supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('app_settings')
-          .select('value')
-          .eq('key', 'brands')
-          .maybeSingle()
-
-        if (!error && data && Array.isArray(data.value)) {
-          setCachedData(cacheKey, data.value)
-          return data.value
-        }
-      } catch (sErr) {
-        console.warn('Supabase brands fallback error:', sErr)
-      }
-    }
-
-    return []
-  })
-}
-
 export async function fetchProducts(options = {}) {
-  const { managerMode = false, forceRefresh = false, brand = null } = options
-  const cacheKey = managerMode 
-    ? 'products_manager' 
-    : (brand && brand !== 'all' ? `products_brand_${brand}` : 'products')
+  const { managerMode = false, forceRefresh = false } = options
+  const cacheKey = managerMode ? 'products_manager' : 'products'
   if (!forceRefresh) {
     const cached = getCachedDataSync(cacheKey)
     if (cached && Array.isArray(cached) && cached.length > 0) return cached
@@ -259,9 +209,6 @@ export async function fetchProducts(options = {}) {
 
     // User dashboard must always use public products endpoint.
     let url = apiUrl('/api/products')
-    if (brand && brand !== 'all') {
-      url += `?brand=${encodeURIComponent(brand)}`
-    }
 
     if (managerMode && token) {
       headers['x-manager-token'] = token
@@ -328,12 +275,35 @@ export async function fetchActiveBestSellers() {
   return {}
 }
 
-export async function createOrder({ user_id, product_id, items, total_amount, payment_method, coupon_code, offer_id, subtotal, discount_total, slab_discount, coupon_discount, offer_discount, shipping_fee, gst_amount, shipping_method, shippingMethod, wallet_amount_used }) {
+export async function fetchPublicStats() {
+  const cacheKey = 'public_stats'
+  const cached = getCachedDataSync(cacheKey, 60000)
+  if (cached) return cached
+
+  return dedupeRequest(cacheKey, async () => {
+    try {
+      const res = await fetch(apiUrl('/api/public/stats'))
+      if (res.ok) {
+        const data = await res.json()
+        if (data && data.success) {
+          setCachedData(cacheKey, data)
+          return data
+        }
+      }
+    } catch (err) {
+      console.warn('fetchPublicStats API error:', err)
+    }
+    return null
+  })
+}
+
+export async function createOrder(payload) {
+  const { shipping_method, shippingMethod, ...rest } = payload || {}
   const normalizedShippingMethod = shipping_method || shippingMethod || null
   const res = await fetch(apiUrl('/api/orders'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ user_id, product_id, items, total_amount, payment_method, coupon_code, offer_id, subtotal, discount_total, slab_discount, coupon_discount, offer_discount, shipping_fee, gst_amount, shipping_method: normalizedShippingMethod, wallet_amount_used })
+    body: JSON.stringify({ ...rest, shipping_method: normalizedShippingMethod })
   })
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({ error: 'Failed to create order' }))
@@ -602,38 +572,6 @@ export async function fetchOffers(userId = null) {
   })
 }
 
-export async function fetchDashboardSummary(userId = null, options = {}) {
-  const { forceRefresh = false } = options;
-  const cacheKey = `dashboard_summary_${userId || 'guest'}`;
-  if (!forceRefresh) {
-    const cached = getCachedDataSync(cacheKey, 30000);
-    if (cached) return cached;
-  }
-
-  return dedupeRequest(cacheKey, async () => {
-    try {
-      const url = userId 
-        ? apiUrl(`/api/user/dashboard-summary/${userId}`) 
-        : apiUrl('/api/user/dashboard-summary');
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        setCachedData(cacheKey, data);
-        if (data.activeOffers) {
-          setCachedData(userId ? `offers_${userId}` : 'offers_public', data.activeOffers);
-        }
-        if (data.orders && userId) {
-          setCachedData(`orders_${userId}`, data.orders);
-        }
-        return data;
-      }
-    } catch (err) {
-      console.warn('fetchDashboardSummary API error:', err);
-    }
-    return null;
-  });
-}
-
 export async function fetchAdminOffers(adminKey) {
   try {
     const res = await fetch(apiUrl('/api/admin/offers'), {
@@ -735,19 +673,81 @@ export async function fetchAdminOfferAnalytics(adminKey, id) {
 
 
 export async function getPaymentConfig() {
-  const res = await fetch(apiUrl('/api/payments/config'))
-  if (!res.ok) throw new Error('Failed to load payment config')
-  return res.json()
+  try {
+    const res = await fetch(apiUrl('/api/payments/config'))
+    if (res.ok) {
+      const data = await res.json()
+      if (data?.key_id) return data
+    }
+  } catch (err) {
+    console.warn('Failed to fetch payment config from backend, using env fallback:', err?.message)
+  }
+
+  // Resilient fallback to environment variable
+  const fallbackKey = import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TRIda2NzWkRfH0'
+  return { key_id: fallbackKey }
 }
 
 export async function createRazorpayOrder(amount) {
+  const normalizedAmount = Number(amount)
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount < 1) {
+    throw new Error('Payment amount must be at least ₹1. Please review your cart total.')
+  }
+
   const res = await fetch(apiUrl('/api/payments/create-order'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ amount })
+    body: JSON.stringify({ amount: normalizedAmount })
   })
-  if (!res.ok) throw new Error('Failed to create Razorpay order')
-  return res.json()
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(body?.error || body?.message || `Failed to create Razorpay order (HTTP ${res.status})`)
+  }
+  if (!body?.id || !Number.isFinite(Number(body.amount)) || Number(body.amount) <= 0) {
+    throw new Error('Razorpay returned an invalid order. Please try again or contact support.')
+  }
+  return body
+}
+
+export async function createRazorpayOrders(amount) {
+  const normalizedAmount = Number(amount)
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount < 1) {
+    throw new Error('Payment amount must be at least ₹1. Please review your cart total.')
+  }
+
+  // Request official Razorpay order for the exact full payable amount
+  const res = await fetch(apiUrl('/api/payments/create-order'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: normalizedAmount })
+  })
+  const body = await res.json().catch(() => ({}))
+  if (res.ok && body?.id) {
+    return [body]
+  }
+
+  // If Razorpay returns an explicit error (e.g. amount exceeds limit)
+  if (body?.error) {
+    throw new Error(body.error)
+  }
+
+  // Fallback to /api/payments/create-orders
+  const resFallback = await fetch(apiUrl('/api/payments/create-orders'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: normalizedAmount })
+  })
+  const fallbackBody = await resFallback.json().catch(() => ({}))
+  if (resFallback.ok) {
+    if (Array.isArray(fallbackBody?.orders) && fallbackBody.orders.length > 0) {
+      return fallbackBody.orders
+    }
+    if (fallbackBody?.id) {
+      return [fallbackBody]
+    }
+  }
+
+  throw new Error(fallbackBody?.error || body?.error || 'Unable to initialize Razorpay payment. Please try again or choose Cash on Delivery.')
 }
 
 export async function createPremiumRazorpayOrder(token) {
@@ -783,10 +783,19 @@ export async function verifyAndUpgradePremium(paymentResponse, token) {
 }
 
 export async function verifyAndCreateOrder(paymentResponse, orderPayload, provider = 'razorpay') {
+  const singleResponse = Array.isArray(paymentResponse) && paymentResponse.length === 1
+    ? paymentResponse[0]
+    : (!Array.isArray(paymentResponse) ? paymentResponse : null)
+
   const res = await fetch(apiUrl('/api/payments/verify-and-create-order'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paymentResponse, orderPayload, provider })
+    body: JSON.stringify({
+      paymentResponse: singleResponse || paymentResponse,
+      ...(singleResponse || {}),
+      orderPayload,
+      provider
+    })
   })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
@@ -803,45 +812,15 @@ export async function verifyAndCreateOrder(paymentResponse, orderPayload, provid
 }
 
 /** Live server-side stock check before opening payment gateway */
-export async function checkStock(items, excludeLockId) {
+export async function checkStock(items) {
   const res = await fetch(apiUrl('/api/products/check-stock'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items, exclude_lock_id: excludeLockId || undefined })
+    body: JSON.stringify({ items })
   })
   const body = await res.json().catch(() => ({}))
-  // 409 = stock issues (not a hard error, return data with ok:false + issues[])
-  if (res.status === 409) return body
   if (!res.ok) throw new Error(body.error || 'Stock check failed')
   return body // { ok: true } or { ok: false, issues: [...] }
-}
-
-/** Acquire a temporary 2-minute stock lock (atomic reservation) */
-export async function lockStock(userId, items, durationSeconds = 120) {
-  const res = await fetch(apiUrl('/api/products/lock-stock'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, items, durationSeconds })
-  })
-  const body = await res.json().catch(() => ({}))
-  // 409 = insufficient stock for lock (return data with ok:false + issues[])
-  if (res.status === 409) return body
-  if (!res.ok) return { ok: false, error: body.error || 'Failed to lock stock' }
-  return body // { ok: true, lockId, expiresAt, durationSeconds, items }
-}
-
-/** Release a previously acquired stock lock (on cancel/dismiss/failure) */
-export async function releaseStockLock(lockId) {
-  try {
-    const res = await fetch(apiUrl('/api/products/release-lock'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lock_id: lockId })
-    })
-    return await res.json().catch(() => ({ ok: false }))
-  } catch (_) {
-    return { ok: false }
-  }
 }
 
 export async function verifyIfscCode(ifsc) {
@@ -1135,6 +1114,52 @@ export async function adminUpdateRefundStatus(adminKey, id, status, transactionI
   return body
 }
 
+// ── Admin Auto-Refunds (Gateway Safeguard Order Reversals) ────────────────────
+export async function fetchAdminAutoRefunds(adminKey, { status = 'all', limit = 200 } = {}) {
+  const q = new URLSearchParams()
+  if (status && status !== 'all') q.set('status', status)
+  if (limit) q.set('limit', limit)
+  const qs = q.toString() ? `?${q.toString()}` : ''
+
+  const res = await fetch(apiUrl(`/api/admin/auto-refunds${qs}`), {
+    headers: {
+      'x-admin-key': adminKey,
+      'x-admin-api-key': adminKey
+    }
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error || 'Failed to fetch auto-refunds')
+  return body
+}
+
+export async function syncAdminAutoRefund(adminKey, id) {
+  const res = await fetch(apiUrl(`/api/admin/auto-refunds/${encodeURIComponent(id)}/sync`), {
+    method: 'POST',
+    headers: {
+      'x-admin-key': adminKey,
+      'x-admin-api-key': adminKey
+    }
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error || 'Failed to sync refund with gateway')
+  return body
+}
+
+export async function updateAdminAutoRefundStatus(adminKey, id, status, remarks = '') {
+  const res = await fetch(apiUrl(`/api/admin/auto-refunds/${encodeURIComponent(id)}/status`), {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-key': adminKey,
+      'x-admin-api-key': adminKey
+    },
+    body: JSON.stringify({ status, remarks })
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error || 'Failed to update auto-refund status')
+  return body
+}
+
 export async function fetchAdminFinancialRecords(adminKey) {
   const res = await fetch(apiUrl('/api/admin/financials/records'), {
     headers: { 'x-admin-api-key': adminKey }
@@ -1153,9 +1178,13 @@ export async function fetchAdminFinancialRecords(adminKey) {
 /** User: Fetch my wallet balance & metrics */
 export async function fetchUserWallet(token, userId = null) {
   try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 3500)
     const res = await fetch(apiUrl('/api/user/wallet'), {
-      headers: { 'Authorization': `Bearer ${token}` }
+      headers: { 'Authorization': `Bearer ${token}` },
+      signal: controller.signal
     })
+    clearTimeout(timer)
     if (res.ok) {
       const body = await res.json().catch(() => ({}))
       if (body?.wallet) return body.wallet
@@ -1190,9 +1219,13 @@ export async function fetchUserWallet(token, userId = null) {
 /** User: Fetch my wallet transaction history */
 export async function fetchUserWalletHistory(token, userId = null) {
   try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 3500)
     const res = await fetch(apiUrl('/api/user/wallet/history'), {
-      headers: { 'Authorization': `Bearer ${token}` }
+      headers: { 'Authorization': `Bearer ${token}` },
+      signal: controller.signal
     })
+    clearTimeout(timer)
     if (res.ok) {
       const body = await res.json().catch(() => ({}))
       if (Array.isArray(body?.transactions)) return body.transactions
@@ -1306,15 +1339,55 @@ export async function adminWithdrawWallet(adminKey, { amount, reason }) {
   return body
 }
 
-/** Chatbot: Send message and context to backend chatbot engine */
-export async function sendChatbotMessage({ message, history, user, cart, distributorTitle }) {
-  const res = await fetch(apiUrl('/api/chatbot/message'), {
+/** Chatbot: Send OTP for unauthenticated guest verification */
+export async function sendGuestChatbotOtp({ name, phone, email }) {
+  const res = await fetch(apiUrl('/api/chatbot/guest/send-otp'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, history, user, cart, distributorTitle })
+    body: JSON.stringify({ name, phone, email })
   })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body.error || 'Failed to communicate with assistant')
+  if (!res.ok) throw new Error(body.error || 'Failed to send verification code')
+  return body
+}
+
+/** Chatbot: Verify email OTP for unauthenticated guest */
+export async function verifyGuestChatbotOtp({ email, otp }) {
+  const res = await fetch(apiUrl('/api/chatbot/guest/verify-otp'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, otp })
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error || 'Failed to verify code')
+  return body
+}
+
+/** Chatbot: Send message and context to backend chatbot engine */
+export async function sendChatbotMessage({ message, history, user, cart, distributorTitle, isGuest, guestToken }) {
+  const headers = { 'Content-Type': 'application/json' }
+  if (guestToken) {
+    headers['x-guest-token'] = guestToken
+  }
+  const res = await fetch(apiUrl('/api/chatbot/message'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ message, history, user, cart, distributorTitle, isGuest, guestToken })
+  })
+  const contentType = res.headers.get('content-type') || ''
+  if (!contentType.includes('application/json')) {
+    throw new Error('Received non-JSON response from backend')
+  }
+  const body = await res.json()
+  if (!res.ok) {
+    if (res.status === 401 && body?.requiresOtpVerification) {
+      return body
+    }
+    throw new Error(body.error || 'Failed to communicate with assistant')
+  }
+  if (!body || (!body.reply && !body.requiresOtpVerification)) {
+    throw new Error('Invalid or empty backend chatbot response')
+  }
   return body
 }
 
@@ -1377,5 +1450,193 @@ export async function fetchChatbotAnalytics() {
   if (!res.ok) throw new Error(body.error || 'Failed to fetch chatbot analytics')
   return body
 }
+
+/** Refund: Fetch full refund dossier by reference ID, payment ID, or refund ID */
+export async function fetchRefundDetails(identifier) {
+  if (!identifier) throw new Error('Refund identifier is required')
+  const cleanId = encodeURIComponent(String(identifier).trim())
+  const res = await fetch(apiUrl(`/api/refunds/${cleanId}`))
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error || 'Failed to fetch refund details')
+  return body.refund
+}
+
+/** Refund: List all refunds for a specific user */
+export async function fetchUserRefunds(userId) {
+  if (!userId) return []
+  const res = await fetch(apiUrl(`/api/users/${encodeURIComponent(userId)}/refunds`))
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error || 'Failed to fetch user refunds')
+  return body.refunds || []
+}
+
+/** Admin 2FA: Initiate login with administrative key */
+export async function adminLoginInitiate(accessKey) {
+  try {
+    const res = await fetch(apiUrl('/api/admin/auth/login'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accessKey: String(accessKey || '').trim() })
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      if (res.status === 404) {
+        throw new Error('Backend 2FA service endpoint not found (404). Please restart the backend server with `npm run dev` in pepsico/backend.')
+      }
+      throw new Error(data.error || 'Invalid administrative access key')
+    }
+    return data
+  } catch (err) {
+    if (err.message && err.message.includes('Failed to fetch')) {
+      throw new Error('Cannot connect to backend server. Please check if the backend is running on port 5001.')
+    }
+    throw err
+  }
+}
+
+/** Admin 2FA: Verify 6-digit OTP code */
+export async function adminVerify2FaOtp(tempToken, otp) {
+  const res = await fetch(apiUrl('/api/admin/auth/verify-otp'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tempToken, otp: String(otp || '').trim() })
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err = new Error(data.error || 'Invalid verification code')
+    err.attemptsRemaining = data.attemptsRemaining
+    throw err
+  }
+  return data
+}
+
+/** Admin 2FA: Resend 6-digit OTP code */
+export async function adminResend2FaOtp(tempToken) {
+  const res = await fetch(apiUrl('/api/admin/auth/resend-otp'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tempToken })
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to resend verification code')
+  }
+  return data
+}
+
+/** Admin 2FA: Verify active 2FA admin session */
+export async function adminVerifySession(token) {
+  if (!token) return { valid: false }
+  try {
+    const res = await fetch(apiUrl('/api/admin/auth/verify-session'), {
+      headers: { 
+        'x-admin-key': token,
+        'x-client-role': 'admin-web'
+      }
+    })
+    if (!res.ok) return { valid: false }
+    return await res.json()
+  } catch (_) {
+    return { valid: false }
+  }
+}
+
+// ==========================================
+// MANAGER TWO-FACTOR AUTHENTICATION (2FA) API
+// ==========================================
+
+/** Manager 2FA: Step 1 - Submit credentials, check registration status & trigger OTP or setup */
+export async function managerLoginInitiate(email, password) {
+  try {
+    const res = await fetch(apiUrl('/api/manager/login'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ 
+        email: String(email || '').trim().toLowerCase(), 
+        password: String(password || '') 
+      })
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      if (res.status === 404) {
+        throw new Error(data.error || 'Manager account not found')
+      }
+      throw new Error(data.error || 'Invalid credentials')
+    }
+    return data
+  } catch (err) {
+    if (err.message && err.message.includes('Failed to fetch')) {
+      throw new Error('Cannot connect to backend server. Please check if the backend is running on port 5001.')
+    }
+    throw err
+  }
+}
+
+/** Manager 2FA: Step 2A (First-Time) - Register personal email and send initial verification OTP */
+export async function managerRegisterPersonalEmail(tempToken, personalEmail) {
+  const res = await fetch(apiUrl('/api/manager/auth/register-email'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 
+      tempToken, 
+      personalEmail: String(personalEmail || '').trim().toLowerCase() 
+    })
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to register personal email')
+  }
+  return data
+}
+
+/** Manager 2FA: Step 2B - Verify 6-digit OTP and obtain verified 2FA session token */
+export async function managerVerify2FaOtp(tempToken, otp) {
+  const res = await fetch(apiUrl('/api/manager/auth/verify-otp'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tempToken, otp: String(otp || '').trim() })
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err = new Error(data.error || 'Invalid verification code')
+    err.attemptsRemaining = data.attemptsRemaining
+    throw err
+  }
+  return data
+}
+
+/** Manager 2FA: Resend 6-digit OTP with cooldown limit */
+export async function managerResend2FaOtp(tempToken) {
+  const res = await fetch(apiUrl('/api/manager/auth/resend-otp'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tempToken })
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to resend verification code')
+  }
+  return data
+}
+
+/** Manager 2FA: Verify active 2FA manager session token for route guards */
+export async function managerVerifySession(token) {
+  if (!token) return { valid: false }
+  try {
+    const res = await fetch(apiUrl('/api/manager/auth/verify-session'), {
+      headers: { 
+        'x-manager-token': token,
+        'x-client-role': 'manager-web'
+      }
+    })
+    if (!res.ok) return { valid: false }
+    return await res.json()
+  } catch (_) {
+    return { valid: false }
+  }
+}
+
+
+
 
 

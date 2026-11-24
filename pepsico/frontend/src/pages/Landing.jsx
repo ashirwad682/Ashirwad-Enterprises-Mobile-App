@@ -1,13 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { Link } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useScroll, useTransform } from 'framer-motion'
 import BrandVideoLogo from '../components/BrandVideoLogo'
 import ProductImageShowcase from '../components/ProductImageShowcase'
-import BiharOperationsMap from '../components/BiharOperationsMap'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import { parseProductMetadata, deriveBrand, CountdownTimer } from '../lib/productMetadata'
 import { useBranding } from '../context/BrandingContext'
 import { registerBrandVideo } from '../lib/videoPaletteEngine'
+import { prefetchRoute, preloadCriticalRoutes, getPrefetchProps } from '../lib/routePrefetch'
+import { AUTHENTIC_DATABASE_PRODUCTS, getAuthenticProductImage } from '../data/productImages'
+import { fetchProducts, fetchOffers, fetchPublicStats } from '../api/client'
+
+// Heavy below-the-fold and overlay components lazy-loaded for lightning-fast FCP & LCP
+const BiharOperationsMap = lazy(() => import('../components/BiharOperationsMap'))
+const AshirwadChatbot = lazy(() => import('../components/AshirwadChatbot'))
 
 const FALLBACK_PALETTE = {
   saffron: { r: 255, g: 103, b: 31 },
@@ -24,59 +30,113 @@ const CLUSTER_TARGETS = {
   navy: [10, 29, 83]
 }
 
-const SECTION_LINKS = [
-  { label: 'Launches', hash: '#upcoming' },
-  { label: 'Route Intelligence', hash: '#route-intelligence' },
-  { label: 'Capabilities', hash: '#services' },
-  { label: 'About', hash: '#about' },
-  { label: 'Why B2B', hash: '#why' },
-  { label: 'Brand Story', hash: '#brand-story' },
-  { label: 'Contact', hash: '#contact' }
-]
-
 const rawBase = (import.meta.env.VITE_API_BASE || '').trim();
-const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : 'http://localhost:5001';
+const API_BASE = rawBase ? rawBase.replace(/\/$/, '') : (import.meta.env.PROD ? '' : 'http://localhost:5001');
 
 export default function Landing() {
   const { distributorTitle, authorizedTitle } = useBranding()
   const heroVideoRef = useRef(null)
   useDynamicPalette(heroVideoRef)
   const isMobile = useMediaQuery('(max-width: 768px)')
+  const isTablet = useMediaQuery('(min-width: 769px) and (max-width: 1024px)')
 
-  const [authState, setAuthState] = useState({
-    isLoggedIn: false,
-    link: '/register',
-    label: 'Get Started'
-  })
-
-  const [upcomingProducts, setUpcomingProducts] = useState([])
-  const [loadingProducts, setLoadingProducts] = useState(true)
-  const [selectedProduct, setSelectedProduct] = useState(null)
-  const [offersCount, setOffersCount] = useState(0)
+  // Global Scroll Physics Tracking
+  const { scrollY } = useScroll()
+  const [showScrollTop, setShowScrollTop] = useState(false)
+  const [loadChatbot, setLoadChatbot] = useState(false)
 
   useEffect(() => {
+    // Warm up critical navigation routes during browser idle time for instant click transitions
+    preloadCriticalRoutes()
+
+    // Load heavy interactive chatbot when CPU is idle, preventing main thread contention during initial paint
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const handle = window.requestIdleCallback(() => setLoadChatbot(true), { timeout: 2500 })
+      return () => window.cancelIdleCallback(handle)
+    } else {
+      const timer = setTimeout(() => setLoadChatbot(true), 1800)
+      return () => clearTimeout(timer)
+    }
+  }, [])
+
+  useEffect(() => {
+    return scrollY.on('change', (latest) => {
+      setShowScrollTop(latest > 420)
+    })
+  }, [scrollY])
+
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const stored = typeof window !== 'undefined' ? localStorage.getItem('user_profile') : null
+      return stored ? JSON.parse(stored) : null
+    } catch (_) {
+      return null
+    }
+  })
+
+  const [authState, setAuthState] = useState(() => {
+    try {
+      const stored = typeof window !== 'undefined' ? localStorage.getItem('user_profile') : null
+      if (stored) {
+        const parsed = JSON.parse(stored)
+        if (parsed?.id) {
+          return {
+            isLoggedIn: true,
+            link: '/dashboard',
+            label: 'Go to Dashboard'
+          }
+        }
+      }
+    } catch (_) {}
+    return {
+      isLoggedIn: false,
+      link: '/register',
+      label: 'Get Started'
+    }
+  })
+
+  const [upcomingProducts, setUpcomingProducts] = useState(() => {
+    if (!Array.isArray(AUTHENTIC_DATABASE_PRODUCTS)) return []
+    return AUTHENTIC_DATABASE_PRODUCTS
+      .filter(p => {
+        const meta = parseProductMetadata(p.description)
+        return meta.status === 'coming_soon'
+      })
+      .map(p => ({
+        ...p,
+        image_url: p.image_url || p.image || getAuthenticProductImage(p.name, p.image || p.image_url)
+      }))
+  })
+  const [loadingProducts, setLoadingProducts] = useState(false)
+  const [selectedProduct, setSelectedProduct] = useState(null)
+  const [offersCount, setOffersCount] = useState(0)
+  const [allProducts, setAllProducts] = useState(null)
+
+  useEffect(() => {
+    let isMounted = true
     const fetchUpcoming = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/products`)
-        if (res.ok) {
-          const data = await res.json()
-          const comingSoon = (data || []).filter(p => {
+        const data = await fetchProducts()
+        if (isMounted && Array.isArray(data)) {
+          setAllProducts(data)
+          const comingSoon = data.filter(p => {
             const meta = parseProductMetadata(p.description)
             return meta.status === 'coming_soon'
           })
-          setUpcomingProducts(comingSoon)
+          if (comingSoon.length > 0) {
+            setUpcomingProducts(comingSoon)
+          }
         }
       } catch (err) {
         console.error('Error fetching upcoming products:', err)
       } finally {
-        setLoadingProducts(false)
+        if (isMounted) setLoadingProducts(false)
       }
     }
     const fetchOffersCount = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/offers`)
-        if (res.ok) {
-          const data = await res.json()
+        const data = await fetchOffers()
+        if (isMounted) {
           setOffersCount(Array.isArray(data) ? data.length : 0)
         }
       } catch (err) {
@@ -85,6 +145,7 @@ export default function Landing() {
     }
     fetchUpcoming()
     fetchOffersCount()
+    return () => { isMounted = false }
   }, [])
 
   const handleNotifyMe = async (productId) => {
@@ -119,26 +180,60 @@ export default function Landing() {
   }
 
   useEffect(() => {
-    if (localStorage.getItem('user_profile')) {
-      setAuthState({
-        isLoggedIn: true,
-        link: '/dashboard',
-        label: 'Go to Dashboard'
-      })
-      return
-    }
-
+    let mounted = true
     import('../lib/supabaseClient').then(({ supabase }) => {
       supabase.auth.getSession().then(({ data: { session } }) => {
+        if (!mounted) return
+        const stored = typeof window !== 'undefined' ? localStorage.getItem('user_profile') : null
+        const profile = stored ? JSON.parse(stored) : null
         if (session?.user) {
+          setCurrentUser(profile || session.user)
           setAuthState({
             isLoggedIn: true,
             link: '/dashboard',
             label: 'Go to Dashboard'
           })
+        } else if (!stored) {
+          setCurrentUser(null)
+          setAuthState({
+            isLoggedIn: false,
+            link: '/register',
+            label: 'Get Started'
+          })
+        } else {
+          setCurrentUser(profile)
         }
       })
+
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (!mounted) return
+        const stored = typeof window !== 'undefined' ? localStorage.getItem('user_profile') : null
+        const profile = stored ? JSON.parse(stored) : null
+        if (session?.user) {
+          setCurrentUser(profile || session.user)
+          setAuthState({
+            isLoggedIn: true,
+            link: '/dashboard',
+            label: 'Go to Dashboard'
+          })
+        } else if (!stored) {
+          setCurrentUser(null)
+          setAuthState({
+            isLoggedIn: false,
+            link: '/register',
+            label: 'Get Started'
+          })
+        }
+      })
+
+      return () => {
+        subscription?.unsubscribe()
+      }
     })
+
+    return () => {
+      mounted = false
+    }
   }, [])
 
   useEffect(() => {
@@ -163,6 +258,25 @@ export default function Landing() {
         0%, 100% { transform: scale(1); box-shadow: 0 0 10px rgba(255,103,31,0.4); }
         50% { transform: scale(1.2); box-shadow: 0 0 25px rgba(255,103,31,0.7); }
       }
+      @keyframes heroSculptureFloat {
+        0%, 100% {
+          transform: perspective(1200px) rotateX(0deg) rotateY(0deg) rotateZ(0deg);
+        }
+        25% {
+          transform: perspective(1200px) rotateX(3deg) rotateY(3.5deg) rotateZ(0.8deg);
+        }
+        50% {
+          transform: perspective(1200px) rotateX(0deg) rotateY(-3.5deg) rotateZ(-0.8deg);
+        }
+        75% {
+          transform: perspective(1200px) rotateX(-3deg) rotateY(2deg) rotateZ(0.5deg);
+        }
+      }
+      .hero-sculpture-3d {
+        animation: heroSculptureFloat 12s ease-in-out infinite;
+        transform-style: preserve-3d;
+        will-change: transform;
+      }
       .glowing-bg-circle {
         animation: slowGlow 8s infinite ease-in-out;
       }
@@ -185,10 +299,14 @@ export default function Landing() {
         overflow: hidden;
         white-space: nowrap;
         display: flex;
+        align-items: center;
         background: rgba(255, 103, 31, 0.05);
         border-top: 1px solid rgba(255, 103, 31, 0.12);
         border-bottom: 1px solid rgba(255, 103, 31, 0.12);
         padding: 14px 0;
+        height: 48px;
+        box-sizing: border-box;
+        contain: layout;
       }
       .ticker-track {
         display: flex;
@@ -224,15 +342,55 @@ export default function Landing() {
 
   return (
     <div style={{ position: 'relative', background: 'var(--bg-page)', overflowX: 'hidden' }}>
+      {/* Interactive Floating Quick Scroll-to-Top Indicator */}
+      <AnimatePresence>
+        {showScrollTop && (
+          <motion.button
+            initial={{ opacity: 0, y: 24, scale: 0.85 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.85 }}
+            transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            whileHover={{ scale: 1.08, y: -2, boxShadow: '0 14px 30px rgba(255, 103, 31, 0.35)' }}
+            whileTap={{ scale: 0.95 }}
+            aria-label="Scroll to top"
+            style={{
+              position: 'fixed',
+              bottom: isMobile ? 84 : 94,
+              right: isMobile ? 16 : 28,
+              zIndex: 999,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '10px 18px',
+              borderRadius: 999,
+              background: 'rgba(10, 29, 83, 0.88)',
+              color: '#ffffff',
+              border: '1.5px solid rgba(255, 103, 31, 0.45)',
+              backdropFilter: 'blur(16px)',
+              WebkitBackdropFilter: 'blur(16px)',
+              boxShadow: '0 10px 30px rgba(10, 29, 83, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.25)',
+              cursor: 'pointer',
+              fontSize: 12.5,
+              fontWeight: 800,
+              letterSpacing: '0.4px',
+              textTransform: 'uppercase'
+            }}
+          >
+            <span style={{ fontSize: 14 }}>↑</span>
+            <span>Top</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
       
       {/* 1. HERO SECTION (With dynamic anti-gravity particles field) */}
-      <Hero videoRef={heroVideoRef} isMobile={isMobile} authState={authState} />
+      <Hero videoRef={heroVideoRef} isMobile={isMobile} isTablet={isTablet} authState={authState} />
 
       {/* 2. TICKER RIBBON */}
       <LiveAnnouncementTicker isMobile={isMobile} upcomingCount={upcomingProducts.length} offersCount={offersCount} />
 
       {/* 2.5 PRODUCT IMAGE SHOWCASE (Pure Product Images 3D Rotating Gallery) */}
-      <ProductImageShowcase isMobile={isMobile} authState={authState} />
+      <ProductImageShowcase isMobile={isMobile} authState={authState} productsList={allProducts} />
 
       {/* 3. UPCOMING PRODUCTS SECTION (With 3D Tilt Cards & layout filtering) */}
       <UpcomingProductsSection
@@ -271,7 +429,7 @@ export default function Landing() {
         
         return (
           <div style={{
-            position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', background: 'rgba(10, 20, 45, 0.6)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isMobile ? 10 : 16
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, width: '100%', height: '100%', background: 'rgba(10, 20, 45, 0.6)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isMobile ? 10 : 16
           }} onClick={() => setSelectedProduct(null)}>
             <div style={{
               background: '#fff',
@@ -293,12 +451,12 @@ export default function Landing() {
                   onClick={() => setSelectedProduct(null)}
                   style={{
                     background: 'rgba(255, 255, 255, 0.95)',
-                    border: '1px solid #cbd5e1',
+                    border: '1.5px solid #94a3b8',
                     borderRadius: '50%',
                     width: 34,
                     height: 34,
                     fontSize: 22,
-                    color: '#94a3b8',
+                    color: '#1e293b',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
@@ -316,11 +474,11 @@ export default function Landing() {
                 {/* Banner / Main Image */}
                 <div style={{ width: '100%', height: isMobile ? 180 : 220, borderRadius: 20, marginBottom: 20, background: 'linear-gradient(180deg, #ffffff 0%, #f8f6f0 100%)', border: '1px solid #ebd2aa', position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   {meta.banner_url ? (
-                    <img src={meta.banner_url} alt="banner" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <img src={meta.banner_url} alt="banner" width="400" height="220" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   ) : selectedProduct.image_url ? (
-                    <img src={selectedProduct.image_url} alt={selectedProduct.name} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 12, boxSizing: 'border-box' }} />
+                    <img src={selectedProduct.image_url} alt={selectedProduct.name} width="400" height="220" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 12, boxSizing: 'border-box' }} />
                   ) : (
-                    <div style={{ width: 100, height: 100, borderRadius: '50%', background: '#e2e8f0', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 30 }}>
+                    <div style={{ width: 100, height: 100, borderRadius: '50%', background: '#e2e8f0', color: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 30 }}>
                       {(selectedProduct.name || '?').slice(0, 1).toUpperCase()}
                     </div>
                   )}
@@ -333,7 +491,11 @@ export default function Landing() {
                       <img
                         key={idx}
                         src={img}
-                        alt="gallery"
+                        alt="gallery thumbnail"
+                        width="60"
+                        height="45"
+                        loading="lazy"
+                        decoding="async"
                         style={{ width: 60, height: 45, objectFit: 'cover', borderRadius: 8, border: '1px solid #ebd2aa', cursor: 'pointer' }}
                       />
                     ))}
@@ -341,20 +503,20 @@ export default function Landing() {
                 )}
 
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
-                  <span style={{ background: '#f1f5f9', color: '#475569', fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 6 }}>{brand}</span>
-                  <span style={{ fontSize: 10, color: '#cbd5e1' }}>•</span>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'capitalize' }}>{selectedProduct.category}</span>
+                  <span style={{ background: '#f1f5f9', color: '#334155', fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 6 }}>{brand}</span>
+                  <span style={{ fontSize: 10, color: '#94a3b8' }}>•</span>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'capitalize' }}>{selectedProduct.category}</span>
                 </div>
 
                 <h2 style={{ margin: 0, fontSize: isMobile ? 20 : 22, fontWeight: 800, color: '#0f172a', lineHeight: 1.3 }}>{selectedProduct.name}</h2>
                 
-                <div style={{ fontSize: 13, color: '#64748b', lineHeight: 1.6, margin: '12px 0 16px' }}>
+                <div style={{ fontSize: 13, color: '#334155', lineHeight: 1.6, margin: '12px 0 16px' }}>
                   {meta.description || 'Preview features and launch date details.'}
                 </div>
 
                 {meta.features && meta.features.length > 0 && (
                   <div style={{ borderTop: '1px solid #ebd2aa', paddingTop: 10, marginBottom: 14 }}>
-                    <h4 style={{ margin: '0 0 6px 0', fontSize: 11, fontWeight: 800, color: '#d66022', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Key Highlights</h4>
+                    <h3 style={{ margin: '0 0 6px 0', fontSize: 11, fontWeight: 800, color: '#9a3412', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Key Highlights</h3>
                     <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: '#334155', display: 'grid', gap: 3 }}>
                       {meta.features.map((f, i) => (
                         <li key={i} style={{ lineHeight: 1.4 }}>{f}</li>
@@ -365,11 +527,11 @@ export default function Landing() {
 
                 {meta.specifications && Object.keys(meta.specifications).length > 0 && (
                   <div style={{ borderTop: '1px solid #ebd2aa', paddingTop: 10, marginBottom: 14 }}>
-                    <h4 style={{ margin: '0 0 6px 0', fontSize: 11, fontWeight: 800, color: '#d66022', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Specifications</h4>
+                    <h3 style={{ margin: '0 0 6px 0', fontSize: 11, fontWeight: 800, color: '#9a3412', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Specifications</h3>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, background: '#fdfbf7', padding: 10, borderRadius: 10, border: '1px solid #ebd2aa' }}>
                       {Object.entries(meta.specifications).map(([k, v]) => (
                         <div key={k} style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #f5ebd6', paddingBottom: 2, fontSize: 11 }}>
-                          <span style={{ color: '#64748b' }}>{k}</span>
+                          <span style={{ color: '#475569' }}>{k}</span>
                           <span style={{ fontWeight: 700, color: '#1e293b' }}>{v}</span>
                         </div>
                       ))}
@@ -411,12 +573,19 @@ export default function Landing() {
           </div>
         )
       })()}
+
+      {/* Official AI Assistant Chatbot with Guest OTP and Authenticated access (Deferred for instantaneous LCP) */}
+      {loadChatbot && (
+        <Suspense fallback={null}>
+          <AshirwadChatbot user={currentUser} canOrder={Boolean(currentUser)} />
+        </Suspense>
+      )}
     </div>
   )
 }
 
 const TiltCard = React.forwardRef(({ children, className, style, ...props }, ref) => {
-  const [coords, setCoords] = useState({ rX: 0, rY: 0, s: 1, glowX: 50, glowY: 50 });
+  const [coords, setCoords] = useState({ rX: 0, rY: 0, glowX: 50, glowY: 50 });
   const handleMouseMove = (e) => {
     const card = e.currentTarget;
     const rect = card.getBoundingClientRect();
@@ -424,14 +593,14 @@ const TiltCard = React.forwardRef(({ children, className, style, ...props }, ref
     const y = e.clientY - rect.top;
     const xc = rect.width / 2;
     const yc = rect.height / 2;
-    const rX = ((yc - y) / yc) * 12; 
-    const rY = ((x - xc) / xc) * 12;
+    const rX = ((yc - y) / yc) * 8; 
+    const rY = ((x - xc) / xc) * 8;
     const glowX = (x / rect.width) * 100;
     const glowY = (y / rect.height) * 100;
-    setCoords({ rX, rY, s: 1.03, glowX, glowY });
+    setCoords({ rX, rY, glowX, glowY });
   };
   const handleMouseLeave = () => {
-    setCoords({ rX: 0, rY: 0, s: 1, glowX: 50, glowY: 50 });
+    setCoords({ rX: 0, rY: 0, glowX: 50, glowY: 50 });
   };
 
   return (
@@ -440,10 +609,11 @@ const TiltCard = React.forwardRef(({ children, className, style, ...props }, ref
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
       style={{
-        ...style,
-        transform: `perspective(1000px) rotateX(${coords.rX}deg) rotateY(${coords.rY}deg) scale(${coords.s})`,
-        transition: 'transform 0.1s ease-out, box-shadow 0.15s ease-out',
-        position: 'relative'
+        position: 'relative',
+        contain: 'layout paint',
+        transform: `perspective(1000px) rotateX(${coords.rX}deg) rotateY(${coords.rY}deg)`,
+        transition: 'transform 0.15s ease-out, box-shadow 0.15s ease-out',
+        ...style
       }}
       className={className}
       {...props}
@@ -462,50 +632,9 @@ const TiltCard = React.forwardRef(({ children, className, style, ...props }, ref
 });
 TiltCard.displayName = 'TiltCard';
 
-function Hero({ videoRef, isMobile, authState }) {
+function Hero({ videoRef, isMobile, isTablet, authState }) {
   const { authorizedTitle } = useBranding()
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
-  const [time, setTime] = useState(0);
-
-  useEffect(() => {
-    let frameId;
-    const tick = () => {
-      setTime(prev => prev + 0.015);
-      frameId = requestAnimationFrame(tick);
-    };
-    frameId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frameId);
-  }, []);
-
-  useEffect(() => {
-    const el = videoRef?.current;
-    if (el) {
-      el.muted = true;
-      el.defaultMuted = true;
-      el.setAttribute('playsinline', 'true');
-      el.setAttribute('webkit-playsinline', 'true');
-      el.setAttribute('x5-playsinline', 'true');
-      
-      const tryPlay = () => {
-        if (el && el.paused) {
-          el.muted = true;
-          el.play().catch(() => {});
-        }
-      };
-
-      tryPlay();
-
-      window.addEventListener('touchstart', tryPlay, { passive: true });
-      window.addEventListener('click', tryPlay, { passive: true });
-      window.addEventListener('scroll', tryPlay, { passive: true });
-
-      return () => {
-        window.removeEventListener('touchstart', tryPlay);
-        window.removeEventListener('click', tryPlay);
-        window.removeEventListener('scroll', tryPlay);
-      };
-    }
-  }, [videoRef]);
 
   const handleHeroMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -518,32 +647,19 @@ function Hero({ videoRef, isMobile, authState }) {
     setMousePos({ x: 0, y: 0 });
   };
 
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: {
-      opacity: 1,
-      transition: { staggerChildren: 0.12, delayChildren: 0.1 }
-    }
-  }
-
-  const childVariants = {
-    hidden: { opacity: 0, y: 35 },
-    visible: { opacity: 1, y: 0, transition: { duration: 0.8, ease: [0.16, 1, 0.3, 1] } }
-  }
-
   return (
     <section 
       onMouseMove={handleHeroMouseMove}
       onMouseLeave={handleHeroMouseLeave}
       style={{
         position: 'relative',
-        padding: isMobile ? '70px 16px' : '120px 24px',
+        padding: isMobile ? '96px 16px 36px' : isTablet ? '104px 20px 44px' : '120px 24px 60px',
         background: 'var(--brand-gradient-night)',
         color: 'var(--brand-white)',
         overflow: 'hidden',
         display: 'flex',
         alignItems: 'center',
-        minHeight: '85vh'
+        minHeight: isMobile ? 'auto' : '85vh'
       }}
     >
 
@@ -563,92 +679,48 @@ function Hero({ videoRef, isMobile, authState }) {
       <div className="glowing-bg-circle" style={{ position: 'absolute', top: '-10%', left: '-10%', width: '40vw', height: '40vw', borderRadius: '50%', background: 'radial-gradient(circle, rgba(255, 103, 31, 0.25), transparent 70%)', filter: 'blur(35px)', zIndex: 0 }} />
       <div className="glowing-bg-circle" style={{ position: 'absolute', bottom: '-10%', right: '-10%', width: '40vw', height: '40vw', borderRadius: '50%', background: 'radial-gradient(circle, rgba(4, 106, 56, 0.25), transparent 70%)', filter: 'blur(35px)', animationDelay: '2s', zIndex: 0 }} />
 
-      <motion.div 
-        variants={containerVariants}
-        initial="hidden"
-        animate="visible"
-        style={{ maxWidth: 840, margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 36, position: 'relative', zIndex: 1, width: '100%' }}
+      {/* Hero Content Container - Rendered immediately for 0ms Element Render Delay */}
+      <div 
+        style={{ maxWidth: 840, margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: isMobile ? 18 : 32, position: 'relative', zIndex: 1, width: '100%' }}
       >
-        {/* LOGO BLOCK WITH BADGES (World-Class 8D preserve-3d floating sculpture) */}
-        {(() => {
-          const rX = Math.sin(time) * 4.5 + (mousePos.y * -26);
-          const rY = Math.cos(time * 0.8) * 4.5 + (mousePos.x * 26);
-          const rZ = Math.sin(time * 0.4) * 1.5;
+        {/* LOGO BLOCK WITH BADGES (World-Class 8D preserve-3d floating sculpture - Zero render delay for LCP) */}
+        <div 
+          className="hero-sculpture-3d"
+          style={{ 
+            display: 'flex', 
+            flexDirection: 'column', 
+            alignItems: 'center', 
+            gap: isMobile ? 10 : 16,
+            transformStyle: isMobile ? 'flat' : 'preserve-3d',
+            transform: isMobile ? 'none' : `perspective(1200px) rotateX(${mousePos.y * -20}deg) rotateY(${mousePos.x * 20}deg)`,
+            transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
+          }}
+        >
+          {/* Top Badge: Floating medium depth */}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 20px', borderRadius: 999, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', backdropFilter: 'blur(8px)', fontSize: 13, fontWeight: 700, color: '#ffb088', letterSpacing: '0.5px', transform: isMobile ? 'none' : 'translateZ(35px)', transformStyle: isMobile ? 'flat' : 'preserve-3d' }}>
+            Ashirwad Enterprises
+          </div>
 
-          return (
-            <motion.div 
-              variants={childVariants}
-              style={{ 
-                display: 'flex', 
-                flexDirection: 'column', 
-                alignItems: 'center', 
-                gap: 16,
-                transformStyle: 'preserve-3d',
-                transform: `perspective(1200px) rotateX(${rX}deg) rotateY(${rY}deg) rotateZ(${rZ}deg)`,
-                transition: 'transform 0.15s ease-out'
-              }}
-            >
-              {/* Top Badge: Floating medium depth */}
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 20px', borderRadius: 999, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', backdropFilter: 'blur(8px)', fontSize: 13, fontWeight: 700, color: '#ffb088', letterSpacing: '0.5px', transform: 'translateZ(35px)', transformStyle: 'preserve-3d' }}>
-                Ashirwad Enterprises
-              </div>
+          {/* Central Logo Bezel: Dynamic Brand Video Logo across all devices */}
+          {/* Central Logo Bezel: Unified Brand Video Logo across all devices */}
+          <BrandVideoLogo
+            variant="hero"
+            isMobile={isMobile}
+            isTablet={isTablet}
+            ref={videoRef}
+          />
 
-              {/* Central Logo Bezel: Floating highest depth */}
-              <div className="float-anim glow-bezel-frame" style={{ position: 'relative', display: 'inline-block', borderRadius: isMobile ? 26 : 38, padding: isMobile ? 6 : 8, transform: 'translateZ(70px) scale(1.04)', transformStyle: 'preserve-3d' }}>
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  webkit-playsinline="true"
-                  x5-playsinline="true"
-                  disablePictureInPicture
-                  disableRemotePlayback
-                  controls={false}
-                  preload="auto"
-                  onLoadedMetadata={(e) => {
-                    e.currentTarget.muted = true
-                    e.currentTarget.play().catch(() => {})
-                  }}
-                  onLoadedData={(e) => {
-                    e.currentTarget.muted = true
-                    e.currentTarget.play().catch(() => {})
-                  }}
-                  onCanPlay={(e) => {
-                    e.currentTarget.muted = true
-                    e.currentTarget.play().catch(() => {})
-                  }}
-                  aria-label="Ashirwad Enterprises Divine Chariot Rath"
-                  style={{
-                    width: 'clamp(220px, 32vw, 360px)',
-                    aspectRatio: '16 / 10',
-                    height: 'auto',
-                    borderRadius: isMobile ? 20 : 28,
-                    objectFit: 'cover',
-                    display: 'block',
-                    boxShadow: '0 20px 50px rgba(0,0,0,0.35)',
-                    backgroundColor: '#0a1d53'
-                  }}
-                >
-                  <source src="/images/rath_video_logo.mp4" type="video/mp4" />
-                  <source src="/rath_video_logo.mp4" type="video/mp4" />
-                  <source src="/images/RATH%20LOADING%20VIDEO%20.mp4" type="video/mp4" />
-                  <source src="/images/RATH LOADING VIDEO .mp4" type="video/mp4" />
-                </video>
-              </div>
-
-              {/* Bottom Badge: Floating medium depth */}
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 20px', borderRadius: 999, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', backdropFilter: 'blur(8px)', fontSize: 13, fontWeight: 700, color: '#fff', letterSpacing: '0.5px', transform: 'translateZ(35px)', transformStyle: 'preserve-3d' }}>
-                {authorizedTitle}
-              </div>
-            </motion.div>
-          );
-        })()}
+          {/* Bottom Badge: Floating medium depth */}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 20px', borderRadius: 999, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', backdropFilter: 'blur(8px)', fontSize: 13, fontWeight: 700, color: '#fff', letterSpacing: '0.5px', transform: isMobile ? 'none' : 'translateZ(35px)', transformStyle: isMobile ? 'flat' : 'preserve-3d' }}>
+            {authorizedTitle}
+          </div>
+        </div>
 
         {/* CONTENT & LINKS BLOCK */}
         <motion.div 
-          variants={childVariants}
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.15 }}
           style={{ 
             display: 'flex', 
             flexDirection: 'column', 
@@ -658,7 +730,7 @@ function Hero({ videoRef, isMobile, authState }) {
         >
           <motion.h1 style={{ fontSize: isMobile ? '2.2rem' : '3.6rem', lineHeight: 1.15, fontWeight: 900, letterSpacing: '-0.02em', margin: 0 }}>
             Next-Generation <br/>
-            <span style={{ background: 'linear-gradient(135deg, var(--brand-saffron) 0%, var(--brand-amber) 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>B2B Route Logistics</span>
+            <span style={{ color: '#fed7aa', background: 'linear-gradient(135deg, var(--brand-saffron) 0%, var(--brand-amber) 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>B2B Route Logistics</span>
           </motion.h1>
 
           <motion.p style={{ fontSize: isMobile ? 15 : 18, color: 'rgba(255,255,255,0.85)', lineHeight: 1.6, margin: 0, maxWidth: 640 }}>
@@ -666,23 +738,81 @@ function Hero({ videoRef, isMobile, authState }) {
           </motion.p>
 
           <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: 16, width: isMobile ? '100%' : 'auto', justifyContent: 'center', marginTop: 12 }}>
-            <Link to={authState?.link || '/register'} style={{ padding: '16px 36px', borderRadius: 14, fontSize: 16, fontWeight: 800, background: 'linear-gradient(135deg, var(--brand-saffron) 0%, var(--brand-amber) 100%)', color: '#fff', textAlign: 'center', textDecoration: 'none', boxShadow: '0 20px 40px rgba(240, 100, 28, 0.25)', transition: 'all 0.3s' }}>
-              {authState?.label || 'Get Started'}
-            </Link>
-            <a href="#upcoming" style={{ padding: '14px 32px', borderRadius: 14, fontSize: 16, fontWeight: 700, color: '#fff', border: '1px solid rgba(255,255,255,0.3)', background: 'rgba(255,255,255,0.06)', backdropFilter: 'blur(10px)', textAlign: 'center', textDecoration: 'none', transition: 'all 0.3s' }}>
+            {authState?.isLoggedIn ? (
+              <Link 
+                to="/dashboard" 
+                {...getPrefetchProps('/dashboard')}
+                style={{ 
+                  padding: '16px 36px', 
+                  borderRadius: 14, 
+                  fontSize: 16, 
+                  fontWeight: 800, 
+                  background: 'linear-gradient(135deg, var(--brand-saffron) 0%, var(--brand-amber) 100%)', 
+                  color: '#fff', 
+                  textAlign: 'center', 
+                  textDecoration: 'none', 
+                  boxShadow: '0 20px 40px rgba(240, 100, 28, 0.25)', 
+                  transition: 'all 0.3s',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                Go to Dashboard
+              </Link>
+            ) : (
+              <>
+                <Link 
+                  to="/login" 
+                  {...getPrefetchProps('/login')}
+                  style={{ 
+                    padding: '16px 36px', 
+                    borderRadius: 14, 
+                    fontSize: 16, 
+                    fontWeight: 800, 
+                    background: 'linear-gradient(135deg, var(--brand-saffron) 0%, var(--brand-amber) 100%)', 
+                    color: '#fff', 
+                    textAlign: 'center', 
+                    textDecoration: 'none', 
+                    boxShadow: '0 20px 40px rgba(240, 100, 28, 0.25)', 
+                    transition: 'all 0.3s',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  Login
+                </Link>
+                <Link 
+                  to="/register" 
+                  {...getPrefetchProps('/register')}
+                  style={{ 
+                    padding: '14px 32px', 
+                    borderRadius: 14, 
+                    fontSize: 16, 
+                    fontWeight: 700, 
+                    color: '#fff', 
+                    border: '1.5px solid rgba(255,255,255,0.4)', 
+                    background: 'rgba(255,255,255,0.12)', 
+                    backdropFilter: 'blur(10px)', 
+                    textAlign: 'center', 
+                    textDecoration: 'none', 
+                    transition: 'all 0.3s',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  Get Started
+                </Link>
+              </>
+            )}
+            <a href="#upcoming" style={{ padding: '14px 32px', borderRadius: 14, fontSize: 16, fontWeight: 700, color: '#fff', border: '1px solid rgba(255,255,255,0.3)', background: 'rgba(255,255,255,0.06)', backdropFilter: 'blur(10px)', textAlign: 'center', textDecoration: 'none', transition: 'all 0.3s', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
               Browse Upcoming
             </a>
           </div>
-
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 24, justifyContent: 'center' }}>
-            {SECTION_LINKS.map((item) => (
-              <a key={item.hash} href={item.hash} style={{ padding: '8px 16px', borderRadius: 999, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', fontSize: 12, fontWeight: 600, color: '#fff', textDecoration: 'none', transition: 'all 0.2s' }}>
-                {item.label}
-              </a>
-            ))}
-          </div>
         </motion.div>
-      </motion.div>
+      </div>
     </section>
   )
 }
@@ -710,7 +840,20 @@ function LiveAnnouncementTicker({ isMobile, upcomingCount, offersCount }) {
 
 function UpcomingProductsSection({ isMobile, products, onSelectProduct, onNotify }) {
   const [activeCategory, setActiveCategory] = useState('all')
-  if (products.length === 0) return null
+  if (products.length === 0) {
+    return (
+      <section
+        id="upcoming"
+        style={{
+          background: '#fdfbf7',
+          padding: isMobile ? '60px 16px' : '90px 24px',
+          borderBottom: '1px solid #ebd2aa',
+          minHeight: isMobile ? 520 : 580,
+          contain: 'layout'
+        }}
+      />
+    )
+  }
 
   const categories = ['all', ...new Set(products.map(p => p.category?.toLowerCase()).filter(Boolean))]
   const filteredProducts = activeCategory === 'all'
@@ -718,20 +861,38 @@ function UpcomingProductsSection({ isMobile, products, onSelectProduct, onNotify
     : products.filter(p => p.category?.toLowerCase() === activeCategory)
 
   return (
-    <section id="upcoming" style={{ background: '#fdfbf7', padding: isMobile ? '60px 16px' : '90px 24px', borderBottom: '1px solid #ebd2aa' }}>
+    <section id="upcoming" style={{ background: '#fdfbf7', padding: isMobile ? '60px 16px' : '90px 24px', borderBottom: '1px solid #ebd2aa', minHeight: isMobile ? 520 : 580, contain: 'layout' }}>
       <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: 36 }}>
-          <span style={{ display: 'inline-block', padding: '6px 14px', borderRadius: 999, background: '#eff6ff', border: '1px solid #bfdbfe', fontSize: 12, fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase', marginBottom: 12 }}>
+        <motion.div
+          initial={{ opacity: 0, y: 36 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.3 }}
+          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+          style={{ textAlign: 'center', marginBottom: 36 }}
+        >
+          <motion.span
+            initial={{ opacity: 0, scale: 0.85 }}
+            whileInView={{ opacity: 1, scale: 1 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5, delay: 0.1 }}
+            style={{ display: 'inline-block', padding: '6px 14px', borderRadius: 999, background: '#eff6ff', border: '1px solid #bfdbfe', fontSize: 12, fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase', marginBottom: 12 }}
+          >
             Coming Soon
-          </span>
+          </motion.span>
           <h2 style={{ fontSize: isMobile ? '2rem' : '2.5rem', fontWeight: 900, color: '#0f172a', margin: '0 0 12px 0' }}>Upcoming Launches</h2>
-          <p style={{ fontSize: 16, color: '#64748b', maxWidth: 600, margin: '0 auto', lineHeight: 1.6 }}>
+          <p style={{ fontSize: 16, color: '#475569', maxWidth: 600, margin: '0 auto', lineHeight: 1.6 }}>
             Subscribe to notifications for newly scheduled PepsiCo assortments. Click any product card for expectations and dynamic countdowns.
           </p>
-        </div>
+        </motion.div>
 
         {/* Categories Tab Navigation */}
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginBottom: 40, flexWrap: 'wrap' }}>
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.5, delay: 0.18 }}
+          style={{ display: 'flex', justifyContent: 'center', gap: 10, marginBottom: 40, flexWrap: 'wrap' }}
+        >
           {categories.map(cat => (
             <button
               key={cat}
@@ -739,28 +900,32 @@ function UpcomingProductsSection({ isMobile, products, onSelectProduct, onNotify
               style={{
                 padding: '8px 18px',
                 borderRadius: 999,
-                border: '1px solid #ebd2aa',
-                background: activeCategory === cat ? 'linear-gradient(135deg, var(--brand-saffron) 0%, var(--brand-amber) 100%)' : '#fff',
-                color: activeCategory === cat ? '#fff' : '#475569',
+                border: activeCategory === cat ? '1px solid #9a3412' : '1px solid #cbd5e1',
+                background: activeCategory === cat ? 'linear-gradient(135deg, #c2410c 0%, #9a3412 100%)' : '#fff',
+                color: activeCategory === cat ? '#fff' : '#334155',
                 fontSize: 13,
                 fontWeight: 700,
                 cursor: 'pointer',
                 textTransform: 'uppercase',
-                boxShadow: activeCategory === cat ? '0 8px 16px rgba(240,100,28,0.15)' : 'none',
+                boxShadow: activeCategory === cat ? '0 8px 16px rgba(154,52,18,0.2)' : 'none',
                 transition: 'all 0.3s'
               }}
             >
               {cat}
             </button>
           ))}
-        </div>
+        </motion.div>
 
         {/* Animated Products List with 3D Tilt Cards */}
-        <motion.div 
-          layout
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 28 }}
+        <div 
+          style={{ 
+            display: 'grid', 
+            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', 
+            gap: 28,
+            minHeight: isMobile ? 380 : 440
+          }}
         >
-          <AnimatePresence mode="popLayout">
+          <AnimatePresence>
             {filteredProducts.map(p => {
               const meta = parseProductMetadata(p.description)
               const brand = deriveBrand(p.name)
@@ -769,12 +934,10 @@ function UpcomingProductsSection({ isMobile, products, onSelectProduct, onNotify
               return (
                 <TiltCard
                   key={p.id}
-                  layout
-                  initial={{ opacity: 0, y: 40 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, margin: "-50px" }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.3 }}
                   onClick={() => onSelectProduct(p)}
                   style={{
                     background: '#fff',
@@ -799,7 +962,15 @@ function UpcomingProductsSection({ isMobile, products, onSelectProduct, onNotify
 
                   <div style={{ height: 220, background: '#fdfbf7', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
                     {p.image_url ? (
-                      <img src={p.image_url} alt={p.name} style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain', filter: 'drop-shadow(0 10px 10px rgba(15, 23, 42, 0.08))' }} />
+                      <img 
+                        src={p.image_url} 
+                        alt={p.name} 
+                        width="240" 
+                        height="200" 
+                        loading="lazy" 
+                        decoding="async"
+                        style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain', filter: 'drop-shadow(0 10px 10px rgba(15, 23, 42, 0.08))' }} 
+                      />
                     ) : (
                       <span style={{ fontSize: 48 }}>🥤</span>
                     )}
@@ -807,13 +978,13 @@ function UpcomingProductsSection({ isMobile, products, onSelectProduct, onNotify
 
                   <div style={{ padding: 20, display: 'flex', flexDirection: 'column', flex: 1, gap: 10 }}>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <span style={{ background: '#f1f5f9', color: '#475569', fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 6 }}>{brand}</span>
-                      <span style={{ fontSize: 10, color: '#cbd5e1' }}>•</span>
-                      <span style={{ color: '#64748b', fontSize: 11, fontWeight: 600 }}>{p.category}</span>
+                      <span style={{ background: '#f1f5f9', color: '#334155', fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 6 }}>{brand}</span>
+                      <span style={{ fontSize: 10, color: '#94a3b8' }}>•</span>
+                      <span style={{ color: '#475569', fontSize: 11, fontWeight: 600 }}>{p.category}</span>
                     </div>
 
                     <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: 0 }}>{p.name}</h3>
-                    <p style={{ fontSize: 13, color: '#64748b', margin: 0, lineHeight: 1.5, flex: 1 }}>
+                    <p style={{ fontSize: 13, color: '#475569', margin: 0, lineHeight: 1.5, flex: 1 }}>
                       {meta.description && meta.description.length > 70 ? `${meta.description.slice(0, 67)}…` : meta.description || 'Preview details, gallery and features.'}
                     </p>
 
@@ -832,7 +1003,7 @@ function UpcomingProductsSection({ isMobile, products, onSelectProduct, onNotify
                           borderRadius: 12,
                           border: 'none',
                           background: '#f1f5f9',
-                          color: '#94a3b8',
+                          color: '#1e293b',
                           fontSize: 12,
                           fontWeight: 800,
                           cursor: 'not-allowed'
@@ -867,7 +1038,7 @@ function UpcomingProductsSection({ isMobile, products, onSelectProduct, onNotify
               )
             })}
           </AnimatePresence>
-        </motion.div>
+        </div>
       </div>
     </section>
   )
@@ -886,18 +1057,15 @@ function StatsShowcase({ isMobile }) {
     let isMounted = true
     const fetchStats = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/public/stats`)
-        if (res.ok) {
-          const data = await res.json()
-          if (isMounted && data && data.success) {
-            setStatsData({
-              retailers: data.retailersDisplay || (data.retailersCount ? `${data.retailersCount}+` : '17+'),
-              routes: data.routesDisplay || (data.activeRoutesCount ? `${data.activeRoutesCount}+` : '20+'),
-              accuracy: data.accuracyDisplay || data.deliveryAccuracy || '100%',
-              support: data.coverageDisplay || '24/7',
-              loading: false
-            })
-          }
+        const data = await fetchPublicStats()
+        if (isMounted && data && data.success) {
+          setStatsData({
+            retailers: data.retailersDisplay || (data.retailersCount ? `${data.retailersCount}+` : '17+'),
+            routes: data.routesDisplay || (data.activeRoutesCount ? `${data.activeRoutesCount}+` : '20+'),
+            accuracy: data.accuracyDisplay || data.deliveryAccuracy || '100%',
+            support: data.coverageDisplay || '24/7',
+            loading: false
+          })
         }
       } catch (err) {
         console.error('Error fetching live operational statistics from DB:', err)
@@ -908,37 +1076,47 @@ function StatsShowcase({ isMobile }) {
   }, [])
 
   const stats = [
-    { value: statsData.retailers, label: 'Retailers Served', icon: '🏪', color: '#f0641c' },
-    { value: statsData.routes, label: 'Active Routes', icon: '🛣️', color: '#10b981' },
-    { value: statsData.accuracy, label: 'Delivery Accuracy', icon: '🎯', color: '#3b82f6' },
-    { value: statsData.support, label: 'Support Coverage', icon: '⚡', color: '#f59e0b' }
+    { value: statsData.retailers, label: 'Retailers Served', icon: '🏪', color: '#c2410c' },
+    { value: statsData.routes, label: 'Active Routes', icon: '🛣️', color: '#047857' },
+    { value: statsData.accuracy, label: 'Delivery Accuracy', icon: '🎯', color: '#1d4ed8' },
+    { value: statsData.support, label: 'Support Coverage', icon: '⚡', color: '#b45309' }
   ]
 
   return (
-    <section style={{ background: '#ffffff', padding: '70px 16px', borderBottom: '1px solid #ebd2aa' }}>
+    <section style={{ background: '#ffffff', padding: isMobile ? '50px 16px' : '75px 20px', borderBottom: '1px solid #ebd2aa', position: 'relative', overflow: 'hidden', minHeight: isMobile ? 420 : 220, contain: 'layout' }}>
       <div style={{ maxWidth: 1200, margin: '0 auto' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 24 }}>
           {stats.map((s, i) => (
             <TiltCard
               key={i}
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0 }}
+              whileInView={{ opacity: 1 }}
               viewport={{ once: true }}
-              transition={{ duration: 0.6, delay: i * 0.08 }}
+              whileHover={{ y: -6, boxShadow: `0 18px 40px ${s.color}25` }}
+              transition={{ duration: 0.5, delay: i * 0.08 }}
               style={{
-                padding: '28px 24px',
+                padding: '30px 24px',
                 borderRadius: 24,
-                background: '#fdfbf7',
-                border: '1px solid #ebd2aa',
-                boxShadow: '0 4px 12px rgba(57, 44, 27, 0.02)',
-                textAlign: 'center'
+                background: 'linear-gradient(145deg, #ffffff 0%, #fdfbf7 100%)',
+                border: '1.5px solid #ebd2aa',
+                boxShadow: '0 8px 24px rgba(57, 44, 27, 0.04)',
+                textAlign: 'center',
+                position: 'relative',
+                overflow: 'hidden',
+                minHeight: 180
               }}
             >
-              <div style={{ width: 50, height: 50, borderRadius: 14, background: `${s.color}10`, color: s.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, margin: '0 auto 16px' }}>
+              {/* Top Accent Color Bar */}
+              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3.5, background: s.color }} />
+              <div style={{ width: 54, height: 54, borderRadius: 16, background: `${s.color}14`, color: s.color, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, margin: '0 auto 16px', boxShadow: `0 8px 18px ${s.color}20` }}>
                 {s.icon}
               </div>
-              <div style={{ fontSize: 34, fontWeight: 900, color: '#0f172a', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>{s.value}</div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.4px' }}>{s.label}</div>
+              <div
+                style={{ fontSize: 36, fontWeight: 900, color: '#0f172a', margin: '0 0 6px 0', letterSpacing: '-0.02em' }}
+              >
+                {s.value}
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.6px' }}>{s.label}</div>
             </TiltCard>
           ))}
         </div>
@@ -948,6 +1126,10 @@ function StatsShowcase({ isMobile }) {
 }
 
 function RouteIntelligenceSection({ isMobile }) {
+  const { scrollYProgress } = useScroll()
+  const orbY1 = useTransform(scrollYProgress, [0.35, 0.65], [-35, 45])
+  const orbY2 = useTransform(scrollYProgress, [0.35, 0.65], [35, -45])
+
   return (
     <section id="route-intelligence" style={{
       background: 'linear-gradient(180deg, #f8fafc 0%, #eff6ff 50%, #f8fafc 100%)',
@@ -957,36 +1139,59 @@ function RouteIntelligenceSection({ isMobile }) {
       overflow: 'hidden',
       borderBottom: '1px solid rgba(10, 29, 83, 0.08)'
     }}>
-      <div className="glowing-bg-circle" style={{ position: 'absolute', top: '10%', right: '10%', width: '400px', height: '400px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(255, 103, 31, 0.08), transparent 70%)', filter: 'blur(45px)' }} />
-      <div className="glowing-bg-circle" style={{ position: 'absolute', bottom: '10%', left: '5%', width: '350px', height: '350px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(0, 75, 147, 0.08), transparent 70%)', filter: 'blur(45px)' }} />
+      <motion.div style={{ y: orbY1, position: 'absolute', top: '10%', right: '10%', width: '400px', height: '400px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(255, 103, 31, 0.12), transparent 70%)', filter: 'blur(45px)', pointerEvents: 'none' }} />
+      <motion.div style={{ y: orbY2, position: 'absolute', bottom: '10%', left: '5%', width: '350px', height: '350px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(0, 75, 147, 0.12), transparent 70%)', filter: 'blur(45px)', pointerEvents: 'none' }} />
       
       <div style={{ maxWidth: 1240, margin: '0 auto', position: 'relative', zIndex: 1 }}>
         <motion.div 
-          initial={{ opacity: 0, y: 30 }} 
+          initial={{ opacity: 0, y: 35 }} 
           whileInView={{ opacity: 1, y: 0 }} 
-          viewport={{ once: true }} 
-          transition={{ duration: 0.6 }}
+          viewport={{ once: true, amount: 0.25 }} 
+          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
           style={{ textAlign: 'center', maxWidth: 840, margin: '0 auto 40px auto' }}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 14px', borderRadius: 999, background: 'rgba(255, 103, 31, 0.1)', border: '1px solid rgba(255, 103, 31, 0.25)', fontSize: 12, fontWeight: 800, color: '#ea580c', textTransform: 'uppercase', marginBottom: 16 }}>
+          <motion.span
+            initial={{ opacity: 0, scale: 0.88 }}
+            whileInView={{ opacity: 1, scale: 1 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5, delay: 0.1 }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 14px', borderRadius: 999, background: 'rgba(154, 52, 18, 0.08)', border: '1px solid rgba(154, 52, 18, 0.22)', fontSize: 12, fontWeight: 800, color: '#9a3412', textTransform: 'uppercase', marginBottom: 16 }}
+          >
             <span>🗺️</span> Bihar Operations Map
-          </span>
+          </motion.span>
           <h2 style={{ fontSize: isMobile ? '2.1rem' : '3rem', fontWeight: 900, color: '#0f172a', margin: '0 0 16px 0', lineHeight: 1.15, letterSpacing: '-0.02em' }}>
             Real-Time Pipeline Intelligence
           </h2>
-          <p style={{ fontSize: isMobile ? 15 : 17, color: '#475569', lineHeight: 1.7, margin: '0 auto' }}>
+          <p style={{ fontSize: isMobile ? 15 : 17, color: '#334155', lineHeight: 1.7, margin: '0 auto' }}>
             Statewide distribution coverage across all 38 districts of Bihar. Operating from our Patna Central Logistics Command Hub with live satellite corridor telemetries, scheduled wholesale dispatches, and geofenced attendance verification.
           </p>
         </motion.div>
 
         {/* Authentic Interactive Bihar Operations Command Center */}
         <motion.div
-          initial={{ opacity: 0, y: 35 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.7, delay: 0.1 }}
+          initial={{ opacity: 0, y: 40, scale: 0.98 }}
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.75, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
         >
-          <BiharOperationsMap isMobile={isMobile} />
+          <Suspense fallback={
+            <div style={{
+              minHeight: isMobile ? 320 : 480,
+              background: 'linear-gradient(135deg, rgba(255,255,255,0.8) 0%, rgba(248,250,252,0.9) 100%)',
+              borderRadius: 24,
+              border: '1.5px solid rgba(10, 29, 83, 0.08)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#64748b',
+              fontWeight: 600,
+              fontSize: 14
+            }}>
+              Loading Operations Telemetry...
+            </div>
+          }>
+            <BiharOperationsMap isMobile={isMobile} />
+          </Suspense>
         </motion.div>
       </div>
     </section>
@@ -998,12 +1203,12 @@ function ServicesSection({ isMobile }) {
     {
       icon: '⚡',
       title: 'Smart Order Placement',
-      description: 'curated assortments launched directly by B2B administrators to partner and retailer client dashboards.'
+      description: 'Curated assortments launched directly by B2B administrators to partner and retailer client dashboards.'
     },
     {
       icon: '🚛',
       title: 'Fulfilment Intelligence',
-      description: 'Attendance validated delivery partners, live otp confirmation, and route mapping safeguards shipments.'
+      description: 'Attendance validated delivery partners, live OTP confirmation, and route mapping safeguards shipments.'
     },
     {
       icon: '📊',
@@ -1015,32 +1220,45 @@ function ServicesSection({ isMobile }) {
   return (
     <section id="services" style={{ background: '#ffffff', scrollMarginTop: 90, padding: isMobile ? '60px 16px' : '90px 24px', borderBottom: '1px solid #ebd2aa' }}>
       <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: 48 }}>
-          <span style={{ display: 'inline-block', padding: '5px 12px', borderRadius: 999, background: 'rgba(4, 106, 56, 0.08)', border: '1px solid rgba(4, 106, 56, 0.15)', fontSize: 11, fontWeight: 800, color: '#046a38', textTransform: 'uppercase', marginBottom: 12 }}>
+        <motion.div
+          initial={{ opacity: 0, y: 35 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.3 }}
+          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+          style={{ textAlign: 'center', marginBottom: 48 }}
+        >
+          <motion.span
+            initial={{ opacity: 0, scale: 0.88 }}
+            whileInView={{ opacity: 1, scale: 1 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5, delay: 0.1 }}
+            style={{ display: 'inline-block', padding: '5px 12px', borderRadius: 999, background: 'rgba(4, 106, 56, 0.08)', border: '1px solid rgba(4, 106, 56, 0.25)', fontSize: 11, fontWeight: 800, color: '#046a38', textTransform: 'uppercase', marginBottom: 12 }}
+          >
             Capabilities
-          </span>
+          </motion.span>
           <h2 style={{ fontSize: isMobile ? '2rem' : '2.5rem', fontWeight: 900, color: '#0f172a', margin: '0 0 12px 0' }}>B2B Logistics Services</h2>
-          <p style={{ fontSize: 15, color: '#64748b', maxWidth: 580, margin: '0 auto' }}>
+          <p style={{ fontSize: 15, color: '#334155', maxWidth: 580, margin: '0 auto' }}>
             Centralized operations engine built to handle large scale beverage and snack distributions.
           </p>
-        </div>
+        </motion.div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 24 }}>
           {services.map((s, idx) => (
             <TiltCard 
               key={idx} 
               className="premium-glass-card"
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.6, delay: idx * 0.1 }}
+              initial={{ opacity: 0, y: 40, scale: 0.95 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              viewport={{ once: true, amount: 0.2 }}
+              whileHover={{ y: -8, boxShadow: '0 24px 50px rgba(10, 29, 83, 0.09)' }}
+              transition={{ duration: 0.65, delay: idx * 0.12, ease: [0.16, 1, 0.3, 1] }}
               style={{ padding: '32px 28px', borderRadius: 24, display: 'flex', flexDirection: 'column', gap: 16 }}
             >
-              <div style={{ width: 56, height: 56, borderRadius: 16, background: 'linear-gradient(135deg, rgba(255,103,31,0.08) 0%, rgba(4,106,56,0.08) 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, color: '#f0641c', border: '1px solid rgba(255,103,31,0.15)' }}>
+              <div style={{ width: 56, height: 56, borderRadius: 16, background: 'linear-gradient(135deg, rgba(154,52,18,0.08) 0%, rgba(4,106,56,0.08) 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, color: '#9a3412', border: '1px solid rgba(154,52,18,0.2)' }}>
                 {s.icon}
               </div>
               <h3 style={{ fontSize: 19, fontWeight: 800, color: '#0f172a', margin: 0 }}>{s.title}</h3>
-              <p style={{ fontSize: 14, color: '#64748b', margin: 0, lineHeight: 1.7 }}>{s.description}</p>
+              <p style={{ fontSize: 14, color: '#334155', margin: 0, lineHeight: 1.7 }}>{s.description}</p>
             </TiltCard>
           ))}
         </div>
@@ -1055,21 +1273,21 @@ function AboutSection({ isMobile }) {
     <section id="about" style={{ background: '#fdfbf7', scrollMarginTop: 90, padding: isMobile ? '60px 16px' : '90px 24px', borderBottom: '1px solid #ebd2aa' }}>
       <div style={{ maxWidth: 1200, margin: '0 auto', display: 'grid', gap: isMobile ? 32 : 56, gridTemplateColumns: isMobile ? '1fr' : '1.1fr 0.9fr', alignItems: 'center' }}>
         <motion.div 
-          initial={{ opacity: 0, y: 30 }} 
-          whileInView={{ opacity: 1, y: 0 }} 
-          viewport={{ once: true }} 
-          transition={{ duration: 0.6 }}
+          initial={{ opacity: 0, x: isMobile ? 0 : -35, y: isMobile ? 25 : 0 }} 
+          whileInView={{ opacity: 1, x: 0, y: 0 }} 
+          viewport={{ once: true, amount: 0.3 }} 
+          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
         >
-          <span style={{ display: 'inline-block', padding: '5px 12px', borderRadius: 999, background: 'rgba(240, 100, 28, 0.08)', border: '1px solid rgba(240, 100, 28, 0.15)', fontSize: 11, fontWeight: 800, color: '#f0641c', textTransform: 'uppercase', marginBottom: 16 }}>
+          <span style={{ display: 'inline-block', padding: '5px 12px', borderRadius: 999, background: '#ffedd5', border: '1px solid #fed7aa', fontSize: 11, fontWeight: 800, color: '#7c2d12', textTransform: 'uppercase', marginBottom: 16 }}>
             Our Heritage
           </span>
           <h2 style={{ fontSize: isMobile ? '2rem' : '2.6rem', fontWeight: 900, color: '#0f172a', margin: '0 0 20px 0', lineHeight: 1.2 }}>
             Ashirwad Enterprises
           </h2>
-          <p style={{ fontSize: 16, color: '#475569', lineHeight: 1.8, marginBottom: 18 }}>
+          <p style={{ fontSize: 16, color: '#334155', lineHeight: 1.8, marginBottom: 18 }}>
             For over two decades, Ashirwad Enterprises has stood as a hallmark of last-mile excellence and supply dependability. As an authorized {distributorTitle.toLowerCase()}, we combine decades-long community partnerships with advanced digital systems to streamline ordering and logistics.
           </p>
-          <p style={{ fontSize: 15, color: '#475569', lineHeight: 1.8, marginBottom: 28 }}>
+          <p style={{ fontSize: 15, color: '#334155', lineHeight: 1.8, marginBottom: 28 }}>
             We support localized retail hubs, quick fulfillment turnarounds, and complete visibility across every billing and stock assignment.
           </p>
 
@@ -1079,7 +1297,7 @@ function AboutSection({ isMobile }) {
           </div>
         </motion.div>
 
-        <motion.div initial={{ opacity: 0, y: 30 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.6, delay: 0.1 }} style={{ display: 'grid', gap: 16 }}>
+        <div style={{ display: 'grid', gap: 16 }}>
           {[
             { title: 'Predictable Logistics', desc: 'Real-time route assignments and attendance checks ensure delivery schedules are consistently met.', icon: '🚚' },
             { title: 'Transparent Invoicing', desc: 'Consolidated B2B ledger, automated slab discount application, and GST billing compatibility.', icon: '🧾' },
@@ -1087,16 +1305,21 @@ function AboutSection({ isMobile }) {
           ].map((item, idx) => (
             <TiltCard 
               key={idx} 
+              initial={{ opacity: 0, x: isMobile ? 0 : 35, y: isMobile ? 25 : 0 }}
+              whileInView={{ opacity: 1, x: 0, y: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.65, delay: idx * 0.12, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{ y: -4, boxShadow: '0 14px 30px rgba(10, 29, 83, 0.08)' }}
               style={{ display: 'flex', gap: 16, padding: '20px', borderRadius: 18, background: '#fff', border: '1px solid #ebd2aa', boxShadow: '0 4px 12px rgba(57, 44, 27, 0.01)' }}
             >
               <span style={{ fontSize: 24, padding: '8px', borderRadius: 10, background: '#fdfbf7', border: '1px solid #f5ebd6', alignSelf: 'flex-start' }}>{item.icon}</span>
               <div>
-                <h4 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>{item.title}</h4>
-                <p style={{ fontSize: 13, color: '#64748b', margin: 0, lineHeight: 1.6 }}>{item.desc}</p>
+                <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>{item.title}</h3>
+                <p style={{ fontSize: 13, color: '#334155', margin: 0, lineHeight: 1.6 }}>{item.desc}</p>
               </div>
             </TiltCard>
           ))}
-        </motion.div>
+        </div>
       </div>
     </section>
   )
@@ -1112,18 +1335,35 @@ function WhyChooseSection({ isMobile }) {
   return (
     <section id="why" style={{ background: '#fdfbf7', scrollMarginTop: 90, padding: isMobile ? '60px 16px' : '90px 24px', borderBottom: '1px solid #ebd2aa' }}>
       <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: 48 }}>
+        <motion.div 
+          initial={{ opacity: 0, y: 25 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.3 }}
+          transition={{ duration: 0.6 }}
+          style={{ textAlign: 'center', marginBottom: 48 }}
+        >
+          <span style={{ display: 'inline-block', padding: '5px 12px', borderRadius: 999, background: '#ffedd5', border: '1px solid #fed7aa', fontSize: 11, fontWeight: 800, color: '#7c2d12', textTransform: 'uppercase', marginBottom: 12 }}>
+            Confidence & Trust
+          </span>
           <h2 style={{ fontSize: isMobile ? '2rem' : '2.5rem', fontWeight: 900, color: '#0f172a', margin: '0' }}>Why B2B Retailers Trust Us</h2>
-        </div>
+        </motion.div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 24 }}>
           {points.map((p, idx) => (
             <TiltCard 
               key={idx}
-              style={{ padding: '24px', borderRadius: 20, background: '#fff', border: '1px solid #ebd2aa', boxShadow: '0 4px 12px rgba(57, 44, 27, 0.01)' }}
+              initial={{ opacity: 0, y: 35, scale: 0.96 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.6, delay: idx * 0.12, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{ y: -6, boxShadow: '0 16px 36px rgba(10, 29, 83, 0.09)' }}
+              style={{ padding: '28px 24px', borderRadius: 20, background: '#fff', border: '1px solid #ebd2aa', boxShadow: '0 4px 12px rgba(57, 44, 27, 0.01)' }}
             >
-              <h4 style={{ fontSize: 17, fontWeight: 800, color: '#0f172a', margin: '0 0 10px 0' }}>{p.title}</h4>
-              <p style={{ fontSize: 14, color: '#64748b', margin: 0, lineHeight: 1.6 }}>{p.desc}</p>
+              <div style={{ width: 44, height: 44, borderRadius: 12, background: 'linear-gradient(135deg, rgba(154,52,18,0.1) 0%, rgba(180,83,9,0.1) 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, color: '#9a3412', fontWeight: 800, marginBottom: 16 }}>
+                0{idx + 1}
+              </div>
+              <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: '0 0 10px 0' }}>{p.title}</h3>
+              <p style={{ fontSize: 14, color: '#334155', margin: 0, lineHeight: 1.6 }}>{p.desc}</p>
             </TiltCard>
           ))}
         </div>
@@ -1142,23 +1382,43 @@ function BrandStorySection({ isMobile }) {
       overflow: 'hidden',
       borderBottom: '1px solid rgba(10, 29, 83, 0.08)'
     }}>
-      <div className="glowing-bg-circle" style={{ position: 'absolute', top: '20%', left: '10%', width: '300px', height: '300px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(255, 103, 31, 0.08), transparent 70%)', filter: 'blur(30px)' }} />
-      <div className="glowing-bg-circle" style={{ position: 'absolute', bottom: '10%', right: '10%', width: '350px', height: '350px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(4, 106, 56, 0.08), transparent 70%)', filter: 'blur(35px)', animationDelay: '3s' }} />
+      <motion.div 
+        className="glowing-bg-circle" 
+        animate={{ scale: [1, 1.15, 1], rotate: [0, 90, 0] }}
+        transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
+        style={{ position: 'absolute', top: '15%', left: '8%', width: '320px', height: '320px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(255, 103, 31, 0.09), transparent 70%)', filter: 'blur(35px)', pointerEvents: 'none' }} 
+      />
+      <motion.div 
+        className="glowing-bg-circle" 
+        animate={{ scale: [1.15, 1, 1.15], rotate: [0, -90, 0] }}
+        transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
+        style={{ position: 'absolute', bottom: '10%', right: '8%', width: '360px', height: '360px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(4, 106, 56, 0.09), transparent 70%)', filter: 'blur(40px)', pointerEvents: 'none' }} 
+      />
 
-      <div style={{ maxWidth: 900, margin: '0 auto', textAlign: 'center', position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <motion.div 
+        initial={{ opacity: 0, y: 35 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.3 }}
+        transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
+        style={{ maxWidth: 900, margin: '0 auto', textAlign: 'center', position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: 24 }}
+      >
         <div>
-          <span style={{ fontSize: 12, fontWeight: 800, color: '#ea580c', letterSpacing: '2px', textTransform: 'uppercase' }}>Distributor Identity</span>
+          <span style={{ fontSize: 12, fontWeight: 800, color: '#7c2d12', letterSpacing: '2px', textTransform: 'uppercase' }}>Distributor Identity</span>
           <h2 style={{ fontSize: isMobile ? '2rem' : '2.6rem', fontWeight: 900, color: '#0f172a', margin: '10px 0 20px' }}>Our Brand Narrative</h2>
           
-          <div style={{ display: 'inline-block', padding: '16px 28px', borderRadius: 20, background: '#ffffff', border: '1.5px solid #e2e8f0', boxShadow: '0 14px 30px rgba(10, 29, 83, 0.06)' }}>
+          <motion.div 
+            whileHover={{ scale: 1.03, y: -2 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+            style={{ display: 'inline-block', padding: '16px 28px', borderRadius: 20, background: '#ffffff', border: '1.5px solid #e2e8f0', boxShadow: '0 14px 30px rgba(10, 29, 83, 0.06)' }}
+          >
             <span style={{ fontSize: isMobile ? 18 : 22, fontWeight: 800, letterSpacing: '0.5px', color: '#0f172a' }}>🚀 Supply Security. Route Integrity. Retailer Growth.</span>
-          </div>
+          </motion.div>
         </div>
 
-        <p style={{ fontSize: isMobile ? 15 : 18, lineHeight: 1.8, color: '#475569', maxWidth: 720, margin: '0 auto' }}>
+        <p style={{ fontSize: isMobile ? 15 : 18, lineHeight: 1.8, color: '#334155', maxWidth: 720, margin: '0 auto' }}>
           Our branding represents more than aesthetics. It stands as a promise of continuous stock availability, secure last-mile cash handovers, and dedicated service channels that fuel grocery store expansions.
         </p>
-      </div>
+      </motion.div>
     </section>
   )
 }
@@ -1166,21 +1426,38 @@ function BrandStorySection({ isMobile }) {
 function CallToActionSection({ isMobile }) {
   return (
     <section id="contact" style={{ background: '#ffffff', scrollMarginTop: 90, padding: isMobile ? '60px 16px' : '90px 24px' }}>
-      <div style={{ maxWidth: 800, margin: '0 auto', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <motion.div 
+        initial={{ opacity: 0, y: 35, scale: 0.98 }}
+        whileInView={{ opacity: 1, y: 0, scale: 1 }}
+        viewport={{ once: true, amount: 0.3 }}
+        transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+        style={{ maxWidth: 800, margin: '0 auto', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 20 }}
+      >
+        <span style={{ display: 'inline-block', alignSelf: 'center', padding: '5px 14px', borderRadius: 999, background: '#ffedd5', border: '1px solid #fed7aa', fontSize: 11, fontWeight: 800, color: '#7c2d12', textTransform: 'uppercase' }}>
+          Get In Touch
+        </span>
         <h2 style={{ fontSize: isMobile ? '2rem' : '2.5rem', fontWeight: 900, color: '#0f172a', margin: 0 }}>Partner With Us</h2>
-        <p style={{ fontSize: 16, color: '#64748b', lineHeight: 1.7, maxWidth: 600, margin: '0 auto' }}>
+        <p style={{ fontSize: 16, color: '#334155', lineHeight: 1.7, maxWidth: 600, margin: '0 auto' }}>
           Expand your inventory options and secure bulk wholesale bracket offers with Ashirwad Enterprises. Reach out to our B2B route managers.
         </p>
 
         <div style={{ display: 'flex', gap: 16, justifyContent: 'center', flexWrap: 'wrap', marginTop: 12 }}>
-          <Link to="/contact" style={{ padding: '16px 36px', borderRadius: 14, fontSize: 16, fontWeight: 800, background: 'linear-gradient(135deg, var(--brand-saffron) 0%, var(--brand-amber) 100%)', color: '#fff', textDecoration: 'none', boxShadow: '0 20px 40px rgba(240, 100, 28, 0.2)', transition: 'all 0.3s' }}>
-            Contact Us
-          </Link>
-          <a href="mailto:ashirwadenterprisesbihar@gmail.com" style={{ padding: '15px 32px', borderRadius: 14, fontSize: 16, fontWeight: 700, color: '#f0641c', border: '1px solid #ebd2aa', background: '#fdfbf7', textDecoration: 'none', transition: 'all 0.3s' }}>
-            Email Leadership
-          </a>
+          <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.97 }}>
+            <Link 
+              to="/contact" 
+              {...getPrefetchProps('/contact')}
+              style={{ display: 'inline-block', padding: '16px 36px', borderRadius: 14, fontSize: 16, fontWeight: 800, background: 'linear-gradient(135deg, #c2410c 0%, #9a3412 100%)', color: '#fff', textDecoration: 'none', boxShadow: '0 20px 40px rgba(154, 52, 18, 0.25)', transition: 'all 0.3s' }}
+            >
+              Contact Us
+            </Link>
+          </motion.div>
+          <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.97 }}>
+            <a href="mailto:ashirwadenterprisesbihar@gmail.com" style={{ display: 'inline-block', padding: '15px 32px', borderRadius: 14, fontSize: 16, fontWeight: 700, color: '#7c2d12', border: '1.5px solid #7c2d12', background: '#ffffff', textDecoration: 'none', transition: 'all 0.3s' }}>
+              Email Leadership
+            </a>
+          </motion.div>
         </div>
-      </div>
+      </motion.div>
     </section>
   )
 }

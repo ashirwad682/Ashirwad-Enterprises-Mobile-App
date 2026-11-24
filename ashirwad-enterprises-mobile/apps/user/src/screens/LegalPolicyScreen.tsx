@@ -325,7 +325,7 @@ export const LegalPolicyScreen: React.FC<{
 
   return (
     <ScrollView
-      style={[styles.container, { backgroundColor: theme.background }]}
+      style={[styles.container, { backgroundColor: 'transparent' }]}
       showsVerticalScrollIndicator={false}
       nestedScrollEnabled={true}
       scrollEventThrottle={16}

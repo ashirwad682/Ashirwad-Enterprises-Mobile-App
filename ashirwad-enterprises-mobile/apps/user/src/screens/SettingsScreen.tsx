@@ -13,11 +13,13 @@ import {
   Platform,
   Linking,
   Dimensions,
+  BackHandler,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { useAuth, SessionService } from '@ashirwad/auth';
 import { cleanCustomerName } from '@ashirwad/utils';
 import { AshirwadCard } from '@ashirwad/ui';
+import * as Application from 'expo-application';
 import {
   userApi,
   addressesApi,
@@ -26,6 +28,8 @@ import {
   SessionRecord,
   LoginHistoryRecord,
 } from '@ashirwad/api';
+import { AshirwadIssueReporterModal } from '../components/AshirwadIssueReporterModal';
+
 
 interface DeliveryAddress {
   id: string;
@@ -65,6 +69,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
   } = useTheme();
   const { user, logout, updateUser } = useAuth();
   const [activeSection, setActiveSection] = useState<SettingsSection>(route?.params?.section || 'all');
+  const [showIssueModal, setShowIssueModal] = useState(false);
 
   // Track resolved database UUID (protects against custom string IDs like google-usr-...)
   const [dbUuid, setDbUuid] = useState<string | null>(
@@ -123,6 +128,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
           if (data.phone) {
             setPhone(data.phone);
             setNewPhoneInput(data.phone);
+          }
+        } else if (user) {
+          if (user.full_name) {
+            setFullName(cleanCustomerName(user.full_name));
+          }
+          if (user.phone) {
+            setPhone(user.phone);
+            setNewPhoneInput(user.phone);
           }
         }
       } catch (e) {}
@@ -440,6 +453,40 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
   const [expandedDetails, setExpandedDetails] = useState(false);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [activeLocationSession, setActiveLocationSession] = useState<SessionRecord | LoginHistoryRecord | any | null>(null);
+
+  // Android Hardware Back Button Handling (Dismiss modals & sub-sections)
+  useEffect(() => {
+    const handleBack = () => {
+      if (showLocationModal) {
+        setShowLocationModal(false);
+        return true;
+      }
+      if (showPhoneModal) {
+        setShowPhoneModal(false);
+        return true;
+      }
+      if (showIssueModal) {
+        setShowIssueModal(false);
+        return true;
+      }
+      if (showAddAddressForm) {
+        setShowAddAddressForm(false);
+        return true;
+      }
+      if (activeSection !== 'all') {
+        setActiveSection('all');
+        return true;
+      }
+      return false;
+    };
+
+    const backSub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+    const unregister = navigation?.registerBackHandler?.(handleBack);
+    return () => {
+      backSub.remove();
+      unregister?.();
+    };
+  }, [showLocationModal, showPhoneModal, showIssueModal, showAddAddressForm, activeSection, navigation]);
   const [updatingLocation, setUpdatingLocation] = useState(false);
   const [locationUpdateSuccess, setLocationUpdateSuccess] = useState('');
   const [revokingId, setRevokingId] = useState('');
@@ -848,7 +895,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
   const shouldShow = (sec: SettingsSection) => activeSection === 'all' || activeSection === sec;
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
+    <View style={[styles.container, { backgroundColor: 'transparent' }]}>
       {/* Top Header & Section Filter Tab Bar */}
       <View style={[styles.topSegmentedBar, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
         <View style={styles.headerInfoRow}>
@@ -1957,6 +2004,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
 
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
+
+
               {/* Order Tracking Alerts */}
               <View style={styles.toggleRow}>
                 <View style={styles.toggleIconCircle}>
@@ -1976,6 +2025,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
               </View>
 
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
+
 
               {/* SMS Delivery Updates */}
               <View style={styles.toggleRow}>
@@ -1997,6 +2048,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
 
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
+
+
               {/* Wholesale Slab Deals */}
               <View style={styles.toggleRow}>
                 <View style={styles.toggleIconCircle}>
@@ -2017,6 +2070,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
 
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
+
+
               {/* Sound & Haptic Alerts */}
               <View style={styles.toggleRow}>
                 <View style={styles.toggleIconCircle}>
@@ -2036,6 +2091,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
               </View>
 
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
+
 
               {/* WhatsApp Order Invoices */}
               <View style={styles.toggleRow}>
@@ -2158,6 +2215,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
 
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
+
+
               {/* High Contrast Mode */}
               <View style={styles.toggleRow}>
                 <View style={styles.toggleIconCircle}>
@@ -2177,6 +2236,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
               </View>
 
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
+
 
               {/* Smooth Animations */}
               <View style={styles.toggleRow}>
@@ -2236,6 +2297,46 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
 
             <TouchableOpacity
               style={styles.actionRow}
+              onPress={() => setShowIssueModal(true)}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Text style={{ fontSize: 18 }}>🚨</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={[styles.rowLabel, { color: theme.textPrimary }]}>Report Technical Issue</Text>
+                  <View style={{ backgroundColor: '#ea580c', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5 }}>
+                    <Text style={{ color: '#fff', fontSize: 9, fontWeight: '900' }}>NEW</Text>
+                  </View>
+                </View>
+              </View>
+              <Text style={{ color: '#ea580c', fontSize: 13, fontWeight: '700' }}>Report ›</Text>
+            </TouchableOpacity>
+
+            <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
+
+
+            <TouchableOpacity
+              style={styles.actionRow}
+              onPress={() => {
+                if (navigation?.navigate) {
+                  navigation.navigate('Refunds');
+                }
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Text style={{ fontSize: 18 }}>🛡️</Text>
+                <View>
+                  <Text style={[styles.rowLabel, { color: theme.textPrimary }]}>Refund Status & Tracking</Text>
+                  <Text style={{ fontSize: 11, color: theme.textMuted, marginTop: 1 }}>Payment protection & auto-refunds</Text>
+                </View>
+              </View>
+              <Text style={{ color: theme.textMuted, fontSize: 13, fontWeight: '700' }}>Track ›</Text>
+            </TouchableOpacity>
+
+            <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
+            <TouchableOpacity
+              style={styles.actionRow}
               onPress={() => {
                 if (navigation?.navigate) {
                   navigation.navigate('LegalPolicies');
@@ -2253,13 +2354,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
 
             <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
+
+
             <TouchableOpacity
               style={styles.actionRow}
               onPress={() => {
                 if (navigation?.navigate) {
                   navigation.navigate('VersionDetails');
                 } else {
-                  Alert.alert('Ashirwad Connect', 'Version 2.7.0 (Build 27)\nProduction Release • Bihar & Eastern Region');
+                  const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '2.8.0';
+                  const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Application.nativeBuildVersion : 29;
+                  Alert.alert(
+                    'Ashirwad Connect',
+                    `Version ${runningVer} (Build ${runningBuild})\nProduction Release • Bihar & Eastern Region`
+                  );
                 }
               }}
             >
@@ -2267,13 +2375,37 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
                 <Text style={{ fontSize: 18 }}>📱</Text>
                 <View>
                   <Text style={[styles.rowLabel, { color: theme.textPrimary }]}>App Version & Release Notes</Text>
-                  <Text style={{ fontSize: 11, color: '#16a34a', fontWeight: '700', marginTop: 1 }}>v2.7.0 (Build 27) • Stable Up to Date</Text>
+                  {(() => {
+                    const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '2.8.0';
+                    const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Number(Application.nativeBuildVersion) : 29;
+                    const isOlder = runningVer < '2.8.0' || runningBuild < 29;
+                    return (
+                      <Text style={{ fontSize: 11, color: isOlder ? '#2563eb' : '#16a34a', fontWeight: '700', marginTop: 1 }}>
+                        v{runningVer} (Build {runningBuild}) {isOlder ? '• ⚡ Update to v2.8.0 Available' : '• Stable Up to Date'}
+                      </Text>
+                    );
+                  })()}
                 </View>
               </View>
-              <Text style={{ color: theme.textMuted, fontSize: 13, fontWeight: '700' }}>Details ›</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {(() => {
+                  const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '2.8.0';
+                  const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Number(Application.nativeBuildVersion) : 29;
+                  const isOlder = runningVer < '2.8.0' || runningBuild < 29;
+                  if (!isOlder) return null;
+                  return (
+                    <View style={{ backgroundColor: '#2563eb', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                      <Text style={{ color: '#ffffff', fontSize: 10, fontWeight: '900' }}>UPDATE</Text>
+                    </View>
+                  );
+                })()}
+                <Text style={{ color: theme.textMuted, fontSize: 13, fontWeight: '700' }}>Details ›</Text>
+              </View>
             </TouchableOpacity>
 
             <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
+
             <TouchableOpacity
               style={styles.logoutBtn}
               onPress={() => {
@@ -2519,6 +2651,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
           </View>
         </View>
       </Modal>
+
+      {/* Global Issue Reporter Modal */}
+      <AshirwadIssueReporterModal
+        visible={showIssueModal}
+        onClose={() => setShowIssueModal(false)}
+        user={user}
+        currentScreenName="Account Settings & Security"
+      />
     </View>
   );
 };

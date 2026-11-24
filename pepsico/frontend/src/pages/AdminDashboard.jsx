@@ -11,6 +11,7 @@ import ExpressLocationsTab from './admin-sections/ExpressLocationsTab'
 import BankAccountsApprovalTab from './admin-sections/BankAccountsApprovalTab'
 import SalaryManagementTab from './admin-sections/SalaryManagementTab'
 import RefundManagementTab from './admin-sections/RefundManagementTab'
+import AutoRefundManagementTab from './admin-sections/AutoRefundManagementTab'
 import WalletManagementTab from './admin-sections/WalletManagementTab'
 import PayoutRecordsTab from './admin-sections/PayoutRecordsTab'
 import AdminSupportTab from './admin-sections/AdminSupportTab'
@@ -19,6 +20,7 @@ import ShipmentTrackingTab from './admin-sections/ShipmentTrackingTab'
 import UsersTab from './admin-sections/UsersTab'
 import TransactionsTab from './admin-sections/TransactionsTab'
 import ChatbotQueriesTab from './admin-sections/ChatbotQueriesTab'
+import AiKnowledgeHubTab from './admin-sections/AiKnowledgeHubTab'
 import AdminProfileTab from './admin-sections/AdminProfileTab'
 import PromotionalTemplatesTab from './admin-sections/PromotionalTemplatesTab'
 import { supabase } from '../lib/supabaseClient'
@@ -214,16 +216,16 @@ export default function AdminDashboard() {
   }, [openMenu])
 
   useEffect(() => {
-    if (!isMobile) {
+    if (!isTablet) {
       setMobileMenuOpen(false)
     }
-  }, [isMobile])
+  }, [isTablet])
 
   useEffect(() => {
-    if (isMobile) {
+    if (isTablet) {
       setMobileMenuOpen(false)
     }
-  }, [tab, isMobile])
+  }, [tab, isTablet])
 
   async function loadStats(silent = false) {
     if (!silent) setLoadingStats(true)
@@ -749,7 +751,8 @@ export default function AdminDashboard() {
         { tab: 'warehouses', label: 'Warehouses', icon: '🏬' },
         { tab: 'pending', label: 'Pending Approvals', icon: '⏳', badge: orderStatusBreakdown.Pending },
         { tab: 'support', label: 'Support Center', icon: '🎫', badge: extraStats.openSupportTickets },
-        { tab: 'chatbot-queries', label: 'AI Chat Queries', icon: '🤖' }
+        { tab: 'chatbot-queries', label: 'AI Chat Queries', icon: '🤖' },
+        { tab: 'ai-knowledge-hub', label: 'AI Knowledge Hub & MCP', icon: '🧠' }
       ]
     },
     {
@@ -770,6 +773,7 @@ export default function AdminDashboard() {
       items: [
         { tab: 'transactions-revenue', label: 'Revenue Dashboard', icon: '💰', badge: formatInr(extraStats.todayRevenue) },
         { tab: 'wallet-management', label: 'Wallet Management', icon: '💼', badge: formatInr(extraStats.walletBalance) },
+        { tab: 'auto-refunds', label: 'Auto Refund Management', icon: '⚡' },
         { tab: 'refund-management', label: 'Refund Management', icon: '🔄', badge: extraStats.pendingRefunds || undefined },
         { tab: 'salary-management', label: 'Salary Management', icon: '💸', badge: extraStats.pendingSalaries || undefined },
         { tab: 'payout-records', label: 'Payment Records', icon: '📝' },
@@ -827,14 +831,14 @@ export default function AdminDashboard() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: 'linear-gradient(180deg, #f8f3e9 0%, #f5efe3 100%)', display: 'flex', flexDirection: 'column', color: '#4b2b17', fontFamily: '"Nunito Sans", "Segoe UI", sans-serif' }}>
+    <div style={{ minHeight: '100vh', background: 'transparent', position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', color: '#4b2b17', fontFamily: '"Nunito Sans", "Segoe UI", sans-serif' }}>
 
       {/* Top Header Navigation */}
       <div
         ref={headerNavRef}
         style={{
-          background: 'rgba(255, 250, 242, 0.88)',
-          borderBottom: '1px solid rgba(226, 195, 155, 0.6)',
+          background: 'rgba(253, 251, 247, 0.90)',
+          borderBottom: '1px solid rgba(226, 218, 204, 0.75)',
           padding: isMobile ? '12px 14px' : isTablet ? '10px 16px' : '10px 18px',
           position: 'sticky',
           top: 0,
@@ -1845,12 +1849,14 @@ export default function AdminDashboard() {
               {tab === 'express-locations' && <ExpressLocationsTab adminKey={adminKey} />}
               {tab === 'bank-accounts' && <BankAccountsApprovalTab adminKey={adminKey} />}
               {tab === 'salary-management' && <SalaryManagementTab adminKey={adminKey} />}
+              {tab === 'auto-refunds' && <AutoRefundManagementTab adminKey={adminKey} />}
               {tab === 'refund-management' && <RefundManagementTab adminKey={adminKey} managerMode={false} />}
               {tab === 'wallet-management' && <WalletManagementTab adminKey={adminKey} />}
               {tab === 'payout-records' && <PayoutRecordsTab adminKey={adminKey} />}
               {tab === 'support' && <AdminSupportTab adminKey={adminKey} />}
               {tab === 'shipment-tracking' && <ShipmentTrackingTab adminKey={adminKey} />}
               {tab === 'chatbot-queries' && <ChatbotQueriesTab adminKey={adminKey} />}
+              {tab === 'ai-knowledge-hub' && <AiKnowledgeHubTab adminKey={adminKey} />}
               {(tab === 'admin-profile' || tab === 'profile') && <AdminProfileTab />}
 
               {/* Placeholder tabs for future enhancements */}
@@ -1923,6 +1929,7 @@ export function ManagersTab({ adminKey }) {
       'transactions-warehouse-settlement': false,
       notifications: false,
       delivery: false,
+      'auto-refunds': false,
       'refund-management': false,
       'payout-records': false,
       'delivery-attendance': false,
@@ -2068,6 +2075,7 @@ export function ManagersTab({ adminKey }) {
         { key: 'transactions-revenue', label: 'Revenue Dashboard', icon: '💰', desc: 'Revenue analysis' },
         { key: 'transactions-settlement', label: 'Delivery Partner Settlement', icon: '🚚', desc: 'Reconcile driver cash' },
         { key: 'transactions-warehouse-settlement', label: 'Warehouse Settlement', icon: '🏬', desc: 'Warehouse billing' },
+        { key: 'auto-refunds', label: 'Auto Refund Management', icon: '⚡', desc: 'Gateway safeguard auto-refunds' },
         { key: 'refund-management', label: 'Refund Management', icon: '🔄', desc: 'Process customer returns' },
         { key: 'payout-records', label: 'Payment Records', icon: '📝', desc: 'Payout history log' },
         { key: 'bank-accounts', label: 'Bank Accounts', icon: '🏦', desc: 'Approve banking changes' }
@@ -2297,6 +2305,7 @@ export function ManagersTab({ adminKey }) {
           'transactions-warehouse-settlement': false,
           notifications: false,
           delivery: false,
+          'auto-refunds': false,
           'refund-management': false,
           'payout-records': false,
           'delivery-attendance': false,
@@ -2845,6 +2854,7 @@ export function ManagersTab({ adminKey }) {
                         'transactions-warehouse-settlement': false,
                         notifications: false,
                         delivery: false,
+                        'auto-refunds': false,
                         'refund-management': false,
                         'payout-records': false,
                         'delivery-attendance': false,

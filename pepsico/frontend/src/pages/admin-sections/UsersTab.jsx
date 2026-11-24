@@ -184,16 +184,19 @@ export default function UsersTab({ managerMode }) {
   async function fetchUsers() {
     setLoading(true); setError(null)
     try {
-      let url, headers
+      let path, headers
       if (managerMode) {
-        url = `${API_BASE}/api/manager/users`
+        path = '/api/manager/users'
         headers = { 'x-manager-token': managerToken }
       } else {
-        url = `${API_BASE}/api/admin/users`
-        headers = { 'x-admin-key': adminKey }
+        path = '/api/admin/users'
+        headers = { 'x-admin-key': adminKey, 'x-admin-api-key': adminKey }
       }
-      const res = await fetch(url, { headers })
-      if (!res.ok) throw new Error('Failed to fetch users')
+      const res = await fetchAdminApi(path, { headers })
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || errJson.message || `Failed to fetch users (HTTP ${res.status})`)
+      }
       const data = await res.json()
       const list = Array.isArray(data) ? data : []
       setUsers(list)
@@ -233,7 +236,7 @@ export default function UsersTab({ managerMode }) {
         headers = { 'x-manager-token': managerToken, 'Content-Type': 'application/json' }
       } else {
         url = `${API_BASE}/api/admin/users/${userId}/verify`
-        headers = { 'x-admin-key': adminKey, 'Content-Type': 'application/json' }
+        headers = { 'x-admin-key': adminKey, 'x-admin-api-key': adminKey, 'Content-Type': 'application/json' }
       }
 
       const res = await fetch(url, {
@@ -321,7 +324,7 @@ export default function UsersTab({ managerMode }) {
         headers = { 'x-manager-token': managerToken }
       } else {
         url = `${API_BASE}/api/admin/users/${userId}/full-delete`
-        headers = { 'x-admin-key': adminKey }
+        headers = { 'x-admin-key': adminKey, 'x-admin-api-key': adminKey }
       }
 
       const res = await fetch(url, { method: 'DELETE', headers })

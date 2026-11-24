@@ -72,6 +72,10 @@ android/app/build/
 captures/
 local.properties
 
+# App Bundles & archives
+*.zip
+**/*.zip
+
 # Binary & intermediate archives
 *.a
 **/*.a

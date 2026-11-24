@@ -511,6 +511,7 @@ export default function PremiumPortal({ user: propUser, isPremium: propIsPremium
         const benefits = [
           '5 Free Express Deliveries loaded automatically every 4 months.',
           '5% Member Price applied on all B2B products in the catalogue.',
+          '24/7 AI Voice Chat Assistant with neural speech synthesis and hands-free ordering.',
           '24-Hour Early Access to warehouse promotions, clearance slots & bulk offers.',
           'Priority Order Processing - minimises cancellations to absolute emergencies.',
         ]
@@ -729,15 +730,45 @@ export default function PremiumPortal({ user: propUser, isPremium: propIsPremium
 
   if (!premiumInfo.isPremium) {
     return (
-      <div style={{ padding: 36, textAlign: 'center', background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0', maxWidth: 500, margin: '40px auto' }}>
-        <span style={{ fontSize: 40 }}>🔒</span>
-        <h3 style={{ margin: '12px 0 8px 0', color: '#0a1437', fontWeight: 800 }}>Standard Account</h3>
-        <p style={{ margin: 0, color: '#64748b', fontSize: 13, lineHeight: 1.5 }}>
-          You do not currently have an active B2B Premium Membership. Upgrade to enjoy 5 free express deliveries every 4 months, automatic campaign discounts, and early flavor access.
+      <div style={{ padding: isMobile ? '28px 20px' : '36px 32px', textAlign: 'center', background: '#fff', borderRadius: 20, border: '1.5px solid #fed7aa', maxWidth: 540, margin: '40px auto', boxShadow: '0 12px 36px rgba(10, 29, 83, 0.06)' }}>
+        <div style={{ width: 64, height: 64, borderRadius: '50%', background: '#fff7ed', border: '1.5px solid #fed7aa', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, margin: '0 auto 16px', boxShadow: '0 6px 18px rgba(234, 88, 12, 0.12)' }}>
+          🔒
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 12px', borderRadius: 999, background: '#fef3c7', color: '#92400e', fontWeight: 800, fontSize: 11.5, textTransform: 'uppercase', marginBottom: 10 }}>
+          <span>Standard Account Tier</span>
+        </div>
+        <h3 style={{ margin: '0 0 8px 0', color: '#0a1d53', fontSize: 20, fontWeight: 900 }}>Standard Account — Exclusive Feature Notice</h3>
+        <p style={{ margin: '0 0 16px 0', color: '#475569', fontSize: 13.5, lineHeight: 1.6 }}>
+          You do not currently have an active <strong>B2B Premium Membership</strong>. Premium privileges—including the <strong>24/7 AI Voice Chat Assistant</strong>, 5 Complimentary Express Deliveries per cycle, automatic wholesale campaign discounts, and early flavor access—are reserved exclusively for verified <strong>Premium Account Holders</strong>.
         </p>
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 20 }}>
-          <Link to="/dashboard/profile" style={{ padding: '10px 20px', borderRadius: 10, background: '#ef8e29', color: '#fff', textDecoration: 'none', fontSize: 13, fontWeight: 700 }}>Upgrade to Premium</Link>
-          <Link to="/dashboard/home" style={{ padding: '10px 20px', borderRadius: 10, background: '#f1f5f9', color: '#334155', textDecoration: 'none', fontSize: 13, fontWeight: 700 }}>Return Home</Link>
+
+        {/* Benefits Breakdown for Non-Premium Holders */}
+        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14, padding: '14px 16px', textAlign: 'left', marginBottom: 20, display: 'grid', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, color: '#1e293b' }}>
+            <span style={{ fontSize: 18 }}>🎙️</span>
+            <div><strong>24/7 AI Voice Chat Assistant:</strong> Hands-free voice ordering & live stock inquiries (Premium Exclusive)</div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, color: '#1e293b' }}>
+            <span style={{ fontSize: 18 }}>🚚</span>
+            <div><strong>5 Free Express Shipments:</strong> ₹2,500 delivery fee waiver loaded every 4 months</div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, color: '#1e293b' }}>
+            <span style={{ fontSize: 18 }}>🏷️</span>
+            <div><strong>Exclusive Auto-Offers:</strong> Automatic wholesale campaign savings at checkout</div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, color: '#1e293b' }}>
+            <span style={{ fontSize: 18 }}>🚀</span>
+            <div><strong>VIP Dispatch Priority:</strong> Guaranteed warehouse queue expediting & pre-orders</div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <Link to="/dashboard/profile" style={{ padding: '12px 24px', borderRadius: 12, background: 'linear-gradient(135deg, #ff671f 0%, #ea580c 100%)', color: '#fff', textDecoration: 'none', fontSize: 13.5, fontWeight: 800, boxShadow: '0 4px 14px rgba(234, 88, 12, 0.3)' }}>
+            👑 Upgrade to Premium Account
+          </Link>
+          <Link to="/dashboard/home" style={{ padding: '12px 20px', borderRadius: 12, background: '#f1f5f9', color: '#334155', textDecoration: 'none', fontSize: 13.5, fontWeight: 700 }}>
+            Return to Dashboard
+          </Link>
         </div>
       </div>
     )
@@ -915,7 +946,7 @@ export default function PremiumPortal({ user: propUser, isPremium: propIsPremium
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: FESTIVE.text }}>{distributorTitle} Member Privileges &amp; How They Work</h3>
               <span style={{ fontSize: 11, fontWeight: 700, color: '#c2410c', background: '#fff7ed', border: '1px solid #fed7aa', padding: '3px 8px', borderRadius: 999 }}>
-                4 Active Benefits
+                5 Active Benefits
               </span>
             </div>
 
@@ -1013,6 +1044,34 @@ export default function PremiumPortal({ user: propUser, isPremium: propIsPremium
                 </div>
                 <p style={{ margin: 0, fontSize: 12, color: '#475569', lineHeight: 1.5 }}>
                   <strong>How It Works:</strong> Your orders receive instant priority tagging in the central warehouse management system, skipping standard batch waitlists for packaging and dispatcher assignment.
+                </p>
+              </div>
+
+              {/* Feature 5: 24/7 AI Voice Chat Assistant */}
+              <div style={{ background: '#fff7ed', border: '1.5px solid #fed7aa', borderRadius: 14, padding: 16 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span style={{ fontSize: 24 }}>🎙️</span>
+                    <div>
+                      <h4 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: '#9a3412' }}>
+                        24/7 AI Voice Chat Assistant (Hands-Free Voice Mode)
+                      </h4>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: '#059669' }}>
+                        ✓ Unlimited VIP Voice Access Active
+                      </span>
+                    </div>
+                  </div>
+                  <span style={{
+                    fontSize: 11, fontWeight: 800, padding: '3px 9px', borderRadius: 999,
+                    background: '#ffedd5',
+                    color: '#c2410c',
+                    border: '1px solid #fed7aa'
+                  }}>
+                    👑 Premium Exclusive
+                  </span>
+                </div>
+                <p style={{ margin: '10px 0 0 0', fontSize: 12, color: '#7c2d12', lineHeight: 1.55 }}>
+                  <strong>How It Works:</strong> Premium account holders enjoy exclusive access to the 24/7 AI Voice Chat Assistant. Converse naturally with real-time neural speech recognition in Hindi and English. Tap the mic or speak into the 3D seal to check live warehouse stock levels, query invoices, track delivery dispatches, and dictate wholesale orders hands-free. Non-premium accounts are restricted to text-only mode.
                 </p>
               </div>
 

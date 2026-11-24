@@ -62,26 +62,26 @@ export const AdminOverviewScreen: React.FC<{ navigation: any }> = ({ navigation 
           <View style={[styles.kpiCard, { backgroundColor: isDark ? '#1e293b' : '#eff6ff', borderColor: '#bfdbfe' }]}>
             <Text style={styles.kpiIcon}>💰</Text>
             <Text style={[styles.kpiVal, { color: '#1e40af' }]}>
-              {formatCurrency(stats.revenue || 248500)}
+              {formatCurrency(stats.revenue ?? stats.totalRevenue ?? 0)}
             </Text>
             <Text style={[styles.kpiLabel, { color: '#3b82f6' }]}>Monthly Revenue</Text>
           </View>
 
           <View style={[styles.kpiCard, { backgroundColor: isDark ? '#1e293b' : '#ecfdf5', borderColor: '#a7f3d0' }]}>
             <Text style={styles.kpiIcon}>🛒</Text>
-            <Text style={[styles.kpiVal, { color: '#046a38' }]}>{stats.orders || 142}</Text>
+            <Text style={[styles.kpiVal, { color: '#046a38' }]}>{stats.orders ?? stats.totalOrders ?? 0}</Text>
             <Text style={[styles.kpiLabel, { color: '#10b981' }]}>Total Orders</Text>
           </View>
 
           <View style={[styles.kpiCard, { backgroundColor: isDark ? '#1e293b' : '#fffbeb', borderColor: '#fde68a' }]}>
             <Text style={styles.kpiIcon}>👥</Text>
-            <Text style={[styles.kpiVal, { color: '#b45309' }]}>{stats.users || 64}</Text>
+            <Text style={[styles.kpiVal, { color: '#b45309' }]}>{stats.users ?? stats.totalUsers ?? 0}</Text>
             <Text style={[styles.kpiLabel, { color: '#d97706' }]}>Retail Partners</Text>
           </View>
 
           <View style={[styles.kpiCard, { backgroundColor: isDark ? '#1e293b' : '#fef2f2', borderColor: '#fecaca' }]}>
             <Text style={styles.kpiIcon}>⚠️</Text>
-            <Text style={[styles.kpiVal, { color: theme.danger }]}>{stats.pendingKyc || 5}</Text>
+            <Text style={[styles.kpiVal, { color: theme.danger }]}>{stats.pendingKyc ?? 0}</Text>
             <Text style={[styles.kpiLabel, { color: '#ef4444' }]}>Pending KYC</Text>
           </View>
         </View>
