@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -9,8 +9,9 @@ import {
   Platform,
   SafeAreaView,
   Linking,
+  TouchableOpacity,
 } from 'react-native';
-import { API_BASE_URL } from '@ashirwad/api';
+import { API_BASE_URL, PRODUCTION_API_URL } from '@ashirwad/api';
 
 type WebViewMessageEvent = any;
 let WebView: any = null;
@@ -56,6 +57,7 @@ export interface RazorpayModalOptions {
   };
   method?: Record<string, boolean>;
   callback_url?: string;
+  redirect?: boolean;
   config?: any;
 }
 
@@ -67,6 +69,38 @@ interface AshirwadRazorpayModalProps {
   onDismiss: () => void;
 }
 
+function normalizeExternalUpiUrl(url: string): string {
+  if (!url.toLowerCase().startsWith('intent:')) {
+    return url;
+  }
+  const schemeMatch = url.match(/#Intent;[^]*?scheme=([^;]+);/i);
+  const targetScheme = schemeMatch?.[1] || 'upi';
+  const beforeIntent = url.split('#Intent;')[0];
+  return beforeIntent.replace(/^intent:/i, `${targetScheme}:`);
+}
+
+function isExternalUpiScheme(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.startsWith('upi:') ||
+    lower.startsWith('intent:') ||
+    lower.startsWith('phonepe:') ||
+    lower.startsWith('ppe:') ||
+    lower.startsWith('paytmmp:') ||
+    lower.startsWith('paytm:') ||
+    lower.startsWith('gpay:') ||
+    lower.startsWith('tez:') ||
+    lower.startsWith('bhim:') ||
+    lower.startsWith('cred:') ||
+    lower.startsWith('amazonpay:') ||
+    lower.startsWith('mobikwik:') ||
+    lower.startsWith('freecharge:') ||
+    lower.startsWith('slice-upi:') ||
+    lower.startsWith('myairtel:') ||
+    lower.startsWith('whatsapp:')
+  );
+}
+
 export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
   visible,
   options,
@@ -75,11 +109,11 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
   onDismiss,
 }) => {
   const webViewRef = useRef<any>(null);
-  const [loadingScript, setLoadingScript] = useState(true);
+  const hasSettledRef = useRef(false);
 
   useEffect(() => {
     if (visible) {
-      setLoadingScript(true);
+      hasSettledRef.current = false;
     }
   }, [visible, options?.order_id]);
 
@@ -87,11 +121,11 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
     return null;
   }
 
-  // Exact brand saffron matching the website
   const primaryColor = options.theme?.color || '#ff671f';
+  const backendOrigin = (API_BASE_URL || PRODUCTION_API_URL || 'https://pepsico-backend.vercel.app').replace(/\/$/, '');
+  const resolvedCallbackUrl = options.callback_url || `${backendOrigin}/api/payments/razorpay-callback`;
 
-  // Construct official Razorpay options JSON matching website configuration EXACTLY (modal in-page handler mode, no external redirect)
-  const razorpayConfig = {
+  const razorpayConfig: Record<string, any> = {
     key: options.key,
     amount: options.amount,
     currency: options.currency || 'INR',
@@ -99,6 +133,8 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
     description: options.description || 'Official Commercial Wholesale Order Payment',
     image: options.image || 'https://pepsico-frontend.vercel.app/ashirwad_logo_icon.png',
     order_id: options.order_id,
+    callback_url: resolvedCallbackUrl,
+    redirect: options.redirect !== false,
     prefill: {
       name: options.prefill?.name || '',
       email: options.prefill?.email || '',
@@ -122,7 +158,32 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
       hide_topbar: false,
     },
     retry: { enabled: false },
-    config: options.config,
+  };
+  if (options.config) {
+    razorpayConfig.config = options.config;
+  }
+
+  const emitSuccessOnce = (data: RazorpayPaymentSuccessData) => {
+    if (hasSettledRef.current) return;
+    if (!data.razorpay_payment_id) return;
+    hasSettledRef.current = true;
+    onSuccess({
+      razorpay_payment_id: data.razorpay_payment_id,
+      razorpay_order_id: data.razorpay_order_id || options.order_id || '',
+      razorpay_signature: data.razorpay_signature || '',
+    });
+  };
+
+  const emitErrorOnce = (error: RazorpayPaymentErrorData) => {
+    if (hasSettledRef.current) return;
+    hasSettledRef.current = true;
+    onError(error);
+  };
+
+  const emitDismissOnce = () => {
+    if (hasSettledRef.current) return;
+    hasSettledRef.current = true;
+    onDismiss();
   };
 
   const htmlContent = `<!DOCTYPE html>
@@ -174,7 +235,6 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
     }
   </style>
   <script>
-    // Intercept window.open so bank portal and OTP redirects navigate inside this WebView
     var _origOpen = window.open;
     window.open = function(url) {
       if (url) {
@@ -200,7 +260,6 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
       }
     }
 
-    // Capture postMessage events from Razorpay iframe if dispatched
     window.addEventListener('message', function(e) {
       try {
         var data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
@@ -259,8 +318,7 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
         setTimeout(function() {
           var el = document.getElementById('fallbackLoader');
           if (el) el.style.display = 'none';
-        }, 1200);
-
+        }, 900);
       } catch (err) {
         post({
           event: 'FAILED',
@@ -281,12 +339,22 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
       const payload = JSON.parse(event.nativeEvent.data);
-      if (payload.event === 'SUCCESS' && payload.data) {
-        onSuccess(payload.data);
+      if (payload.event === 'SUCCESS') {
+        // Supports both inline handler (`payload.data`) and /api/payments/razorpay-callback (`paymentId`, `orderId`, `signature`)
+        const paymentId = payload.data?.razorpay_payment_id || payload.paymentId || payload.razorpay_payment_id;
+        const orderId = payload.data?.razorpay_order_id || payload.orderId || payload.razorpay_order_id || options.order_id;
+        const signature = payload.data?.razorpay_signature || payload.signature || payload.razorpay_signature || '';
+        if (paymentId) {
+          emitSuccessOnce({
+            razorpay_payment_id: paymentId,
+            razorpay_order_id: orderId,
+            razorpay_signature: signature,
+          });
+        }
       } else if (payload.event === 'DISMISSED') {
-        onDismiss();
+        emitDismissOnce();
       } else if (payload.event === 'FAILED') {
-        onError(payload.error || { description: 'Payment failed' });
+        emitErrorOnce(payload.error || { description: 'Payment failed' });
       }
     } catch (err) {
       console.warn('[AshirwadRazorpayModal] Message parsing error:', err);
@@ -302,7 +370,7 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
         {
           text: 'Cancel Payment',
           style: 'destructive',
-          onPress: onDismiss,
+          onPress: emitDismissOnce,
         },
       ]
     );
@@ -314,14 +382,25 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
       animationType="slide"
       presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
       onRequestClose={handleConfirmClose}
+      onDismiss={emitDismissOnce}
     >
       <SafeAreaView style={styles.safeContainer}>
-        {/* Subtle iOS sheet handle */}
-        <View style={styles.sheetHandleRow}>
-          <View style={styles.sheetHandle} />
+        {/* Top bar with explicit Cancel control in case bank 3DS stalls */}
+        <View style={styles.topBar}>
+          <View style={styles.topBarLeft}>
+            <Text style={styles.lockIcon}>🔒</Text>
+            <Text style={styles.topBarTitle}>Razorpay Secure Checkout</Text>
+          </View>
+          <TouchableOpacity
+            onPress={handleConfirmClose}
+            activeOpacity={0.75}
+            style={styles.cancelBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Text style={styles.cancelBtnText}>Cancel</Text>
+          </TouchableOpacity>
         </View>
 
-        {/* WebView: Clean edge-to-edge Razorpay modal matching website */}
         <View style={styles.webviewWrapper}>
           {WebView ? (
             React.createElement(WebView as any, {
@@ -338,61 +417,48 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
               thirdPartyCookiesEnabled: true,
               sharedCookiesEnabled: true,
               allowsInlineMediaPlayback: true,
+              allowsBackForwardNavigationGestures: false,
               mediaPlaybackRequiresUserAction: false,
               userAgent:
                 Platform.OS === 'ios'
                   ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'
                   : 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
-              startInLoadingState: true,
-              renderLoading: () => (
-                <View style={styles.loadingOverlay}>
-                  <ActivityIndicator size="large" color={primaryColor} />
-                  <Text style={styles.loadingText}>Opening Razorpay Checkout...</Text>
-                </View>
-              ),
-              onLoadEnd: () => setLoadingScript(false),
               onMessage: handleMessage,
+              onError: (syntheticEvent: any) => {
+                const desc = syntheticEvent?.nativeEvent?.description;
+                if (desc && !hasSettledRef.current) {
+                  emitErrorOnce({ description: `Payment page error: ${desc}` });
+                }
+              },
               onShouldStartLoadWithRequest: (request: any) => {
-                const url = request.url;
+                const url = String(request?.url || '');
                 const lower = url.toLowerCase();
 
-                // 1. External UPI payment intent apps (PhonePe, GPay, Paytm, BHIM, Cred, etc.)
-                const isUpi =
-                  lower.startsWith('upi:') ||
-                  lower.startsWith('phonepe:') ||
-                  lower.startsWith('paytmmp:') ||
-                  lower.startsWith('gpay:') ||
-                  lower.startsWith('tez:') ||
-                  lower.startsWith('bhim:') ||
-                  lower.startsWith('cred:') ||
-                  lower.startsWith('amazonpay:') ||
-                  lower.startsWith('whatsapp:');
-
-                if (isUpi) {
-                  Linking.openURL(url).catch(() => {
-                    Alert.alert('UPI App Not Found', 'Please choose Card or Netbanking.');
+                // 1. External UPI payment intent apps (PhonePe, GPay, Paytm, BHIM, Cred, intent://)
+                if (isExternalUpiScheme(url)) {
+                  const openableUrl = normalizeExternalUpiUrl(url);
+                  Linking.openURL(openableUrl).catch(() => {
+                    Alert.alert(
+                      'UPI App Not Found',
+                      'Could not open this UPI app on your device. Please enter your UPI ID directly or choose Card / Netbanking.'
+                    );
                   });
                   return false;
                 }
 
-                // 2. Fallback parameter extraction if any bank or 3DS flow navigates with payment credentials
-                if (lower.includes('razorpay_payment_id') || lower.includes('razorpay_signature')) {
+                // 2. Direct parameter extraction if a redirect includes Razorpay payment fields in URL
+                if (lower.includes('razorpay_payment_id') && lower.includes('razorpay_signature')) {
                   const matchPayment = url.match(/[?&#]razorpay_payment_id=([^&#]+)/);
                   const matchOrder = url.match(/[?&#]razorpay_order_id=([^&#]+)/);
                   const matchSig = url.match(/[?&#]razorpay_signature=([^&#]+)/);
                   if (matchPayment) {
-                    onSuccess({
+                    emitSuccessOnce({
                       razorpay_payment_id: decodeURIComponent(matchPayment[1]),
                       razorpay_order_id: matchOrder ? decodeURIComponent(matchOrder[1]) : (options.order_id || ''),
                       razorpay_signature: matchSig ? decodeURIComponent(matchSig[1]) : '',
                     });
                     return false;
                   }
-                }
-
-                // 3. Block attempts to navigate to unconfigured callback URLs
-                if (lower.includes('/razorpay-callback')) {
-                  return false;
                 }
 
                 return true;
@@ -416,16 +482,39 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#ffffff',
   },
-  sheetHandleRow: {
+  topBar: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
-    backgroundColor: '#ffffff',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e2e8f0',
+    backgroundColor: '#f8fafc',
   },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#cbd5e1',
+  topBarLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  lockIcon: {
+    fontSize: 13,
+  },
+  topBarTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  cancelBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#fee2e2',
+  },
+  cancelBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#dc2626',
   },
   webviewWrapper: {
     flex: 1,
@@ -452,4 +541,5 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 });
+
 export default AshirwadRazorpayModal;

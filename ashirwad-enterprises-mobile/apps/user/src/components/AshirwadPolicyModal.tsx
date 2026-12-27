@@ -112,6 +112,8 @@ export const AshirwadPolicyModal: React.FC<PolicyModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [scrollProgress, setScrollProgress] = useState(isAccepted ? 100 : 0);
   const [hasReachedBottom, setHasReachedBottom] = useState(isAccepted);
+  const [containerLayoutH, setContainerLayoutH] = useState(0);
+  const [contentH, setContentH] = useState(0);
   const scrollViewRef = useRef<ScrollView>(null);
 
   useEffect(() => {
@@ -128,6 +130,15 @@ export const AshirwadPolicyModal: React.FC<PolicyModalProps> = ({
       s.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       s.content.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  // Unlock automatically if content fits completely inside visible viewport without scrolling
+  useEffect(() => {
+    if (!visible) return;
+    if (contentH > 0 && containerLayoutH > 0 && contentH <= containerLayoutH + 24 && !searchQuery.trim()) {
+      setHasReachedBottom(true);
+      setScrollProgress(100);
+    }
+  }, [visible, contentH, containerLayoutH, searchQuery]);
 
   const handleScroll = (event: any) => {
     const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
@@ -293,28 +304,39 @@ export const AshirwadPolicyModal: React.FC<PolicyModalProps> = ({
             style={styles.modalBody}
             contentContainerStyle={styles.modalBodyContent}
             onScroll={handleScroll}
+            onLayout={(e) => setContainerLayoutH(e.nativeEvent.layout.height)}
+            onContentSizeChange={(_w, h) => setContentH(h)}
             scrollEventThrottle={16}
+            nestedScrollEnabled={true}
             showsVerticalScrollIndicator={true}
           >
-            {filteredSections.map((sec) => (
-              <View
-                key={sec.id}
-                style={[
-                  styles.clauseCard,
-                  {
-                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.6)' : 'rgba(248, 250, 252, 0.95)',
-                    borderColor: isDark ? 'rgba(51, 65, 85, 0.6)' : '#e2e8f0',
-                  },
-                ]}
-              >
-                <Text style={[styles.clauseTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                  {sec.title}
-                </Text>
-                <Text style={[styles.clauseContent, { color: isDark ? '#cbd5e1' : '#334155' }]}>
-                  {sec.content}
+            {filteredSections.length === 0 ? (
+              <View style={styles.emptySearchBox}>
+                <Text style={[styles.emptySearchText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                  No clauses match "{searchQuery}". Clear search to read all terms.
                 </Text>
               </View>
-            ))}
+            ) : (
+              filteredSections.map((sec) => (
+                <View
+                  key={sec.id}
+                  style={[
+                    styles.clauseCard,
+                    {
+                      backgroundColor: isDark ? 'rgba(30, 41, 59, 0.72)' : '#f8fafc',
+                      borderColor: isDark ? 'rgba(71, 85, 105, 0.6)' : '#e2e8f0',
+                    },
+                  ]}
+                >
+                  <Text style={[styles.clauseTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                    {sec.title}
+                  </Text>
+                  <Text style={[styles.clauseContent, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                    {sec.content}
+                  </Text>
+                </View>
+              ))
+            )}
 
             <View style={styles.bottomSentinel}>
               <Text style={[styles.bottomSentinelText, { color: isDark ? '#64748b' : '#94a3b8' }]}>
@@ -336,19 +358,39 @@ export const AshirwadPolicyModal: React.FC<PolicyModalProps> = ({
             <TouchableOpacity
               style={[
                 styles.acceptButton,
-                hasReachedBottom ? styles.acceptButtonActive : styles.acceptButtonLocked,
+                hasReachedBottom
+                  ? styles.acceptButtonActive
+                  : [
+                      styles.acceptButtonLocked,
+                      {
+                        backgroundColor: isDark ? 'rgba(148, 163, 184, 0.16)' : '#f1f5f9',
+                        borderColor: isDark ? 'rgba(148, 163, 184, 0.35)' : '#cbd5e1',
+                      },
+                    ],
               ]}
               disabled={!hasReachedBottom}
               onPress={onAccept}
               activeOpacity={0.85}
             >
-              <Text style={styles.acceptButtonText}>
+              <Text
+                style={[
+                  styles.acceptButtonText,
+                  !hasReachedBottom && { color: isDark ? '#cbd5e1' : '#475569' },
+                ]}
+              >
                 {hasReachedBottom ? '✓ Accept & Mark as Read' : '⏳ Scroll to End to Accept'}
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.cancelButton} onPress={onClose} activeOpacity={0.7}>
-              <Text style={[styles.cancelButtonText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+            <TouchableOpacity
+              style={[
+                styles.cancelButton,
+                { backgroundColor: isDark ? 'rgba(148, 163, 184, 0.14)' : '#f1f5f9' },
+              ]}
+              onPress={onClose}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.cancelButtonText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
                 Close
               </Text>
             </TouchableOpacity>
@@ -371,7 +413,9 @@ const styles = StyleSheet.create({
   },
   modalContainer: {
     width: '100%',
-    maxHeight: Math.min(680, SCREEN_HEIGHT * 0.88),
+    height: Math.min(700, Math.round(SCREEN_HEIGHT * 0.84)),
+    maxHeight: Math.min(700, Math.round(SCREEN_HEIGHT * 0.88)),
+    flexDirection: 'column',
     borderRadius: 22,
     borderWidth: 1.5,
     overflow: 'hidden',
@@ -471,10 +515,21 @@ const styles = StyleSheet.create({
   },
   modalBody: {
     flex: 1,
+    minHeight: 220,
   },
   modalBodyContent: {
     padding: 16,
     paddingBottom: 24,
+  },
+  emptySearchBox: {
+    paddingVertical: 32,
+    alignItems: 'center',
+    paddingHorizontal: 16,
+  },
+  emptySearchText: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
   },
   clauseCard: {
     borderRadius: 14,

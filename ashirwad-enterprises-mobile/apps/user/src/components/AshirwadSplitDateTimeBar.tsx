@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Image, TouchableOpacity, Dimensions } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
+import { AshirwadFestiveLogo } from './AshirwadFestiveLogo';
 
 interface SplitDateTimeBarProps {
   locationLabel?: string;
@@ -81,11 +82,7 @@ export const AshirwadSplitDateTimeBar: React.FC<SplitDateTimeBarProps> = ({
             },
           ]}
         >
-          <Image
-            source={require('../../assets/ashirwad_icon.png')}
-            style={styles.logoImage}
-            resizeMode="cover"
-          />
+          <AshirwadFestiveLogo size={44} shape="circle" backgroundColor="#ffffff" />
         </View>
       </TouchableOpacity>
 

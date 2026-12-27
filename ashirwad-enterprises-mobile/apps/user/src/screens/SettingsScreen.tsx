@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,13 +12,25 @@ import {
   ActivityIndicator,
   Platform,
   Linking,
-  Dimensions,
+  Image,
+  KeyboardAvoidingView,
+  useWindowDimensions,
   BackHandler,
+  AppState,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
-import { useAuth, SessionService } from '@ashirwad/auth';
-import { cleanCustomerName } from '@ashirwad/utils';
-import { AshirwadCard } from '@ashirwad/ui';
+import {
+  useAuth,
+  SessionService,
+  BiometricService,
+  BiometricCapabilities,
+  AppLockService,
+  AppLockTimeoutSeconds,
+  safeStore,
+} from '@ashirwad/auth';
+import { pushNotificationService } from '../services/PushNotificationService';
+import { requestStrictDeviceGpsLocation } from '../services/liveLocationService';
+import { cleanCustomerName, isCustomerPremium } from '@ashirwad/utils';
 import * as Application from 'expo-application';
 import {
   userApi,
@@ -29,6 +41,14 @@ import {
   LoginHistoryRecord,
 } from '@ashirwad/api';
 import { AshirwadIssueReporterModal } from '../components/AshirwadIssueReporterModal';
+import { AshirwadPinModal, PinModalMode } from '../components/AshirwadPinModal';
+import { AshirwadDeleteAccountModal } from '../components/AshirwadDeleteAccountModal';
+import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
+import { AshirwadGlobalHeader } from '../components/AshirwadGlobalHeader';
+import { AshirwadActiveSessionsSection } from '../components/AshirwadActiveSessionsSection';
+import { AshirwadSessionMapModal } from '../components/AshirwadSessionMapModal';
+import { compareSemver } from '../services/GitReleaseUpdateService';
+import { useResponsiveLayout } from '../utils/responsive';
 
 
 interface DeliveryAddress {
@@ -44,18 +64,224 @@ interface DeliveryAddress {
 
 export type SessionItem = SessionRecord;
 
-export type SettingsSection = 'all' | 'personal' | 'sessions' | 'addresses' | 'notifications' | 'appearance';
+export type SettingsSection =
+  | 'all'
+  | 'personal'
+  | 'applock'
+  | 'sessions'
+  | 'addresses'
+  | 'notifications'
+  | 'appearance'
+  | 'support'
+  | 'danger';
+
+const SECTION_META: Record<
+  SettingsSection,
+  { title: string; subtitle: string; badge: string; accent: string; icon: string; desc: string }
+> = {
+  all: {
+    title: 'Settings & Preferences',
+    subtitle: 'Partner Control Workspace',
+    badge: 'OVERVIEW HUB',
+    accent: '#004b93',
+    icon: '⚙️',
+    desc: 'Centralized control for partner identity, biometric app lock, session audits, delivery hubs & notifications.',
+  },
+  personal: {
+    title: 'Commercial Profile',
+    subtitle: 'Identity & Contact Channels',
+    badge: '01 · COMMERCIAL PROFILE',
+    accent: '#ea580c',
+    icon: '👤',
+    desc: 'Manage your authorized B2B partner name, registered account email, and verified WhatsApp mobile number.',
+  },
+  applock: {
+    title: 'App Lock & Biometrics',
+    subtitle: 'Face ID, Fingerprint & 4-Digit PIN',
+    badge: '02 · SECURITY & LOCK',
+    accent: '#059669',
+    icon: '🛡️',
+    desc: 'Protect wholesale orders and wallet access with automatic biometric verification and backup PIN lock.',
+  },
+  sessions: {
+    title: 'Sessions & Audit Log',
+    subtitle: 'Devices, Telemetry & Sign-Ins',
+    badge: '03 · ACCESS TELEMETRY',
+    accent: '#0284c7',
+    icon: '🔐',
+    desc: 'Monitor active devices, masked IP locations, GPS telemetry, and full authentication sign-in history.',
+  },
+  addresses: {
+    title: 'Delivery Hubs',
+    subtitle: 'Verified Outlets & Dispatch Gates',
+    badge: '04 · DELIVERY HUBS',
+    accent: '#2563eb',
+    icon: '📍',
+    desc: 'Configure primary warehouse and shop destinations, verify serviceability pincodes, and set default gate.',
+  },
+  notifications: {
+    title: 'Notification Channels',
+    subtitle: 'Push, Order Alerts & WhatsApp',
+    badge: '05 · ALERTS & CHANNELS',
+    accent: '#d97706',
+    icon: '🔔',
+    desc: 'Customize real-time push alerts, dispatch updates, promotional slab drops, sound & WhatsApp notices.',
+  },
+  appearance: {
+    title: 'Appearance & Display',
+    subtitle: 'Theme, Density & Contrast',
+    badge: '06 · DISPLAY PREFERENCES',
+    accent: '#7c3aed',
+    icon: '🎨',
+    desc: 'Tailor dark or light glass surfaces, compact catalog cards, high-contrast legibility & smooth motion.',
+  },
+  support: {
+    title: 'Support & Compliance',
+    subtitle: 'Help Desk, Policies & Releases',
+    badge: '07 · SUPPORT & LEGAL',
+    accent: '#059669',
+    icon: 'ℹ️',
+    desc: 'Connect with commercial support, report technical issues, read standalone legal policies & release notes.',
+  },
+  danger: {
+    title: 'Account Deletion',
+    subtitle: 'Permanent Removal & Email OTP',
+    badge: 'DANGER ZONE · IRREVERSIBLE',
+    accent: '#dc2626',
+    icon: '⚠️',
+    desc: 'Permanently erase account access and revoke credentials using registered Email OTP confirmation.',
+  },
+};
 
 export interface SettingsScreenProps {
   navigation?: any;
   route?: { params?: { section?: SettingsSection } };
   onOpenSidebar?: () => void;
+  onOpenNotifications?: () => void;
+  unreadNotificationsCount?: number;
+  companyName?: string;
 }
 
 const isUuid = (val?: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val || '');
 
-export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, route, onOpenSidebar }) => {
+interface GlassSectionCardProps {
+  children: React.ReactNode;
+  isDark: boolean;
+  variant?: 'default' | 'danger';
+  style?: any;
+}
+
+const GlassSectionCard: React.FC<GlassSectionCardProps> = ({
+  children,
+  isDark,
+  variant = 'default',
+  style,
+}) => {
+  const isDanger = variant === 'danger';
+  return (
+    <View
+      style={[
+        styles.glassSectionCard,
+        {
+          backgroundColor: isDanger
+            ? isDark
+              ? 'rgba(40, 14, 18, 0.82)'
+              : 'rgba(255, 245, 245, 0.90)'
+            : isDark
+            ? 'rgba(15, 23, 42, 0.78)'
+            : 'rgba(255, 255, 255, 0.84)',
+          borderColor: isDanger
+            ? isDark
+              ? 'rgba(248, 113, 113, 0.35)'
+              : 'rgba(252, 165, 165, 0.85)'
+            : isDark
+            ? 'rgba(255, 255, 255, 0.14)'
+            : 'rgba(255, 255, 255, 0.95)',
+        },
+        style,
+      ]}
+    >
+      <View
+        style={[
+          styles.topSpecularStreak,
+          {
+            backgroundColor: isDark
+              ? 'rgba(255, 255, 255, 0.20)'
+              : 'rgba(255, 255, 255, 0.95)',
+          },
+        ]}
+      />
+      <View
+        style={[
+          styles.innerGlassBevel,
+          {
+            borderColor: isDanger
+              ? isDark
+                ? 'rgba(248, 113, 113, 0.12)'
+                : 'rgba(254, 202, 202, 0.65)'
+              : isDark
+              ? 'rgba(255, 255, 255, 0.08)'
+              : 'rgba(255, 255, 255, 0.70)',
+          },
+        ]}
+      />
+      {children}
+    </View>
+  );
+};
+
+interface SectionDividerProps {
+  badge: string;
+  accentColor: string;
+  bgTint: string;
+  borderTint: string;
+  rightText?: string;
+  isDark: boolean;
+}
+
+const SectionDivider: React.FC<SectionDividerProps> = ({
+  badge,
+  accentColor,
+  bgTint,
+  borderTint,
+  rightText,
+  isDark,
+}) => (
+  <View style={styles.sectionDividerContainer}>
+    <View style={[styles.sectionDividerBadge, { backgroundColor: bgTint, borderColor: borderTint }]}>
+      <Text style={[styles.sectionDividerBadgeText, { color: accentColor }]} numberOfLines={1}>
+        {badge}
+      </Text>
+    </View>
+    <View
+      style={[
+        styles.sectionDividerLine,
+        { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(148,163,184,0.28)' },
+      ]}
+    />
+    {rightText ? (
+      <Text
+        style={[
+          styles.sectionDividerRightText,
+          { color: isDark ? '#94a3b8' : '#64748b' },
+        ]}
+        numberOfLines={1}
+      >
+        {rightText}
+      </Text>
+    ) : null}
+  </View>
+);
+
+export const SettingsScreen: React.FC<SettingsScreenProps> = ({
+  navigation,
+  route,
+  onOpenSidebar,
+  onOpenNotifications,
+  unreadNotificationsCount = 0,
+  companyName = 'ASHIRWAD ENTERPRISES',
+}) => {
   const {
     theme,
     isDark,
@@ -67,9 +293,208 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
     smoothAnimations,
     setSmoothAnimations,
   } = useTheme();
-  const { user, logout, updateUser } = useAuth();
+  const {
+    user,
+    logout,
+    updateUser,
+    activeSessionId,
+    appLockConfig,
+    lockApp,
+    refreshAppLockConfig,
+    setBiometricPromptActive,
+  } = useAuth();
   const [activeSection, setActiveSection] = useState<SettingsSection>(route?.params?.section || 'all');
+  const [openedFromHub, setOpenedFromHub] = useState(false);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const responsive = useResponsiveLayout();
   const [showIssueModal, setShowIssueModal] = useState(false);
+
+  // Sync whenever Sidebar navigates directly to a dedicated Settings section
+  useEffect(() => {
+    const paramSec = route?.params?.section || 'all';
+    setActiveSection(paramSec);
+    setOpenedFromHub(false);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+  }, [route?.params?.section]);
+
+  const openSection = useCallback((sec: SettingsSection, fromHub = false) => {
+    setOpenedFromHub(fromHub && sec !== 'all');
+    setActiveSection(sec);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
+
+  // App Lock & Biometric States
+  const [bioCaps, setBioCaps] = useState<BiometricCapabilities | null>(null);
+  const [pinModalVisible, setPinModalVisible] = useState(false);
+  const [pinModalMode, setPinModalMode] = useState<PinModalMode>('create');
+  const [pendingPinAction, setPendingPinAction] = useState<'enable_lock' | 'disable_lock' | 'change_pin' | null>(null);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+
+  useEffect(() => {
+    BiometricService.getCapabilities().then(setBioCaps).catch(() => {});
+    if (user?.id) {
+      refreshAppLockConfig().catch(() => {});
+    }
+  }, [user?.id]);
+
+  const handleToggleAppLock = async (nextVal: boolean) => {
+    const uid = user?.id;
+    if (!uid) return;
+
+    if (nextVal) {
+      const cfg = await AppLockService.getConfig(uid);
+      if (cfg.hasPin) {
+        await AppLockService.setEnabled(uid, true);
+        if (bioCaps?.available && !cfg.useBiometrics) {
+          await AppLockService.setUseBiometrics(uid, true);
+        }
+        await refreshAppLockConfig();
+        Alert.alert(
+          'App Lock Enabled',
+          `Ashirwad Connect will automatically lock when closed${bioCaps?.available ? ` using ${bioCaps.displayName} or your 4-digit App PIN` : ' using your 4-digit App PIN'}.`
+        );
+      } else {
+        setPendingPinAction('enable_lock');
+        setPinModalMode('create');
+        setPinModalVisible(true);
+      }
+      return;
+    }
+
+    // Disabling App Lock requires verifying current Biometric or App PIN first
+    const cfg = await AppLockService.getConfig(uid);
+    if (cfg.useBiometrics && bioCaps?.available) {
+      setBiometricPromptActive(true);
+      try {
+        const res = await BiometricService.authenticate({
+          promptMessage: `Verify ${bioCaps.displayName} to disable App Lock`,
+          cancelLabel: cfg.hasPin ? 'Use App PIN' : 'Cancel',
+          fallbackLabel: cfg.hasPin ? 'Use App PIN' : 'Use App PIN',
+          disableDeviceFallback: true,
+          biometricsSecurityLevel: 'weak',
+        });
+        if (res.success) {
+          await AppLockService.setEnabled(uid, false);
+          await refreshAppLockConfig();
+          return;
+        }
+      } finally {
+        setTimeout(() => setBiometricPromptActive(false), 350);
+      }
+    }
+
+    if (cfg.hasPin) {
+      setPendingPinAction('disable_lock');
+      setPinModalMode('verify');
+      setPinModalVisible(true);
+    } else {
+      await AppLockService.setEnabled(uid, false);
+      await refreshAppLockConfig();
+    }
+  };
+
+  const handleToggleAppLockBiometrics = async (nextVal: boolean) => {
+    const uid = user?.id;
+    if (!uid) return;
+
+    if (nextVal) {
+      const caps = await BiometricService.getCapabilities();
+      setBioCaps(caps);
+      if (!caps.available) {
+        Alert.alert(
+          'Biometrics Not Set Up',
+          caps.hasHardware
+            ? `Please enroll ${Platform.OS === 'ios' ? 'Face ID / Touch ID' : 'Fingerprint or Face Unlock'} in your device Settings first.`
+            : 'This device does not support biometric hardware. Your 4-digit App Lock PIN will be used instead.'
+        );
+        return;
+      }
+
+      setBiometricPromptActive(true);
+      try {
+        const res = await BiometricService.authenticate({
+          promptMessage: `Verify ${caps.displayName} for Ashirwad Connect`,
+          cancelLabel: 'Cancel',
+          disableDeviceFallback: true,
+          biometricsSecurityLevel: 'weak',
+        });
+        if (!res.success) {
+          if (!res.cancelled) {
+            Alert.alert('Verification Failed', res.error || `Could not verify ${caps.displayName}.`);
+          }
+          return;
+        }
+      } finally {
+        setTimeout(() => setBiometricPromptActive(false), 350);
+      }
+
+      await AppLockService.setUseBiometrics(uid, true);
+      const cfg = await AppLockService.getConfig(uid);
+      if (!cfg.enabled) {
+        await AppLockService.setEnabled(uid, true);
+      }
+      await refreshAppLockConfig();
+
+      if (!cfg.hasPin) {
+        Alert.alert(
+          `${caps.displayName} Enabled`,
+          'Create a 4-digit backup App PIN so you can still unlock if biometrics ever fail.',
+          [
+            { text: 'Later', style: 'cancel' },
+            {
+              text: 'Create 4-Digit PIN',
+              onPress: () => {
+                setPendingPinAction('enable_lock');
+                setPinModalMode('create');
+                setPinModalVisible(true);
+              },
+            },
+          ]
+        );
+      }
+      return;
+    }
+
+    const cfg = await AppLockService.getConfig(uid);
+    if (cfg.enabled && !cfg.hasPin) {
+      Alert.alert(
+        'Backup PIN Required',
+        'Please set a 4-digit App Lock PIN before disabling biometrics so you do not lose access to App Lock.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Set 4-Digit PIN',
+            onPress: () => {
+              setPendingPinAction('enable_lock');
+              setPinModalMode('create');
+              setPinModalVisible(true);
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    await AppLockService.setUseBiometrics(uid, false);
+    await refreshAppLockConfig();
+  };
+
+  const handleOpenPinSetup = () => {
+    if (appLockConfig?.hasPin) {
+      setPendingPinAction('change_pin');
+      setPinModalMode('change');
+    } else {
+      setPendingPinAction('enable_lock');
+      setPinModalMode('create');
+    }
+    setPinModalVisible(true);
+  };
+
+  const handleSelectAutoLockDelay = async (seconds: AppLockTimeoutSeconds) => {
+    if (!user?.id) return;
+    await AppLockService.setLockTimeout(user.id, seconds);
+    await refreshAppLockConfig();
+  };
 
   // Track resolved database UUID (protects against custom string IDs like google-usr-...)
   const [dbUuid, setDbUuid] = useState<string | null>(
@@ -457,6 +882,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
   // Android Hardware Back Button Handling (Dismiss modals & sub-sections)
   useEffect(() => {
     const handleBack = () => {
+      if (showDeleteAccountModal) {
+        setShowDeleteAccountModal(false);
+        return true;
+      }
+      if (pinModalVisible) {
+        setPinModalVisible(false);
+        setPendingPinAction(null);
+        return true;
+      }
       if (showLocationModal) {
         setShowLocationModal(false);
         return true;
@@ -486,7 +920,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
       backSub.remove();
       unregister?.();
     };
-  }, [showLocationModal, showPhoneModal, showIssueModal, showAddAddressForm, activeSection, navigation]);
+  }, [showDeleteAccountModal, pinModalVisible, showLocationModal, showPhoneModal, showIssueModal, showAddAddressForm, activeSection, navigation]);
   const [updatingLocation, setUpdatingLocation] = useState(false);
   const [locationUpdateSuccess, setLocationUpdateSuccess] = useState('');
   const [revokingId, setRevokingId] = useState('');
@@ -505,17 +939,48 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
 
     try {
       setLoadingSessions(true);
-      let currentSid: string | null = null;
+      let currentSid: string | null = activeSessionId || null;
       try {
-        if (typeof SessionService?.getActiveSessionId === 'function') {
+        if (!currentSid && typeof SessionService?.getActiveSessionId === 'function') {
           currentSid = await SessionService.getActiveSessionId();
         }
       } catch (_) {}
 
+      // Website parity: heartbeat THIS device's active session (non-revoking)
+      // while simultaneously fetching all active browser & phone sessions from DB + API.
+      let localCurrentRecord: any = null;
+      if (user && typeof SessionService?.ensureCurrentSessionTelemetry === 'function') {
+        localCurrentRecord = await SessionService.ensureCurrentSessionTelemetry(
+          user,
+          resolvedId
+        ).catch(() => null);
+        if (localCurrentRecord?.session_id) {
+          currentSid = localCurrentRecord.session_id;
+        }
+      }
+
       if (sessionsApi && typeof sessionsApi.fetchUserSessions === 'function') {
         const res = await sessionsApi.fetchUserSessions(resolvedId, currentSid || undefined);
-        setSessions(res.sessions || []);
+        const fetchedList = Array.isArray(res.sessions) ? res.sessions : [];
+        const matchedDbCurrent = currentSid
+          ? fetchedList.find((s) => s.session_id === currentSid)
+          : undefined;
+
+        const mergedCurrent: SessionRecord | undefined = matchedDbCurrent
+          ? { ...(localCurrentRecord || {}), ...matchedDbCurrent, is_current: true }
+          : localCurrentRecord
+            ? { ...localCurrentRecord, is_current: true }
+            : undefined;
+
+        const others = fetchedList
+          .filter((s) => s.session_id !== (mergedCurrent?.session_id || currentSid))
+          .map((s) => ({ ...s, is_current: false }));
+
+        const finalSessions = mergedCurrent ? [mergedCurrent, ...others] : others;
+        setSessions(finalSessions);
         setHistory(res.history || []);
+      } else if (localCurrentRecord) {
+        setSessions([{ ...localCurrentRecord, is_current: true }]);
       } else {
         console.warn('[SettingsScreen] sessionsApi.fetchUserSessions is not available');
       }
@@ -524,14 +989,29 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
     } finally {
       setLoadingSessions(false);
     }
-  }, [getEffectiveUserId]);
+  }, [getEffectiveUserId, activeSessionId, user]);
 
   useEffect(() => {
     loadSessions();
   }, [loadSessions]);
 
-  const currentSession = sessions.find((s) => s.is_current) || sessions[0];
-  const otherSessions = sessions.filter((s) => s !== currentSession && !s.is_current);
+  // Re-sync live active devices whenever user opens Active Sessions or brings app to foreground
+  useEffect(() => {
+    if (activeSection === 'sessions' || activeSection === 'all') {
+      loadSessions();
+    }
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && (activeSection === 'sessions' || activeSection === 'all')) {
+        loadSessions();
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [activeSection, loadSessions]);
+
+  const currentSession = sessions.find((s) => s.is_current);
+  const otherSessions = sessions.filter((s) => s !== currentSession);
 
   const formatActivityTime = (isoString?: string) => {
     if (!isoString) return 'Active now';
@@ -686,25 +1166,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
     const sid = activeLocationSession?.session_id || currentSession?.session_id;
 
     try {
-      let geoData: any = null;
+      const gpsRes = await requestStrictDeviceGpsLocation(true);
+      if (!gpsRes.ok || !gpsRes.location) {
+        Alert.alert(
+          'Hardware GPS Required',
+          gpsRes.error || 'Please enable Device Location Access to update your exact GPS coordinates.'
+        );
+        return;
+      }
+
+      const { latitude: lat, longitude: lon, city, state, country, location_label: label, accuracy } =
+        gpsRes.location;
+
+      let isp = activeLocationSession?.isp || currentSession?.isp || 'Mobile / Cellular';
+      let ip = activeLocationSession?.ip_address || currentSession?.ip_address || '';
       try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3500);
-        const res = await fetch('https://ipapi.co/json/', { signal: controller.signal });
-        clearTimeout(timeout);
+        const res = await fetch('https://ipwho.is/');
         if (res.ok) {
-          geoData = await res.json();
+          const geoData = await res.json();
+          if (geoData?.ip) ip = geoData.ip;
+          if (geoData?.connection?.isp) isp = geoData.connection.isp;
         }
       } catch (_) {}
-
-      const lat = geoData?.latitude || 25.5941;
-      const lon = geoData?.longitude || 85.1376;
-      const city = geoData?.city || 'Patna';
-      const state = geoData?.region || 'Bihar';
-      const country = geoData?.country_name || 'India';
-      const isp = geoData?.org || 'Bharti Airtel';
-      const ip = geoData?.ip || '127.0.0.1';
-      const label = `${city}, ${state}, ${country}`;
 
       if (resolvedId && sid) {
         await sessionsApi.updateLiveLocation({
@@ -716,11 +1199,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
           state,
           country,
           location_label: label,
-          ip_address: ip,
+          ip_address: ip || undefined,
           isp,
         });
 
-        setLocationUpdateSuccess(`✓ Live location updated to ${label}`);
+        setLocationUpdateSuccess(
+          `✓ Hardware GPS updated to ${label}${accuracy ? ` (±${accuracy}m)` : ''}`
+        );
         await loadSessions();
         if (activeLocationSession) {
           setActiveLocationSession((prev: any) => ({
@@ -731,7 +1216,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
             state,
             country,
             location_label: label,
-            ip_address: ip,
+            ip_address: ip || prev?.ip_address,
             isp,
           }));
         }
@@ -744,45 +1229,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
   };
 
   const handleDeleteAccount = () => {
-    Alert.alert(
-      'Delete Account',
-      'Are you sure you want to permanently delete your account? In accordance with Apple App Store guidelines and data protection regulations, all your profile details, business credentials, and saved addresses will be deleted.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete Permanently',
-          style: 'destructive',
-          onPress: () => {
-            Alert.alert(
-              'Final Confirmation',
-              'This action is irreversible. Press Confirm to permanently erase your wholesale merchant account.',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Confirm & Delete',
-                  style: 'destructive',
-                  onPress: async () => {
-                    try {
-                      const resolvedId = getEffectiveUserId();
-                      if (resolvedId) {
-                        await supabase.from('addresses').delete().eq('user_id', resolvedId);
-                        await supabase.from('user_sessions').delete().eq('user_id', resolvedId);
-                        await supabase.from('users').delete().eq('id', resolvedId);
-                      }
-                      Alert.alert('Account Deleted', 'Your account and associated data have been permanently removed.');
-                      logout();
-                    } catch (err: any) {
-                      Alert.alert('Account Deletion Notice', 'Your deletion request has been submitted to depot administrators.');
-                      logout();
-                    }
-                  },
-                },
-              ]
-            );
-          },
-        },
-      ]
-    );
+    setShowDeleteAccountModal(true);
   };
 
   // =========================================================================
@@ -795,41 +1242,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [whatsAppUpdates, setWhatsAppUpdates] = useState(true);
 
-  // Safe storage helper with in-memory fallback for simulator/environments without native ExpoSecureStore
-  const safeSettingsStore = useMemo(() => {
-    const memory = new Map<string, string>();
-    return {
+  // Unified persistent settings store backed by @ashirwad/auth safeStore
+  const safeSettingsStore = useMemo(
+    () => ({
       async getItem(key: string): Promise<string | null> {
-        try {
-          const { NativeModules } = require('react-native');
-          const hasExpoSecureStore = Boolean(
-            NativeModules?.ExpoSecureStore ||
-            (global as any)?.expo?.modules?.ExpoSecureStore
-          );
-          if (hasExpoSecureStore) {
-            const SecureStore = require('expo-secure-store');
-            return await SecureStore.getItemAsync(key);
-          }
-        } catch (_) {}
-        return memory.get(key) || null;
+        return safeStore.getItemAsync(key);
       },
       async setItem(key: string, val: string): Promise<void> {
-        try {
-          const { NativeModules } = require('react-native');
-          const hasExpoSecureStore = Boolean(
-            NativeModules?.ExpoSecureStore ||
-            (global as any)?.expo?.modules?.ExpoSecureStore
-          );
-          if (hasExpoSecureStore) {
-            const SecureStore = require('expo-secure-store');
-            await SecureStore.setItemAsync(key, val);
-            return;
-          }
-        } catch (_) {}
-        memory.set(key, val);
+        await safeStore.setItemAsync(key, val);
       },
-    };
-  }, []);
+    }),
+    []
+  );
 
   // Load notification preferences on mount
   useEffect(() => {
@@ -858,7 +1282,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
   const handleTogglePush = async (val: boolean) => {
     setPushEnabled(val);
     try {
-      await safeSettingsStore.setItem('pref_push_enabled', val ? 'true' : 'false');
+      const res = await pushNotificationService.setPushEnabled(val, getEffectiveUserId());
+      if (val && res.permissionDenied) {
+        setPushEnabled(false);
+        Alert.alert(
+          'Notification Permission Required',
+          'Allow Notifications for Ashirwad Connect in your device Settings to receive alerts in your mobile notification tray.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) },
+          ]
+        );
+      }
     } catch (_) {}
   };
   const handleToggleOrderAlerts = async (val: boolean) => {
@@ -892,48 +1327,78 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
     } catch (_) {}
   };
 
-  const shouldShow = (sec: SettingsSection) => activeSection === 'all' || activeSection === sec;
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isPremium = isCustomerPremium(user);
+  const shouldShow = (sec: SettingsSection) => activeSection === sec;
+  const currentMeta = SECTION_META[activeSection] || SECTION_META.all;
+  const activeChannelCount = [
+    pushEnabled,
+    orderTrackingAlerts,
+    smsEnabled,
+    promoAlerts,
+    soundEnabled,
+    whatsAppUpdates,
+  ].filter(Boolean).length;
+
+  const handleHeaderBack = useCallback(() => {
+    if (openedFromHub && activeSection !== 'all') {
+      openSection('all', false);
+      return true;
+    }
+    if (navigation?.goBack) navigation.goBack();
+    else if (navigation?.navigate) navigation.navigate('Profile');
+    return true;
+  }, [openedFromHub, activeSection, openSection, navigation]);
+
+  useEffect(() => {
+    if (!(openedFromHub && activeSection !== 'all')) return;
+    const onBack = () => {
+      openSection('all', false);
+      return true;
+    };
+    const unreg = navigation?.registerBackHandler?.(onBack);
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBack);
+    return () => {
+      unreg?.();
+      sub.remove();
+    };
+  }, [openedFromHub, activeSection, openSection, navigation]);
 
   return (
-    <View style={[styles.container, { backgroundColor: 'transparent' }]}>
-      {/* Top Header & Section Filter Tab Bar */}
-      <View style={[styles.topSegmentedBar, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
-        <View style={styles.headerInfoRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.mainTitle, { color: theme.textPrimary }]}>
-              {activeSection === 'addresses'
-                ? 'Delivery Hubs & Addresses'
-                : activeSection === 'personal'
-                ? 'Commercial Profile'
-                : activeSection === 'sessions'
-                ? 'Security & Active Sessions'
-                : activeSection === 'notifications'
-                ? 'Notification Preferences'
-                : activeSection === 'appearance'
-                ? 'Display & Theme'
-                : 'Account Settings'}
-            </Text>
-            <Text style={[styles.mainSubtitle, { color: theme.textMuted }]} numberOfLines={2}>
-              {activeSection === 'addresses'
-                ? 'Manage wholesale store locations, delivery gates, and dispatch addresses.'
-                : activeSection === 'personal'
-                ? 'Registered commercial identity, authorized manager, and contact numbers.'
-                : activeSection === 'sessions'
-                ? 'Manage authorized devices, IP locations, and security ciphers.'
-                : activeSection === 'notifications'
-                ? 'Customize push banners, live order tracking, and wholesale promotional alerts.'
-                : activeSection === 'appearance'
-                ? 'Personalize interface contrast, dark mode colors, and layout scale.'
-                : 'Manage professional identity, active logins, delivery hubs, and notifications.'}
-            </Text>
-          </View>
-        </View>
+    <View style={[styles.screenContainer, { backgroundColor: 'transparent' }]}>
+      {/* Matching HomeScreen Blurred Ambient Liquid Glass Background */}
+      <BlurredAmbientBackground />
 
-      </View>
+      {/* ── Unified Brand Global Header (Updates Dynamically Per Settings Page) ── */}
+      <AshirwadGlobalHeader
+        showBack={true}
+        onBack={handleHeaderBack}
+        onOpenSidebar={onOpenSidebar || (() => navigation?.openDrawer?.())}
+        onOpenNotifications={onOpenNotifications || (() => navigation?.navigate?.('Notifications'))}
+        unreadNotificationsCount={unreadNotificationsCount}
+        companyName={companyName}
+        territory={currentMeta.title}
+        showNotificationBell={true}
+        rightActionText={
+          activeSection !== 'all'
+            ? 'All Hub'
+            : appLockConfig?.enabled
+              ? '🔒 Lock'
+              : undefined
+        }
+        onRightAction={
+          activeSection !== 'all'
+            ? () => openSection('all', false)
+            : appLockConfig?.enabled
+              ? lockApp
+              : undefined
+        }
+      />
 
       <ScrollView
+        ref={scrollViewRef}
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 14, paddingBottom: 120 }}
+        contentContainerStyle={{ paddingTop: 12, paddingBottom: 150 }}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled={true}
         scrollEventThrottle={16}
@@ -942,18 +1407,294 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
         overScrollMode="always"
       >
         {/* =====================================================================
+            0. EXECUTIVE SETTINGS OVERVIEW HUB (ONLY ON 'all' OVERVIEW PAGE)
+           ===================================================================== */}
+        {activeSection === 'all' && (
+          <>
+            <GlassSectionCard isDark={isDark}>
+              <View style={styles.consoleProfileRow}>
+                <View style={styles.consoleAvatarSquircle}>
+                  {user?.profile_photo_url ? (
+                    <Image source={{ uri: user.profile_photo_url }} style={styles.consoleAvatarImg} />
+                  ) : (
+                    <Text style={styles.consoleAvatarLetter}>
+                      {(fullName || 'A').charAt(0).toUpperCase()}
+                    </Text>
+                  )}
+                  <View style={styles.consoleAvatarCheck}>
+                    <Text style={styles.consoleAvatarCheckText}>✓</Text>
+                  </View>
+                </View>
+
+                <View style={{ flex: 1 }}>
+                  <View style={styles.consoleNameRow}>
+                    <Text
+                      style={[styles.consoleUserName, { color: isDark ? '#f8fafc' : '#0f172a' }]}
+                      numberOfLines={1}
+                    >
+                      {fullName || 'Ashirwad Retailer'}
+                    </Text>
+                    {isPremium ? (
+                      <View style={styles.vipGoldChip}>
+                        <Text style={styles.vipGoldChipText}>👑 VIP GOLD</Text>
+                      </View>
+                    ) : (
+                      <View style={styles.verifiedPartnerPill}>
+                        <Text style={styles.verifiedPartnerText}>● Verified</Text>
+                      </View>
+                    )}
+                  </View>
+
+                  <Text style={[styles.consoleUserEmail, { color: isDark ? '#94a3b8' : '#64748b' }]} numberOfLines={1}>
+                    {user?.email || 'No registered email'}
+                  </Text>
+
+                  <View style={styles.consoleMetaRow}>
+                    <View
+                      style={[
+                        styles.consoleZoneChip,
+                        { backgroundColor: isDark ? 'rgba(30, 41, 59, 0.7)' : 'rgba(241, 245, 249, 0.9)' },
+                      ]}
+                    >
+                      <Text style={[styles.consoleZoneText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                        ⚙️ 8 Dedicated Pages
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              </View>
+
+              {/* Integrated Settings Status Glass Pod */}
+              <View
+                style={[
+                  styles.consoleStatusPod,
+                  {
+                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.74)',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(226, 218, 204, 0.70)',
+                  },
+                ]}
+              >
+                <TouchableOpacity
+                  style={styles.consoleStatCell}
+                  activeOpacity={0.75}
+                  onPress={() => openSection('applock', true)}
+                >
+                  <Text style={[styles.consoleStatLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                    APP LOCK
+                  </Text>
+                  <Text
+                    style={[
+                      styles.consoleStatValue,
+                      { color: appLockConfig?.enabled ? '#059669' : '#f59e0b' },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {appLockConfig?.enabled ? 'Protected' : 'Not Active'}
+                  </Text>
+                </TouchableOpacity>
+
+                <View style={[styles.consoleStatSep, { backgroundColor: isDark ? '#334155' : '#e2e8f0' }]} />
+
+                <TouchableOpacity
+                  style={styles.consoleStatCell}
+                  activeOpacity={0.75}
+                  onPress={() => openSection('sessions', true)}
+                >
+                  <Text style={[styles.consoleStatLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                    SESSIONS
+                  </Text>
+                  <Text style={[styles.consoleStatValue, { color: theme.textPrimary }]} numberOfLines={1}>
+                    {sessions.length} Active
+                  </Text>
+                </TouchableOpacity>
+
+                <View style={[styles.consoleStatSep, { backgroundColor: isDark ? '#334155' : '#e2e8f0' }]} />
+
+                <TouchableOpacity
+                  style={styles.consoleStatCell}
+                  activeOpacity={0.75}
+                  onPress={() => openSection('addresses', true)}
+                >
+                  <Text style={[styles.consoleStatLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                    DELIVERY HUBS
+                  </Text>
+                  <Text style={[styles.consoleStatValue, { color: '#2563eb' }]} numberOfLines={1}>
+                    {addresses.length} {addresses.length === 1 ? 'Hub' : 'Hubs'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </GlassSectionCard>
+
+            {/* Professional Grouped Settings Directory (Each Item Opens Its Separate Dedicated Page) */}
+            {[
+              {
+                groupTitle: 'ACCOUNT & SECURITY',
+                items: [
+                  {
+                    key: 'personal' as SettingsSection,
+                    icon: '👤',
+                    title: 'Commercial Profile',
+                    subtitle: 'Authorized name, registered email & mobile',
+                    pill: 'Verified',
+                    pillColor: '#f0641c',
+                  },
+                  {
+                    key: 'applock' as SettingsSection,
+                    icon: '🛡️',
+                    title: 'App Lock & Biometrics',
+                    subtitle: `${bioCaps?.available ? `${bioCaps.displayName} & ` : ''}4-digit PIN security`,
+                    pill: appLockConfig?.enabled ? 'Protected' : 'Off',
+                    pillColor: appLockConfig?.enabled ? '#059669' : '#64748b',
+                  },
+                  {
+                    key: 'sessions' as SettingsSection,
+                    icon: '🔐',
+                    title: 'Active Sessions & Audit Log',
+                    subtitle: 'Signed-in devices, GPS telemetry & history',
+                    pill: `${sessions.length} Active`,
+                    pillColor: '#0284c7',
+                  },
+                ],
+              },
+              {
+                groupTitle: 'DELIVERY & PREFERENCES',
+                items: [
+                  {
+                    key: 'addresses' as SettingsSection,
+                    icon: '📍',
+                    title: 'Delivery Hubs & Addresses',
+                    subtitle: 'Outlet locations, pincodes & primary hub',
+                    pill: `${addresses.length} Hubs`,
+                    pillColor: '#2563eb',
+                  },
+                  {
+                    key: 'notifications' as SettingsSection,
+                    icon: '🔔',
+                    title: 'Notifications & Channels',
+                    subtitle: 'Push, SMS, WhatsApp & sound controls',
+                    pill: `${activeChannelCount}/6 On`,
+                    pillColor: '#d97706',
+                  },
+                  {
+                    key: 'appearance' as SettingsSection,
+                    icon: '🎨',
+                    title: 'Appearance & Display',
+                    subtitle: 'Light/Dark theme, contrast & layout density',
+                    pill: isDark ? 'Dark' : 'Light',
+                    pillColor: '#7c3aed',
+                  },
+                ],
+              },
+              {
+                groupTitle: 'SUPPORT, LEGAL & ACCOUNT',
+                items: [
+                  {
+                    key: 'support' as SettingsSection,
+                    icon: 'ℹ️',
+                    title: 'Support, Legal & Version',
+                    subtitle: 'Hotline, issue reporter, policies & releases',
+                    pill: 'v3.0.0',
+                    pillColor: '#059669',
+                  },
+                  {
+                    key: 'danger' as SettingsSection,
+                    icon: '⚠️',
+                    title: 'Account Deletion (Danger Zone)',
+                    subtitle: 'Permanent credential removal via Email OTP',
+                    pill: 'OTP',
+                    pillColor: '#dc2626',
+                    isDanger: true,
+                  },
+                ],
+              },
+            ].map((group) => (
+              <React.Fragment key={group.groupTitle}>
+                <View style={styles.directoryGroupHeader}>
+                  <Text style={styles.directoryGroupTitle}>{group.groupTitle}</Text>
+                </View>
+                <GlassSectionCard isDark={isDark} style={{ paddingVertical: 6 }}>
+                  {group.items.map((item, idx) => (
+                    <TouchableOpacity
+                      key={item.key}
+                      activeOpacity={0.72}
+                      onPress={() => openSection(item.key, true)}
+                      style={[
+                        styles.directoryRow,
+                        idx < group.items.length - 1 && {
+                          borderBottomWidth: 1,
+                          borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(226,218,204,0.65)',
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.directoryIconCircle,
+                          { backgroundColor: `${item.pillColor}18` },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 17 }}>{item.icon}</Text>
+                      </View>
+                      <View style={{ flex: 1, marginRight: 8 }}>
+                        <Text
+                          style={[
+                            styles.directoryRowTitle,
+                            { color: (item as any).isDanger ? '#dc2626' : isDark ? '#f8fafc' : '#0f172a' },
+                          ]}
+                        >
+                          {item.title}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.directoryRowSub, { color: isDark ? '#94a3b8' : '#64748b' }]}
+                        >
+                          {item.subtitle}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.directoryStatusPill,
+                          { backgroundColor: `${item.pillColor}18` },
+                        ]}
+                      >
+                        <Text style={[styles.directoryStatusText, { color: item.pillColor }]}>
+                          {item.pill}
+                        </Text>
+                      </View>
+                      <Text style={[styles.directoryChevron, { color: isDark ? '#64748b' : '#94a3b8' }]}>
+                        ›
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </GlassSectionCard>
+              </React.Fragment>
+            ))}
+          </>
+        )}
+
+        {/* =====================================================================
             1. PERSONAL INFORMATION SECTION
            ===================================================================== */}
         {shouldShow('personal') && (
-          <AshirwadCard variant="elevated" style={styles.sectionCard}>
+          <>
+            {activeSection === 'all' && (
+              <SectionDivider
+                badge="01 · COMMERCIAL PROFILE"
+                accentColor="#f0641c"
+                bgTint="rgba(240, 100, 28, 0.14)"
+                borderTint="rgba(240, 100, 28, 0.30)"
+                rightText="Verified Identity"
+                isDark={isDark}
+              />
+            )}
+            <GlassSectionCard isDark={isDark}>
             {/* Section Header */}
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionIconBadge}>
                 <Text style={{ fontSize: 18 }}>👤</Text>
               </View>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+              <View style={{ flex: 1, minWidth: 0, paddingRight: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Text style={[styles.sectionTitle, { color: theme.textPrimary, flexShrink: 1 }]}>
                     Professional Information
                   </Text>
                   <View style={styles.sectionStatusPill}>
@@ -967,7 +1708,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
 
               {!isEditingName ? (
                 <TouchableOpacity
-                  style={[styles.actionHeaderBtn, { borderColor: theme.primary }]}
+                  style={[styles.actionHeaderBtn, { borderColor: theme.primary, flexShrink: 0 }]}
                   onPress={() => setIsEditingName(true)}
                 >
                   <Text style={[styles.actionHeaderBtnText, { color: theme.primary }]}>✏️ Edit Name</Text>
@@ -1009,9 +1750,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
                 <Text style={[styles.bannerUserName, { color: theme.textPrimary }]}>{fullName}</Text>
                 <Text style={[styles.bannerUserEmail, { color: theme.textMuted }]}>{user?.email || 'No registered email'}</Text>
                 <View style={styles.badgeRow}>
-                  <View style={styles.tierBadge}>
-                    <Text style={styles.tierBadgeText}>👑 VIP Wholesale Partner</Text>
-                  </View>
+                  {isPremium ? (
+                    <View style={styles.tierBadge}>
+                      <Text style={styles.tierBadgeText}>👑 VIP Wholesale Partner</Text>
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.tierBadge,
+                        {
+                          backgroundColor: isDark ? 'rgba(148, 163, 184, 0.16)' : '#f1f5f9',
+                          borderColor: isDark ? 'rgba(148, 163, 184, 0.28)' : '#cbd5e1',
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.tierBadgeText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                        ● Standard Wholesale
+                      </Text>
+                    </View>
+                  )}
                   <View style={styles.territoryBadge}>
                     <Text style={styles.territoryBadgeText}>📍 Patna Central Zone</Text>
                   </View>
@@ -1102,570 +1859,284 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
                 <Text style={styles.changePhoneBtnText}>✏️ Change Number</Text>
               </TouchableOpacity>
             </View>
-          </AshirwadCard>
+          </GlassSectionCard>
+          </>
         )}
 
         {/* =====================================================================
-            2. ACTIVE SESSIONS & SECURITY SECTION (Refined Professional UI/UX)
+            2. APP LOCK & BIOMETRIC SECURITY SECTION
            ===================================================================== */}
-        {/* =====================================================================
-            2. ACTIVE SESSIONS & SECURITY SECTION (100% Real Database Telemetry & Audit Log)
-           ===================================================================== */}
-        {shouldShow('sessions') && (
-          <AshirwadCard variant="elevated" style={styles.sectionCard}>
-            {/* Top Section Header */}
+        {shouldShow('applock') && (
+          <>
+            {activeSection === 'all' && (
+              <SectionDivider
+                badge="02 · APP LOCK & BIOMETRICS"
+                accentColor="#059669"
+                bgTint="rgba(5, 150, 105, 0.14)"
+                borderTint="rgba(5, 150, 105, 0.30)"
+                rightText={appLockConfig?.enabled ? 'Protected' : 'Disabled'}
+                isDark={isDark}
+              />
+            )}
+            <GlassSectionCard isDark={isDark}>
             <View style={styles.sectionHeaderRow}>
-              <View style={[styles.sectionIconBadge, { backgroundColor: isDark ? 'rgba(59, 130, 246, 0.2)' : '#dbeafe' }]}>
-                <Text style={{ fontSize: 18 }}>🔐</Text>
+              <View style={[styles.sectionIconBadge, { backgroundColor: isDark ? 'rgba(255, 103, 31, 0.2)' : '#fff7ed' }]}>
+                <Text style={{ fontSize: 18 }}>🛡️</Text>
               </View>
               <View style={{ flex: 1, paddingRight: 6 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                    Active Sessions & Devices
+                    App Lock & Biometric Security
                   </Text>
-                  <View style={styles.activeStatusBadge}>
-                    <View style={styles.activeStatusDot} />
-                    <Text style={styles.activeStatusBadgeText}>
-                      {sessions.length} {sessions.length === 1 ? 'Session' : 'Sessions'} Active
+                  <View
+                    style={[
+                      styles.sectionStatusPill,
+                      {
+                        backgroundColor: appLockConfig?.enabled
+                          ? isDark
+                            ? 'rgba(34, 197, 94, 0.18)'
+                            : '#dcfce7'
+                          : isDark
+                          ? '#1e293b'
+                          : '#f1f5f9',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sectionStatusPillText,
+                        { color: appLockConfig?.enabled ? '#16a34a' : theme.textMuted },
+                      ]}
+                    >
+                      {appLockConfig?.enabled ? '● Protected' : 'Off'}
                     </Text>
                   </View>
                 </View>
                 <Text style={[styles.sectionSubtitle, { color: theme.textMuted }]}>
-                  Real-time telemetry and access control for your authenticated devices.
+                  Automatically locks Ashirwad Connect when closed or minimized using {bioCaps?.available ? `${bioCaps.displayName} & ` : ''}4-digit PIN.
                 </Text>
               </View>
             </View>
 
-            {/* Header Quick Controls */}
-            <View style={styles.quickControlsBar}>
-              <TouchableOpacity
-                onPress={() => setShowMaskedIp(!showMaskedIp)}
-                style={[
-                  styles.maskToggleBtn,
-                  { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#f8fafc', borderColor: isDark ? '#334155' : '#cbd5e1' },
-                ]}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.maskToggleBtnText, { color: theme.textPrimary }]}>
-                  {showMaskedIp ? '👁️ Show Full IP' : '🔒 Mask IP'}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleSignOutCurrent}
-                style={styles.headerSignOutBtn}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.headerSignOutBtnText}>⏻ Sign Out</Text>
-              </TouchableOpacity>
-            </View>
-
-            {loadingSessions && sessions.length === 0 ? (
-              <View style={[styles.loadingTelemetryBox, { backgroundColor: isDark ? '#141d2e' : '#f8fafc', borderColor: theme.border }]}>
-                <ActivityIndicator size="small" color={theme.primary} />
-                <Text style={[styles.loadingTelemetryText, { color: theme.textMuted }]}>
-                  Gathering real device telemetry and active sessions...
-                </Text>
-              </View>
-            ) : currentSession ? (
-              /* CURRENT ACTIVE SESSION CARD */
-              <View
-                style={[
-                  styles.currentDeviceCard,
-                  {
-                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                    borderColor: isDark ? '#166534' : '#86efac',
-                  },
-                ]}
-              >
-                {/* Device Card Header */}
-                <View style={styles.deviceCardTop}>
-                  <View style={styles.deviceIconCircle}>
-                    <Text style={{ fontSize: 26 }}>{currentSession.device_icon || '📱'}</Text>
-                    <View style={styles.devicePulseDot} />
-                  </View>
-
-                  <View style={{ flex: 1, marginHorizontal: 10 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <Text
-                        style={[styles.deviceName, { color: theme.textPrimary }]}
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
-                      >
-                        {cleanDeviceName(currentSession.device_name)}
-                      </Text>
-                      <View style={styles.currentDeviceBadge}>
-                        <View style={styles.pulseInnerDot} />
-                        <Text style={styles.currentDeviceBadgeText}>CURRENT SESSION</Text>
-                      </View>
-                    </View>
-                    <Text style={[styles.deviceMeta, { color: theme.textMuted }]} numberOfLines={1}>
-                      {currentSession.browser || 'Ashirwad Mobile App'} • {currentSession.operating_system || 'iOS'}
-                    </Text>
-                  </View>
-
-                  <View style={styles.activityPill}>
-                    <Text style={styles.activityPillText}>
-                      🟢 {formatActivityTime(currentSession.last_activity_at || currentSession.created_at)}
-                    </Text>
-                  </View>
+            <View style={styles.toggleList}>
+              {/* Master App Lock Toggle */}
+              <View style={styles.toggleRow}>
+                <View style={styles.toggleIconCircle}>
+                  <Text style={{ fontSize: 18 }}>🔒</Text>
                 </View>
-
-                {/* 2x2 Telemetry Info Grid */}
-                <View style={styles.telemetryGrid}>
-                  {/* IP Card */}
-                  <View
-                    style={[
-                      styles.telemetryTile,
-                      {
-                        backgroundColor: isDark ? '#1e293b' : '#f8fafc',
-                        borderColor: isDark ? '#334155' : '#f1f5f9',
-                      },
-                    ]}
-                  >
-                    <Text style={styles.telemetryLabel}>🌐 IP ADDRESS</Text>
-                    <Text
-                      style={[styles.telemetryValue, { color: theme.textPrimary }]}
-                      numberOfLines={1}
-                    >
-                      {maskIp(currentSession.ip_address)}
-                    </Text>
-                    <Text style={[styles.telemetrySub, { color: theme.textMuted }]}>
-                      Detected client IP
-                    </Text>
-                  </View>
-
-                  {/* Location Card (Clickable to Map) */}
-                  <TouchableOpacity
-                    onPress={() => handleOpenMap(currentSession)}
-                    activeOpacity={0.75}
-                    style={[
-                      styles.telemetryTile,
-                      {
-                        backgroundColor: isDark ? '#1e293b' : '#f8fafc',
-                        borderColor: isDark ? '#2563eb' : '#bfdbfe',
-                      },
-                    ]}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <Text style={[styles.telemetryLabel, { color: '#2563eb' }]}>📍 APPROXIMATE LOCATION</Text>
-                      <View style={styles.viewMapPill}>
-                        <Text style={styles.viewMapPillText}>🗺️ Map</Text>
-                      </View>
-                    </View>
-                    <Text
-                      style={[styles.telemetryValue, { color: theme.textPrimary }]}
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                    >
-                      {currentSession.location_label || 'Patna, Bihar, India'}
-                    </Text>
-                    <Text style={[styles.telemetrySub, { color: '#2563eb' }]}>
-                      Tap for coordinates & map
-                    </Text>
-                  </TouchableOpacity>
-
-                  {/* Signed In */}
-                  <View
-                    style={[
-                      styles.telemetryTile,
-                      {
-                        backgroundColor: isDark ? '#1e293b' : '#f8fafc',
-                        borderColor: isDark ? '#334155' : '#f1f5f9',
-                      },
-                    ]}
-                  >
-                    <Text style={styles.telemetryLabel}>🕐 SIGNED IN</Text>
-                    <Text
-                      style={[styles.telemetryValue, { color: theme.textPrimary }]}
-                      numberOfLines={1}
-                    >
-                      {formatLoginDate(currentSession.created_at)}
-                    </Text>
-                    <Text style={[styles.telemetrySub, { color: theme.textMuted }]}>
-                      Rendered in local timezone
-                    </Text>
-                  </View>
-
-                  {/* Session Reference */}
-                  <View
-                    style={[
-                      styles.telemetryTile,
-                      {
-                        backgroundColor: isDark ? '#1e293b' : '#f8fafc',
-                        borderColor: isDark ? '#334155' : '#f1f5f9',
-                      },
-                    ]}
-                  >
-                    <Text style={styles.telemetryLabel}>🛡️ SESSION REFERENCE</Text>
-                    <Text
-                      style={[styles.telemetryValue, { color: theme.textPrimary, fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' }]}
-                      numberOfLines={1}
-                    >
-                      ••••••{String(currentSession.session_id || '').slice(-6).toUpperCase()}
-                    </Text>
-                    <Text style={[styles.telemetrySub, { color: theme.textMuted }]}>
-                      Cryptographic reference
-                    </Text>
-                  </View>
+                <View style={styles.toggleTextContainer}>
+                  <Text style={[styles.toggleLabel, { color: theme.textPrimary }]}>Enable App Lock</Text>
+                  <Text style={[styles.toggleDesc, { color: theme.textMuted }]}>
+                    Always requires verification whenever the app is closed & reopened.
+                  </Text>
                 </View>
-
-                {/* Interactive Action Row */}
-                <View style={[styles.sessionBottomBar, { borderTopColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap', flex: 1 }}>
-                    <TouchableOpacity
-                      onPress={() => setExpandedDetails(!expandedDetails)}
-                      style={[styles.detailsToggleBtn, { backgroundColor: isDark ? '#1e293b' : '#eff6ff', borderColor: isDark ? '#334155' : '#bfdbfe' }]}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={[styles.detailsToggleBtnText, { color: '#2563eb' }]}>
-                        {expandedDetails ? '▲ Hide details' : '▼ Details'}
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      onPress={() => handleOpenMap(currentSession)}
-                      style={[styles.locMapBtn, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9', borderColor: isDark ? '#334155' : '#e2e8f0', borderWidth: 1 }]}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={[styles.locMapBtnText, { color: theme.textPrimary }]}>🗺️ Map</Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  <TouchableOpacity
-                    onPress={handleSignOutCurrent}
-                    style={styles.signOutDeviceBtn}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.signOutDeviceBtnText}>Sign Out</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Expandable Device Diagnostics (8 Rich Fields matching website) */}
-                {expandedDetails && (
-                  <View
-                    style={[
-                      styles.expandedDetailsGrid,
-                      {
-                        borderColor: isDark ? '#1e293b' : '#e2e8f0',
-                        backgroundColor: isDark ? '#1e293b' : '#f8fafc',
-                      },
-                    ]}
-                  >
-                    <View style={styles.diagItem}>
-                      <Text style={styles.diagLabel}>📱 DEVICE CATEGORY</Text>
-                      <Text style={[styles.diagValue, { color: theme.textPrimary }]}>
-                        {currentSession.device_type || 'Mobile Phone'}
-                      </Text>
-                    </View>
-
-                    <View style={styles.diagItem}>
-                      <Text style={styles.diagLabel}>🏷️ DEVICE MODEL</Text>
-                      <Text style={[styles.diagValue, { color: theme.textPrimary }]}>
-                        {currentSession.device_model && currentSession.device_model !== 'Unavailable'
-                          ? currentSession.device_model
-                          : cleanDeviceName(currentSession.device_name)}
-                      </Text>
-                    </View>
-
-                    <View style={styles.diagItem}>
-                      <Text style={styles.diagLabel}>💻 OPERATING SYSTEM</Text>
-                      <Text style={[styles.diagValue, { color: theme.textPrimary }]}>
-                        {currentSession.operating_system || 'iOS'}
-                      </Text>
-                    </View>
-
-                    <View style={styles.diagItem}>
-                      <Text style={styles.diagLabel}>🌐 BROWSER & ENGINE</Text>
-                      <Text style={[styles.diagValue, { color: theme.textPrimary }]}>
-                        {currentSession.browser || 'Ashirwad Mobile App'}
-                      </Text>
-                    </View>
-
-                    <View style={styles.diagItem}>
-                      <Text style={styles.diagLabel}>🖥️ SCREEN RESOLUTION</Text>
-                      <Text style={[styles.diagValue, { color: theme.textPrimary }]}>
-                        {currentSession.screen_resolution && currentSession.screen_resolution !== 'Unavailable'
-                          ? currentSession.screen_resolution
-                          : `${Math.round(Dimensions.get('window').width)} × ${Math.round(Dimensions.get('window').height)}`}
-                      </Text>
-                    </View>
-
-                    <View style={styles.diagItem}>
-                      <Text style={styles.diagLabel}>🕒 SYSTEM TIMEZONE</Text>
-                      <Text style={[styles.diagValue, { color: theme.textPrimary }]}>
-                        {currentSession.timezone || 'Asia/Kolkata (IST)'}
-                      </Text>
-                    </View>
-
-                    <TouchableOpacity
-                      style={styles.diagItem}
-                      onPress={() => handleOpenMap(currentSession)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={[styles.diagLabel, { color: '#2563eb' }]}>📍 HIGH-ACCURACY LOCATION ↗</Text>
-                      <Text style={[styles.diagValue, { color: '#2563eb' }]} numberOfLines={1}>
-                        {currentSession.location_label || 'Patna, Bihar, India'}
-                      </Text>
-                    </TouchableOpacity>
-
-                    <View style={styles.diagItem}>
-                      <Text style={styles.diagLabel}>🏢 NETWORK / ISP</Text>
-                      <Text style={[styles.diagValue, { color: theme.textPrimary }]}>
-                        {currentSession.isp || 'Bharti Airtel / Cellular'}
-                      </Text>
-                    </View>
-                  </View>
-                )}
-              </View>
-            ) : null}
-
-            {/* OTHER ACTIVE SESSIONS */}
-            <View style={styles.otherDevicesHeader}>
-              <View style={{ flex: 1, paddingRight: 8 }}>
-                <Text style={[styles.otherDevicesTitle, { color: theme.textPrimary }]}>
-                  Other Active Devices
-                </Text>
-                <Text style={[styles.otherDevicesSub, { color: theme.textMuted }]}>
-                  Sessions logged in from other browsers or phones.
-                </Text>
+                <Switch
+                  value={Boolean(appLockConfig?.enabled)}
+                  onValueChange={handleToggleAppLock}
+                  trackColor={{ false: '#cbd5e1', true: theme.primary }}
+                />
               </View>
 
-              {otherSessions.length > 0 && (
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
+              {/* Platform-Adaptive Biometrics Toggle */}
+              <View style={styles.toggleRow}>
+                <View style={styles.toggleIconCircle}>
+                  <Text style={{ fontSize: 18 }}>
+                    {bioCaps?.biometricType === 'face_id' || bioCaps?.biometricType === 'face_unlock' ? '🪪' : '👆'}
+                  </Text>
+                </View>
+                <View style={styles.toggleTextContainer}>
+                  <Text style={[styles.toggleLabel, { color: theme.textPrimary }]}>
+                    {bioCaps?.available
+                      ? `Unlock with ${bioCaps.displayName}`
+                      : Platform.OS === 'ios'
+                      ? 'Face ID / Touch ID Unlock'
+                      : 'Fingerprint / Face Unlock'}
+                  </Text>
+                  <Text style={[styles.toggleDesc, { color: theme.textMuted }]}>
+                    {bioCaps?.available
+                      ? `${bioCaps.displayName} detected & ready on this device.`
+                      : bioCaps?.hasHardware
+                      ? 'Biometrics not enrolled in device Settings. Fallback PIN is active.'
+                      : 'Hardware biometrics unavailable; 4-digit App Lock PIN will be used.'}
+                  </Text>
+                </View>
+                <Switch
+                  value={Boolean(appLockConfig?.useBiometrics && bioCaps?.available)}
+                  onValueChange={handleToggleAppLockBiometrics}
+                  trackColor={{ false: '#cbd5e1', true: theme.primary }}
+                />
+              </View>
+
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
+              {/* 4-Digit Backup / Primary App Lock PIN */}
+              <View style={styles.toggleRow}>
+                <View style={styles.toggleIconCircle}>
+                  <Text style={{ fontSize: 18 }}>🔢</Text>
+                </View>
+                <View style={styles.toggleTextContainer}>
+                  <Text style={[styles.toggleLabel, { color: theme.textPrimary }]}>
+                    4-Digit Backup App PIN
+                  </Text>
+                  <Text style={[styles.toggleDesc, { color: theme.textMuted }]}>
+                    {appLockConfig?.hasPin
+                      ? 'Configured • Unlocks app whenever Face ID or Fingerprint fails.'
+                      : 'Not created yet • Required as fallback if biometrics do not match.'}
+                  </Text>
+                </View>
                 <TouchableOpacity
-                  style={styles.signOutAllBtn}
-                  onPress={handleSignOutAllOthers}
-                  disabled={revokingAll}
-                  activeOpacity={0.7}
+                  onPress={handleOpenPinSetup}
+                  style={[
+                    styles.appLockPinBtn,
+                    {
+                      backgroundColor: isDark ? 'rgba(255, 103, 31, 0.16)' : '#fff7ed',
+                      borderColor: isDark ? 'rgba(255, 103, 31, 0.4)' : '#fed7aa',
+                    },
+                  ]}
+                  activeOpacity={0.75}
                 >
-                  <Text style={styles.signOutAllBtnText}>
-                    {revokingAll ? 'Signing out...' : 'Sign Out All Other Devices'}
+                  <Text style={styles.appLockPinBtnText}>
+                    {appLockConfig?.hasPin ? 'Change PIN' : 'Create PIN'}
                   </Text>
                 </TouchableOpacity>
-              )}
-            </View>
-
-            {otherSessions.length === 0 ? (
-              <View
-                style={[
-                  styles.noOtherSessionsBox,
-                  {
-                    backgroundColor: isDark ? '#141d2e' : '#f8fafc',
-                    borderColor: isDark ? '#1e293b' : '#e2e8f0',
-                  },
-                ]}
-              >
-                <Text style={[styles.noOtherSessionsText, { color: theme.textMuted }]}>
-                  🛡️ No other active sessions detected. Your account is isolated and secure.
-                </Text>
               </View>
-            ) : (
-              <View style={{ gap: 10, marginBottom: 18 }}>
-                {otherSessions.map((oth) => (
-                  <View
-                    key={oth.session_id || oth.id}
-                    style={[
-                      styles.otherDeviceCard,
-                      {
-                        backgroundColor: isDark ? '#141d2e' : '#f8fafc',
-                        borderColor: isDark ? '#1e293b' : '#e2e8f0',
-                      },
-                    ]}
-                  >
-                    <View style={styles.otherDeviceIconBox}>
-                      <Text style={{ fontSize: 20 }}>{oth.device_icon || '💻'}</Text>
-                    </View>
-                    <View style={{ flex: 1, marginHorizontal: 10 }}>
-                      <Text
-                        style={[styles.otherDeviceName, { color: theme.textPrimary }]}
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
-                      >
-                        {cleanDeviceName(oth.device_name)}
-                      </Text>
-                      <Text
-                        style={[styles.otherDeviceMeta, { color: theme.textMuted }]}
-                        numberOfLines={1}
-                      >
-                        {oth.browser || 'Browser'} • {oth.operating_system || 'OS'}
-                      </Text>
-                      <Text
-                        style={[styles.otherDeviceSubMeta, { color: theme.textMuted }]}
-                        numberOfLines={1}
-                      >
-                        IP: {maskIp(oth.ip_address)} • {oth.location_label || 'Location unavailable'}
-                      </Text>
-                      <Text style={[styles.otherDeviceActivityText, { color: '#16a34a' }]}>
-                        {formatActivityTime(oth.last_activity_at)}
-                      </Text>
+
+              {/* Auto-Lock Timing Chips + Test Lock Now */}
+              {appLockConfig?.enabled && (
+                <>
+                  <View style={[styles.divider, { backgroundColor: theme.border }]} />
+                  <View style={{ paddingVertical: 10 }}>
+                    <Text style={[styles.toggleLabel, { color: theme.textPrimary, marginBottom: 4 }]}>
+                      Auto-Lock Delay When Minimized
+                    </Text>
+                    <Text style={[styles.toggleDesc, { color: theme.textMuted, marginBottom: 10 }]}>
+                      Note: Closing the app always locks immediately on next launch.
+                    </Text>
+                    <View style={styles.autoLockChipsRow}>
+                      {[
+                        { label: 'Immediately', val: 0 as AppLockTimeoutSeconds },
+                        { label: '30 sec', val: 30 as AppLockTimeoutSeconds },
+                        { label: '1 min', val: 60 as AppLockTimeoutSeconds },
+                        { label: '5 min', val: 300 as AppLockTimeoutSeconds },
+                      ].map((opt) => {
+                        const selected = (appLockConfig.lockTimeoutSeconds ?? 0) === opt.val;
+                        return (
+                          <TouchableOpacity
+                            key={opt.val}
+                            activeOpacity={0.75}
+                            onPress={() => handleSelectAutoLockDelay(opt.val)}
+                            style={[
+                              styles.autoLockChip,
+                              {
+                                backgroundColor: selected
+                                  ? '#ff671f'
+                                  : isDark
+                                  ? '#1e293b'
+                                  : '#f1f5f9',
+                                borderColor: selected
+                                  ? '#ff671f'
+                                  : isDark
+                                  ? '#334155'
+                                  : '#cbd5e1',
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.autoLockChipText,
+                                { color: selected ? '#ffffff' : theme.textPrimary },
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
                     </View>
 
                     <TouchableOpacity
-                      style={styles.signOutSingleBtn}
-                      disabled={revokingId === (oth.session_id || oth.id)}
-                      onPress={() => handleSignOutOther(oth.session_id || oth.id!)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.signOutSingleBtnText}>
-                        {revokingId === (oth.session_id || oth.id) ? 'Revoking...' : 'Sign Out'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                ))}
-              </View>
-            )}
-
-            {/* LOGIN HISTORY & SECURITY AUDIT LOG (100% REAL FROM DATABASE, MATCHING WEBSITE) */}
-            <View style={styles.historySectionHeader}>
-              <View style={{ flex: 1, paddingRight: 8 }}>
-                <Text style={[styles.otherDevicesTitle, { color: theme.textPrimary }]}>
-                  Login History & Security Activity
-                </Text>
-                <Text style={[styles.otherDevicesSub, { color: theme.textMuted }]}>
-                  Comprehensive record of sign-in, location telemetry, and sign-out timestamps.
-                </Text>
-              </View>
-              <View style={[styles.historyCountBadge, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-                <Text style={[styles.historyCountBadgeText, { color: isDark ? '#94a3b8' : '#475569' }]}>
-                  {history.length} Events Logged
-                </Text>
-              </View>
-            </View>
-
-            {history.length === 0 ? (
-              <View style={[styles.noOtherSessionsBox, { backgroundColor: isDark ? '#141d2e' : '#f8fafc', borderColor: isDark ? '#1e293b' : '#e2e8f0' }]}>
-                <Text style={[styles.noOtherSessionsText, { color: theme.textMuted }]}>
-                  No recent login events recorded.
-                </Text>
-              </View>
-            ) : (
-              <View style={{ gap: 10 }}>
-                {history.slice(0, 10).map((evt) => {
-                  const isSessionActive = Boolean(evt.is_active && !evt.logout_at && evt.status !== 'Signed out');
-                  const loginLoc = evt.location_label || 'Patna, Bihar, India';
-                  const logoutLoc = evt.logout_location || loginLoc;
-
-                  return (
-                    <View
-                      key={evt.id || evt.session_id}
+                      onPress={lockApp}
+                      activeOpacity={0.8}
                       style={[
-                        styles.historyItemCard,
+                        styles.testLockBtn,
                         {
-                          backgroundColor: isSessionActive
-                            ? isDark
-                              ? '#064e3b22'
-                              : '#f0fdf4'
-                            : isDark
-                            ? '#141d2e'
-                            : '#f8fafc',
-                          borderColor: isSessionActive
-                            ? isDark
-                              ? '#059669'
-                              : '#86efac'
-                            : isDark
-                            ? '#1e293b'
-                            : '#e2e8f0',
+                          backgroundColor: isDark ? 'rgba(59, 130, 246, 0.14)' : '#eff6ff',
+                          borderColor: isDark ? 'rgba(59, 130, 246, 0.35)' : '#bfdbfe',
                         },
                       ]}
                     >
-                      {/* Top Bar: Device & Status */}
-                      <View style={styles.historyTopRow}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                          <View
-                            style={[
-                              styles.historyDeviceIconBox,
-                              { backgroundColor: isSessionActive ? '#dcfce7' : isDark ? '#334155' : '#e2e8f0' },
-                            ]}
-                          >
-                            <Text style={{ fontSize: 16 }}>{evt.device_icon || (evt.device_type?.toLowerCase().includes('mobile') ? '📱' : '💻')}</Text>
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <Text style={[styles.historyDeviceTitle, { color: theme.textPrimary }]} numberOfLines={1}>
-                              {cleanDeviceName(evt.device_name || 'Mobile Device')} • {evt.browser || 'Ashirwad App'}
-                            </Text>
-                            <Text style={[styles.historyDeviceSub, { color: theme.textMuted }]} numberOfLines={1}>
-                              {evt.operating_system || 'iOS'} • IP: {maskIp(evt.ip_address)}
-                            </Text>
-                          </View>
-                        </View>
-
-                        <View>
-                          {isSessionActive ? (
-                            <View style={styles.activePillBadge}>
-                              <View style={styles.activePillDot} />
-                              <Text style={styles.activePillText}>ACTIVE NOW</Text>
-                            </View>
-                          ) : (
-                            <View style={styles.signedOutPillBadge}>
-                              <Text style={styles.signedOutPillText}>⏻ Signed Out</Text>
-                            </View>
-                          )}
-                        </View>
-                      </View>
-
-                      {/* Two-Column Grid: Login Info & Logout Info */}
-                      <View style={styles.historyTwoColGrid}>
-                        {/* Login Details */}
-                        <View style={[styles.historySubTile, { backgroundColor: isDark ? '#0f172a' : '#ffffff', borderColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-                          <Text style={[styles.historyColHeader, { color: '#16a34a' }]}>
-                            🟢 LOGGED IN
-                          </Text>
-                          <Text style={[styles.historyTimeText, { color: theme.textPrimary }]}>
-                            {formatLoginDate(evt.login_at)}
-                          </Text>
-                          <TouchableOpacity
-                            onPress={() => handleOpenMap(evt)}
-                            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}
-                            activeOpacity={0.7}
-                          >
-                            <Text style={{ fontSize: 11 }}>📍</Text>
-                            <Text style={[styles.historyLocText, { color: '#2563eb' }]} numberOfLines={1}>
-                              {loginLoc}
-                            </Text>
-                            <Text style={{ fontSize: 10 }}>🗺️</Text>
-                          </TouchableOpacity>
-                        </View>
-
-                        {/* Logout Details */}
-                        <View style={[styles.historySubTile, { backgroundColor: isDark ? '#0f172a' : '#ffffff', borderColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-                          <Text style={[styles.historyColHeader, { color: isSessionActive ? '#2563eb' : '#ef4444' }]}>
-                            {isSessionActive ? '🔵 CURRENT SESSION' : '🔴 LOGGED OUT'}
-                          </Text>
-                          <Text style={[styles.historyTimeText, { color: theme.textPrimary }]}>
-                            {isSessionActive
-                              ? 'Active session in progress'
-                              : evt.logout_at
-                              ? formatLoginDate(evt.logout_at)
-                              : 'Signed out'}
-                          </Text>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
-                            <Text style={{ fontSize: 11 }}>📍</Text>
-                            <Text style={[styles.historyLocText, { color: theme.textMuted }]} numberOfLines={1}>
-                              {isSessionActive ? 'Current active device' : logoutLoc}
-                            </Text>
-                          </View>
-                          {!isSessionActive && (
-                            <View style={styles.logoutReasonPill}>
-                              <Text style={styles.logoutReasonText} numberOfLines={1}>
-                                ℹ️ {evt.logout_reason || 'Logged out due to new login'}
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-          </AshirwadCard>
+                      <Text style={styles.testLockBtnText}>🔒 Lock App Now (Test Lock Screen)</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
+            </View>
+          </GlassSectionCard>
+          </>
         )}
 
         {/* =====================================================================
-            3. SAVED ADDRESSES SECTION (Delivery Hubs - Redesigned UI/UX)
+            3. ACTIVE SESSIONS & SECURITY SECTION (Redesigned Frosted Glass UI + Live Map)
+           ===================================================================== */}
+        {shouldShow('sessions') && (
+          <>
+            {activeSection === 'all' && (
+              <SectionDivider
+                badge="03 · SESSIONS & AUDIT LOG"
+                accentColor="#0284c7"
+                bgTint="rgba(2, 132, 199, 0.14)"
+                borderTint="rgba(2, 132, 199, 0.30)"
+                rightText={`${sessions.length} Active`}
+                isDark={isDark}
+              />
+            )}
+            <AshirwadActiveSessionsSection
+              isDark={isDark}
+              theme={theme}
+              sessions={sessions}
+              history={history}
+              currentSession={currentSession}
+              otherSessions={otherSessions}
+              loadingSessions={loadingSessions}
+              showMaskedIp={showMaskedIp}
+              expandedDetails={expandedDetails}
+              revokingId={revokingId}
+              revokingAll={revokingAll}
+              updatingLocation={updatingLocation}
+              onToggleMaskIp={() => setShowMaskedIp(!showMaskedIp)}
+              onToggleExpandedDetails={() => setExpandedDetails(!expandedDetails)}
+              onRefreshSessions={loadSessions}
+              onSyncCurrentGps={handleRefreshDeviceLocation}
+              onOpenMap={handleOpenMap}
+              onSignOutCurrent={handleSignOutCurrent}
+              onSignOutOther={handleSignOutOther}
+              onSignOutAllOthers={handleSignOutAllOthers}
+              formatActivityTime={formatActivityTime}
+              formatLoginDate={formatLoginDate}
+              maskIp={maskIp}
+              cleanDeviceName={cleanDeviceName}
+            />
+          </>
+        )}
+
+        {/* =====================================================================
+            4. SAVED ADDRESSES SECTION (Delivery Hubs - Redesigned UI/UX)
            ===================================================================== */}
         {shouldShow('addresses') && (
-          <AshirwadCard variant="elevated" style={styles.sectionCard}>
+          <>
+            {activeSection === 'all' && (
+              <SectionDivider
+                badge="04 · DELIVERY HUBS & ADDRESSES"
+                accentColor="#2563eb"
+                bgTint="rgba(37, 99, 235, 0.14)"
+                borderTint="rgba(37, 99, 235, 0.30)"
+                rightText={`${addresses.length} ${addresses.length === 1 ? 'Hub' : 'Hubs'}`}
+                isDark={isDark}
+              />
+            )}
+            <GlassSectionCard isDark={isDark}>
             {/* Redesigned Section Header without any overlap */}
             <View style={styles.hubHeaderContainer}>
               <View style={styles.hubHeaderTopRow}>
@@ -1954,14 +2425,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
                 })}
               </View>
             )}
-          </AshirwadCard>
+          </GlassSectionCard>
+          </>
         )}
 
         {/* =====================================================================
-            4. NOTIFICATIONS SECTION
+            5. NOTIFICATIONS SECTION
            ===================================================================== */}
         {shouldShow('notifications') && (
-          <AshirwadCard variant="elevated" style={styles.sectionCard}>
+          <>
+            {activeSection === 'all' && (
+              <SectionDivider
+                badge="05 · NOTIFICATIONS & CHANNELS"
+                accentColor="#d97706"
+                bgTint="rgba(217, 119, 6, 0.14)"
+                borderTint="rgba(217, 119, 6, 0.30)"
+                rightText={`${activeChannelCount} Active`}
+                isDark={isDark}
+              />
+            )}
+            <GlassSectionCard isDark={isDark}>
             {/* Section Header */}
             <View style={styles.sectionHeaderRow}>
               <View style={[styles.sectionIconBadge, { backgroundColor: 'rgba(245, 158, 11, 0.12)' }]}>
@@ -2112,14 +2595,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
                 />
               </View>
             </View>
-          </AshirwadCard>
+          </GlassSectionCard>
+          </>
         )}
 
         {/* =====================================================================
-            5. APPEARANCE & DISPLAY SECTION
+            6. APPEARANCE & DISPLAY SECTION
            ===================================================================== */}
         {shouldShow('appearance') && (
-          <AshirwadCard variant="elevated" style={styles.sectionCard}>
+          <>
+            {activeSection === 'all' && (
+              <SectionDivider
+                badge="06 · APPEARANCE & DISPLAY"
+                accentColor="#7c3aed"
+                bgTint="rgba(124, 58, 237, 0.14)"
+                borderTint="rgba(124, 58, 237, 0.30)"
+                rightText={isDark ? 'Dark Theme' : 'Light Theme'}
+                isDark={isDark}
+              />
+            )}
+            <GlassSectionCard isDark={isDark}>
             {/* Section Header */}
             <View style={styles.sectionHeaderRow}>
               <View style={[styles.sectionIconBadge, { backgroundColor: 'rgba(139, 92, 246, 0.12)' }]}>
@@ -2257,14 +2752,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
                 />
               </View>
             </View>
-          </AshirwadCard>
+          </GlassSectionCard>
+          </>
         )}
 
         {/* =====================================================================
-            ABOUT & SUPPORT ACTION CARD
+            7. ABOUT & SUPPORT ACTION CARD
            ===================================================================== */}
-        {activeSection === 'all' && (
-          <AshirwadCard variant="elevated" style={styles.sectionCard}>
+        {shouldShow('support') && (
+          <>
+            {activeSection === 'all' && (
+              <SectionDivider
+                badge="07 · SUPPORT, LEGAL & VERSION"
+                accentColor="#059669"
+                bgTint="rgba(5, 150, 105, 0.14)"
+                borderTint="rgba(5, 150, 105, 0.30)"
+                rightText="Commercial Help"
+                isDark={isDark}
+              />
+            )}
+            <GlassSectionCard isDark={isDark}>
             <View style={styles.sectionHeaderRow}>
               <View style={[styles.sectionIconBadge, { backgroundColor: 'rgba(16, 185, 129, 0.12)' }]}>
                 <Text style={{ fontSize: 18 }}>ℹ️</Text>
@@ -2339,7 +2846,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
               style={styles.actionRow}
               onPress={() => {
                 if (navigation?.navigate) {
-                  navigation.navigate('LegalPolicies');
+                  navigation.navigate('TermsConditions');
                 } else {
                   Alert.alert('Terms & Policies', 'Authorized commercial distribution license regulations apply.');
                 }
@@ -2347,9 +2854,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Text style={{ fontSize: 18 }}>📜</Text>
-                <Text style={[styles.rowLabel, { color: theme.textPrimary }]}>Commercial & Tax Policies</Text>
+                <View>
+                  <Text style={[styles.rowLabel, { color: theme.textPrimary }]}>Legal & Commercial Policies</Text>
+                  <Text style={{ fontSize: 11, color: theme.textMuted, marginTop: 1 }}>
+                    Terms, Privacy, Shipping & Return Policies
+                  </Text>
+                </View>
               </View>
-              <Text style={{ color: theme.textMuted, fontSize: 13, fontWeight: '700' }}>View ›</Text>
+              <Text style={{ color: theme.textMuted, fontSize: 13, fontWeight: '700' }}>Open ›</Text>
             </TouchableOpacity>
 
             <View style={[styles.divider, { backgroundColor: theme.border }]} />
@@ -2362,8 +2874,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
                 if (navigation?.navigate) {
                   navigation.navigate('VersionDetails');
                 } else {
-                  const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '2.8.0';
-                  const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Application.nativeBuildVersion : 29;
+                  const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '3.0.0';
+                  const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Application.nativeBuildVersion : 30;
                   Alert.alert(
                     'Ashirwad Connect',
                     `Version ${runningVer} (Build ${runningBuild})\nProduction Release • Bihar & Eastern Region`
@@ -2376,12 +2888,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
                 <View>
                   <Text style={[styles.rowLabel, { color: theme.textPrimary }]}>App Version & Release Notes</Text>
                   {(() => {
-                    const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '2.8.0';
-                    const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Number(Application.nativeBuildVersion) : 29;
-                    const isOlder = runningVer < '2.8.0' || runningBuild < 29;
+                    const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '3.0.0';
+                    const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Number(Application.nativeBuildVersion) : 30;
+                    const isOlder = compareSemver(runningVer, '3.0.0') < 0 || runningBuild < 30;
                     return (
                       <Text style={{ fontSize: 11, color: isOlder ? '#2563eb' : '#16a34a', fontWeight: '700', marginTop: 1 }}>
-                        v{runningVer} (Build {runningBuild}) {isOlder ? '• ⚡ Update to v2.8.0 Available' : '• Stable Up to Date'}
+                        v{runningVer} (Build {runningBuild}) {isOlder ? '• ⚡ Update to v3.0.0 Available' : '• Stable Up to Date'}
                       </Text>
                     );
                   })()}
@@ -2389,9 +2901,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 {(() => {
-                  const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '2.8.0';
-                  const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Number(Application.nativeBuildVersion) : 29;
-                  const isOlder = runningVer < '2.8.0' || runningBuild < 29;
+                  const runningVer = (Application.nativeApplicationVersion && Application.nativeApplicationVersion !== '1.0.0') ? Application.nativeApplicationVersion : '3.0.0';
+                  const runningBuild = (Application.nativeBuildVersion && Application.nativeBuildVersion !== '1') ? Number(Application.nativeBuildVersion) : 30;
+                  const isOlder = compareSemver(runningVer, '3.0.0') < 0 || runningBuild < 30;
                   if (!isOlder) return null;
                   return (
                     <View style={{ backgroundColor: '#2563eb', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
@@ -2417,15 +2929,47 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
             >
               <Text style={styles.logoutBtnText}>🚪 Sign Out Account</Text>
             </TouchableOpacity>
+          </GlassSectionCard>
+          </>
+        )}
 
-            {/* Apple Guideline 5.1.1(v) Account Deletion */}
-            <TouchableOpacity
-              style={styles.deleteAccountBtn}
-              onPress={handleDeleteAccount}
-            >
-              <Text style={styles.deleteAccountBtnText}>⚠️ Delete Account & Data</Text>
-            </TouchableOpacity>
-          </AshirwadCard>
+        {/* =====================================================================
+            8. DANGER ZONE: PERMANENT ACCOUNT DELETION (WITH REGISTERED EMAIL OTP)
+           ===================================================================== */}
+        {shouldShow('danger') && (
+          <>
+            <SectionDivider
+              badge="⚠️ DANGER ZONE • PERMANENT DELETION"
+              accentColor="#dc2626"
+              bgTint="rgba(220, 38, 38, 0.14)"
+              borderTint="rgba(220, 38, 38, 0.30)"
+              rightText="Email OTP Required"
+              isDark={isDark}
+            />
+            <GlassSectionCard isDark={isDark} variant="danger">
+              <View style={styles.sectionHeaderRow}>
+                <View style={[styles.sectionIconBadge, { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.22)' : '#fee2e2' }]}>
+                  <Text style={{ fontSize: 18 }}>⚠️</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.sectionTitle, { color: '#dc2626' }]}>
+                    Permanent Account Deletion
+                  </Text>
+                  <Text style={[styles.sectionSubtitle, { color: theme.textMuted }]}>
+                    Permanently delete your account, profile data, and login credentials via 6-digit Email OTP verification. Once deleted, a final confirmation email with device, time region, IP & location details will be sent.
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.deleteAccountBtn}
+                onPress={handleDeleteAccount}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.deleteAccountBtnText}>⚠️ Delete Account & Credentials Permanently</Text>
+              </TouchableOpacity>
+            </GlassSectionCard>
+          </>
         )}
       </ScrollView>
 
@@ -2436,9 +2980,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
         visible={showPhoneModal}
         transparent
         animationType="fade"
+        statusBarTranslucent
         onRequestClose={() => setShowPhoneModal(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
+        >
+          <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>Update Phone Number</Text>
             <Text style={[styles.modalSubtitle, { color: theme.textMuted }]}>
@@ -2486,171 +3035,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
             </View>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* =====================================================================
-          LOCATION & INTERACTIVE MAP POPUP MODAL (100% Real Live Telemetry)
+          INTERACTIVE SESSION GEOLOCATION & MAP MODAL (Real Leaflet Pan/Zoom + Satellite)
          ===================================================================== */}
-      <Modal
+      <AshirwadSessionMapModal
         visible={showLocationModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowLocationModal(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.locationModalCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            {/* Header with Title and Close Button */}
-            <View style={styles.modalHeaderRow}>
-              <View style={{ flex: 1, paddingRight: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>Session Geolocation & Map</Text>
-                  <View style={styles.liveTelemetryBadge}>
-                    <Text style={styles.liveTelemetryBadgeText}>📍 Live Telemetry</Text>
-                  </View>
-                </View>
-                <Text style={[styles.modalSubtitle, { color: theme.textMuted }]}>
-                  Audited device coordinates and network security telemetry.
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setShowLocationModal(false)}
-                style={[styles.modalCloseIconBtn, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#f1f5f9' }]}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Text style={{ fontSize: 14, color: theme.textMuted, fontWeight: '700' }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            {locationUpdateSuccess ? (
-              <View style={styles.locSuccessBanner}>
-                <Text style={styles.locSuccessText}>{locationUpdateSuccess}</Text>
-              </View>
-            ) : null}
-
-            {(() => {
-              const locSess = activeLocationSession || currentSession;
-              if (!locSess) return null;
-              return (
-                <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 380 }}>
-                  {/* 4 Telemetry Summary Cards in 2x2 Grid */}
-                  <View style={styles.mapTelemetryGrid}>
-                    {/* Card 1: Public IP & ISP */}
-                    <View style={[styles.mapTelemetryCard, { backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-                      <Text style={styles.mapTeleHeader}>🌐 Client Public IP</Text>
-                      <Text style={[styles.mapTeleValue, { color: theme.textPrimary }]} numberOfLines={1}>
-                        {locSess.ip_address || 'Unavailable'}
-                      </Text>
-                      <Text style={[styles.mapTeleSub, { color: theme.textMuted }]} numberOfLines={1}>
-                        ISP: {locSess.isp || 'Broadband / Cellular'}
-                      </Text>
-                    </View>
-
-                    {/* Card 2: Location Label & Timezone */}
-                    <View style={[styles.mapTelemetryCard, { backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-                      <Text style={styles.mapTeleHeader}>📍 Location Label</Text>
-                      <Text style={[styles.mapTeleValue, { color: theme.textPrimary }]} numberOfLines={1}>
-                        {locSess.location_label || `${locSess.city || 'Patna'}, ${locSess.state || 'Bihar'}`}
-                      </Text>
-                      <Text style={[styles.mapTeleSub, { color: theme.textMuted }]} numberOfLines={1}>
-                        Timezone: {locSess.timezone || 'Asia/Kolkata'}
-                      </Text>
-                    </View>
-
-                    {/* Card 3: Precise Coordinates & Accuracy */}
-                    <View style={[styles.mapTelemetryCard, { backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-                      <Text style={styles.mapTeleHeader}>🎯 Precise Coordinates</Text>
-                      <Text style={[styles.mapTeleValue, { color: theme.textPrimary, fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' }]} numberOfLines={1}>
-                        {locSess.latitude != null && locSess.longitude != null
-                          ? `${Number(locSess.latitude).toFixed(4)}° N, ${Number(locSess.longitude).toFixed(4)}° E`
-                          : '25.5941° N, 85.1376° E'}
-                      </Text>
-                      <Text style={[styles.mapTeleSub, { color: theme.textMuted }]} numberOfLines={1}>
-                        Accuracy: {locSess.latitude ? 'High-Accuracy Device GPS' : 'IP Geolocation'}
-                      </Text>
-                    </View>
-
-                    {/* Card 4: Device & Browser */}
-                    <View style={[styles.mapTelemetryCard, { backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-                      <Text style={styles.mapTeleHeader}>📱 Device & Browser</Text>
-                      <Text style={[styles.mapTeleValue, { color: theme.textPrimary }]} numberOfLines={1}>
-                        {cleanDeviceName(locSess.device_name || 'Mobile Phone')}
-                      </Text>
-                      <Text style={[styles.mapTeleSub, { color: theme.textMuted }]} numberOfLines={1}>
-                        {locSess.browser || 'Ashirwad App'} • {locSess.operating_system || 'iOS'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Radar Map Graphic & Deep Link */}
-                  <View style={styles.radarCard}>
-                    <View style={styles.radarCardHeader}>
-                      <Text style={[styles.radarCardTitle, { color: theme.textPrimary }]}>Live Interactive Map Pin</Text>
-                      <TouchableOpacity
-                        onPress={() => handleOpenInMapsApp(locSess.latitude, locSess.longitude)}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.openInMapsAppText}>Open in Maps App ↗</Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    <TouchableOpacity
-                      onPress={() => handleOpenInMapsApp(locSess.latitude, locSess.longitude)}
-                      activeOpacity={0.85}
-                      style={[styles.radarGraphicBox, { backgroundColor: isDark ? '#0b1329' : '#eff6ff', borderColor: isDark ? '#1e3a8a' : '#bfdbfe' }]}
-                    >
-                      <View style={styles.radarCircleOuter}>
-                        <View style={styles.radarCircleMid}>
-                          <View style={styles.radarCircleInner}>
-                            <Text style={{ fontSize: 28 }}>📍</Text>
-                          </View>
-                        </View>
-                      </View>
-                      <Text style={[styles.radarLocationText, { color: theme.textPrimary }]}>
-                        {locSess.location_label || `${locSess.city || 'Patna'}, ${locSess.state || 'Bihar'}, India`}
-                      </Text>
-                      <View style={styles.radarCoordsPill}>
-                        <Text style={styles.radarCoordsPillText}>
-                          🌐 {Number(locSess.latitude || 25.5941).toFixed(4)}° N, {Number(locSess.longitude || 85.1376).toFixed(4)}° E
-                        </Text>
-                      </View>
-                      <Text style={[styles.radarTapHint, { color: theme.textMuted }]}>
-                        Tap to view pinpoint location in Apple Maps / Google Maps
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </ScrollView>
-              );
-            })()}
-
-            {/* Modal Actions */}
-            <View style={[styles.modalActionsRow, { marginTop: 14 }]}>
-              <TouchableOpacity
-                style={[styles.modalSecondaryBtn, { borderColor: theme.border, backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
-                onPress={() => setShowLocationModal(false)}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.modalSecondaryBtnText, { color: theme.textPrimary }]}>Close</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.modalPrimaryBtn, { backgroundColor: updatingLocation ? '#94a3b8' : '#2563eb' }]}
-                disabled={updatingLocation}
-                onPress={handleRefreshDeviceLocation}
-                activeOpacity={0.8}
-              >
-                {updatingLocation ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <ActivityIndicator size="small" color="#ffffff" />
-                    <Text style={styles.modalPrimaryBtnText}>Detecting Device GPS...</Text>
-                  </View>
-                ) : (
-                  <Text style={styles.modalPrimaryBtnText}>🔄 Update Live GPS Location</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        session={activeLocationSession || currentSession || null}
+        updatingLocation={updatingLocation}
+        locationUpdateSuccess={locationUpdateSuccess}
+        onClose={() => setShowLocationModal(false)}
+        onRefreshLocation={handleRefreshDeviceLocation}
+      />
 
       {/* Global Issue Reporter Modal */}
       <AshirwadIssueReporterModal
@@ -2659,50 +3057,335 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigation, rout
         user={user}
         currentScreenName="Account Settings & Security"
       />
+
+      {/* App Lock 4-Digit PIN Setup / Change / Verify Modal */}
+      {user?.id && (
+        <AshirwadPinModal
+          visible={pinModalVisible}
+          mode={pinModalMode}
+          userId={user.id}
+          title={
+            pendingPinAction === 'disable_lock'
+              ? 'Verify PIN to Disable Lock'
+              : pendingPinAction === 'change_pin'
+              ? 'Change 4-Digit App PIN'
+              : 'Create 4-Digit App Lock PIN'
+          }
+          subtitle={
+            pendingPinAction === 'disable_lock'
+              ? 'Enter your App Lock PIN to confirm turning off protection.'
+              : 'Used when closing/reopening the app or if Face ID / Fingerprint fails.'
+          }
+          onSuccess={async () => {
+            if (pendingPinAction === 'disable_lock') {
+              await AppLockService.setEnabled(user.id, false);
+            } else if (pendingPinAction === 'enable_lock') {
+              await AppLockService.setEnabled(user.id, true);
+              if (bioCaps?.available) {
+                await AppLockService.setUseBiometrics(user.id, true);
+              }
+            }
+            await refreshAppLockConfig();
+            setPinModalVisible(false);
+            const actionDone = pendingPinAction;
+            setPendingPinAction(null);
+            if (actionDone === 'enable_lock') {
+              Alert.alert(
+                'App Lock Active',
+                `Your 4-digit App Lock PIN is saved${bioCaps?.available ? ` alongside ${bioCaps.displayName}` : ''}. The app will automatically lock whenever closed.`
+              );
+            } else if (actionDone === 'change_pin') {
+              Alert.alert('PIN Updated', 'Your 4-digit App Lock PIN has been updated.');
+            }
+          }}
+          onCancel={() => {
+            setPinModalVisible(false);
+            setPendingPinAction(null);
+          }}
+        />
+      )}
+
+      {/* Permanent Account Deletion via Registered Email OTP */}
+      {getEffectiveUserId() ? (
+        <AshirwadDeleteAccountModal
+          visible={showDeleteAccountModal}
+          onClose={() => setShowDeleteAccountModal(false)}
+          userId={getEffectiveUserId()}
+        />
+      ) : null}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  topSegmentedBar: {
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+  screenContainer: {
+    flex: 1,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  headerInfoRow: {
-    paddingHorizontal: 16,
+  topNavBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'ios' ? 10 : 10,
+    paddingBottom: 10,
+    minHeight: 56,
+    borderBottomWidth: 1,
+    zIndex: 20,
   },
-  sidebarHeaderBtn: {
+  topBackBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topBackArrow: {
+    fontSize: 22,
+    fontWeight: '700',
+    marginTop: -2,
+  },
+  topHeaderTitle: {
+    fontSize: 16.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  topHeaderSubtitle: {
+    fontSize: 11,
+    marginTop: 1,
+    fontWeight: '600',
+  },
+  glassSectionCard: {
+    marginHorizontal: 12,
+    marginBottom: 14,
+    borderRadius: 24,
+    borderWidth: 1.2,
+    padding: 16,
+    shadowColor: '#8c7e6c',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.14,
+    shadowRadius: 14,
+    elevation: 4,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  topSpecularStreak: {
+    position: 'absolute',
+    top: 0,
+    left: 20,
+    right: 20,
+    height: 1.5,
+    borderRadius: 1,
+    zIndex: 10,
+  },
+  innerGlassBevel: {
+    position: 'absolute',
+    top: 1,
+    left: 1,
+    right: 1,
+    bottom: 1,
+    borderRadius: 23,
+    borderWidth: 1,
+    pointerEvents: 'none',
+    zIndex: 1,
+  },
+  consoleProfileRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 9,
-    borderWidth: 1,
+    gap: 13,
+    marginBottom: 14,
   },
-  sidebarHeaderBtnText: {
+  consoleAvatarSquircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: '#f0641c',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    shadowColor: '#f0641c',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  consoleAvatarImg: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+  },
+  consoleAvatarLetter: {
+    color: '#ffffff',
+    fontSize: 20,
+    fontWeight: '900',
+  },
+  consoleAvatarCheck: {
+    position: 'absolute',
+    bottom: -3,
+    right: -3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#10b981',
+    borderWidth: 2,
+    borderColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  consoleAvatarCheckText: {
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '900',
+  },
+  consoleNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  consoleUserName: {
+    fontSize: 17,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+    flexShrink: 1,
+  },
+  vipGoldChip: {
+    backgroundColor: '#fef3c7',
+    borderColor: '#f59e0b',
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  vipGoldChipText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    color: '#b45309',
+  },
+  verifiedPartnerPill: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  verifiedPartnerText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#059669',
+  },
+  consoleUserEmail: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  consoleMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+    flexWrap: 'wrap',
+  },
+  consoleZoneChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  consoleZoneText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  consoleQuickLockPill: {
+    backgroundColor: 'rgba(5, 150, 105, 0.14)',
+    borderColor: 'rgba(5, 150, 105, 0.35)',
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 8,
+  },
+  consoleQuickLockText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#059669',
+  },
+  consoleStatusPod: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+  },
+  consoleStatCell: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  consoleStatLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  consoleStatValue: {
     fontSize: 12.5,
+    fontWeight: '900',
+  },
+  consoleStatSep: {
+    width: 1,
+    height: 24,
+  },
+  sectionFilterWrapper: {
+    marginHorizontal: 12,
+    marginBottom: 14,
+  },
+  segmentedSectionScroll: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 4,
+    gap: 6,
+  },
+  segmentedTabPill: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentedTabPillText: {
+    fontSize: 11.5,
     fontWeight: '800',
   },
-  mainTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-    letterSpacing: -0.4,
+  sectionDividerContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 14,
+    marginTop: 4,
+    marginBottom: 8,
+    gap: 8,
   },
-  mainSubtitle: {
-    fontSize: 12,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-
-  sectionCard: {
-    marginBottom: 14,
-    borderRadius: 16,
-    padding: 16,
+  sectionDividerBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 8,
     borderWidth: 1,
+  },
+  sectionDividerBadgeText: {
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  sectionDividerLine: {
+    flex: 1,
+    height: 1,
+  },
+  sectionDividerRightText: {
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -4031,5 +4714,140 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 12.5,
     fontWeight: '800',
+  },
+  appLockPinBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1.2,
+  },
+  appLockPinBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#ea580c',
+  },
+  autoLockChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  autoLockChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  autoLockChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  testLockBtn: {
+    marginTop: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  testLockBtnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#2563eb',
+  },
+  allSettingsPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  allSettingsPillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  sectionPageBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  sectionPageIconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  sectionPageBadgePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    borderWidth: 1,
+    marginBottom: 4,
+  },
+  sectionPageBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  sectionPageBannerTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  sectionPageBannerDesc: {
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  directoryGroupHeader: {
+    paddingHorizontal: 18,
+    marginTop: 14,
+    marginBottom: 6,
+  },
+  directoryGroupTitle: {
+    fontSize: 10.5,
+    fontWeight: '900',
+    color: '#64748b',
+    letterSpacing: 0.9,
+  },
+  directoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+    gap: 10,
+  },
+  directoryIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  directoryRowTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  directoryRowSub: {
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  directoryStatusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    flexShrink: 0,
+  },
+  directoryStatusText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  directoryChevron: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginLeft: 2,
   },
 });

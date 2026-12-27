@@ -31,6 +31,7 @@ import createProductSlabRouter from './routes/product-slabs.js';
 import createChatbotRouter from './routes/chatbot.js';
 import settingsRoutes, { getBrandingSettings } from './routes/settings.js';
 import sessionsRoutes from './routes/sessions.js';
+import createAccountDeletionRouter from './routes/accountDeletion.js';
 import { vapidPublicKey } from './lib/pushNotifier.js';
 import { calculateSlabDiscountAmount, formatSlabRuleText, resolveApplicableSlab } from './lib/slab-utils.js';
 import { sendOrderCancellationEmail, sendAdmin2FaOtpEmail, sendManager2FaOtpEmail } from './lib/emailer.js';
@@ -4422,11 +4423,12 @@ app.get('/api/products/:id/images', async (req, res) => {
 // Bulk slabs endpoint - fetches all active product slabs in a single round-trip
 app.get('/api/slabs', async (req, res) => {
   try {
-    if (!supabase) return res.json([])
+    const dbClient = supabaseAdmin || supabase;
+    if (!dbClient) return res.json([])
     const timeoutPromise = new Promise((_, reject) =>
       setTimeout(() => reject(new Error('Supabase query timeout')), 1500)
     )
-    const queryPromise = supabase
+    const queryPromise = dbClient
       .from('product_slabs')
       .select('*')
       .order('min_quantity', { ascending: true })
@@ -13098,9 +13100,6 @@ app.patch('/api/admin/orders/:orderId/cancel', requireAdminKey, async (req, res)
     saveCancellationRecord(orderId, {
       reason: rejectionReason,
       cancelled_by: 'Admin',
-      cancelled_at: new Date().toISOString()
-    })
-
     // 3. Update order in Supabase with safe payload
     const cleanShipping = (existingOrder.shipping_method || 'standard').replace(/\[CANCEL:[^\]]*\]/g, '').trim()
           if (fullOrder) return notifyUserDeliveryPartnerAssigned(fullOrder, dp.id);
@@ -17299,6 +17298,7 @@ if (process.env.NODE_ENV !== 'test' && !isVercel) {
   // Register settings & active sessions routes
   app.use('/api/settings', settingsRoutes)
   app.use('/api/sessions', sessionsRoutes)
+  app.use('/api/user/account', createAccountDeletionRouter({ supabase, supabaseAdmin }))
 
   // Register promotional templates routes
   app.use('/api/admin/promotions', promotionsRoutes)

@@ -179,6 +179,22 @@ async function loadTemplates() {
     console.warn('Failed to load secondary-email-approval-request template:', e?.message || e)
     templates.secondaryEmailApprovalRequest = (ctx) => `<p>Hello ${ctx.userName}, please approve secondary email (${ctx.secondaryEmail}) connection: <a href="${ctx.approveUrl}">Approve</a></p>`
   }
+
+  try {
+    const delOtpRaw = await fs.readFile(new URL('../email-templates/account-deletion-otp.html', import.meta.url), 'utf8')
+    templates.accountDeletionOtp = Handlebars.compile(delOtpRaw)
+  } catch (e) {
+    console.warn('Failed to load account-deletion-otp template:', e?.message || e)
+    templates.accountDeletionOtp = (ctx) => `<p>Hello ${ctx.userName}, your Permanent Account Deletion OTP is <strong>${ctx.otp}</strong>. It expires in ${ctx.expiresMinutes || 10} minutes.</p>`
+  }
+
+  try {
+    const delConfRaw = await fs.readFile(new URL('../email-templates/account-deletion-confirmed.html', import.meta.url), 'utf8')
+    templates.accountDeletionConfirmed = Handlebars.compile(delConfRaw)
+  } catch (e) {
+    console.warn('Failed to load account-deletion-confirmed template:', e?.message || e)
+    templates.accountDeletionConfirmed = (ctx) => `<p>Dear ${ctx.userName}, thank you for partnering with Ashirwad Enterprises. Your account (${ctx.userEmail}) has been permanently deleted on ${ctx.deletionDateTime} (${ctx.timeRegion}) from ${ctx.deviceDetails} (IP: ${ctx.ipAddress}, Location: ${ctx.locationDetails}).</p>`
+  }
 }
 
 await loadTemplates()
@@ -1139,6 +1155,112 @@ export async function sendAccountDeactivationEmail(to, context = {}) {
     console.error(`❌ Failed to send account deactivation email to ${resolvedEmail}:`, err.message)
     return false
   }
+}
+
+async function sendResilientMail({ from, to, subject, html }) {
+  const t = ensureTransporter()
+  const senderUser = (process.env.Email_User || 'ashirwadenterprisesbihar@gmail.com').trim()
+  const senderPass = (process.env.Email_Pass || 'glzfgzocywamfwlx').replace(/\s+/g, '')
+
+  if (t) {
+    try {
+      await t.sendMail({ from, to, subject, html })
+      return true
+    } catch (err) {
+      console.warn('Primary port 465 SMTP failed, retrying via 587 STARTTLS:', err?.message || err)
+    }
+  }
+
+  if (!senderUser || !senderPass) return false
+  try {
+    const fallback587 = nodemailer.createTransport({
+      host: 'smtp.gmail.com',
+      port: 587,
+      secure: false,
+      family: 4,
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+      auth: { user: senderUser, pass: senderPass },
+      tls: { rejectUnauthorized: false },
+    })
+    await fallback587.sendMail({ from, to, subject, html })
+    return true
+  } catch (err587) {
+    console.error('Fallback port 587 SMTP failed:', err587?.message || err587)
+    return false
+  }
+}
+
+export async function sendAccountDeletionOtpEmail(to, context = {}) {
+  const resolvedEmail = to || context.userEmail
+  if (!resolvedEmail) return false
+
+  const ctx = await getEmailBrandingContext({
+    userName: context.userName || resolvedEmail.split('@')[0],
+    userEmail: resolvedEmail,
+    otp: context.otp,
+    expiresMinutes: context.expiresMinutes || 10,
+    deviceDetails: context.deviceDetails || 'Mobile Device',
+    ipAddress: context.ipAddress || 'Detected dynamically',
+    locationDetails: context.locationDetails || 'India',
+    timeRegion: context.timeRegion || 'Asia/Kolkata (IST, UTC+5:30)',
+    currentYear: new Date().getFullYear(),
+    ...context,
+  })
+
+  const html = templates.accountDeletionOtp
+    ? templates.accountDeletionOtp(ctx)
+    : `<p>Your Ashirwad Connect permanent account deletion OTP is <strong>${ctx.otp}</strong>.</p>`
+
+  const senderUser = (process.env.Email_User || 'ashirwadenterprisesbihar@gmail.com').trim()
+  const ok = await sendResilientMail({
+    from: `"${ctx.companyName} Security" <${senderUser}>`,
+    to: resolvedEmail,
+    subject: `⚠️ [Verification Code: ${ctx.otp}] Confirm Permanent Account Deletion — ${ctx.companyName}`,
+    html,
+  })
+  if (ok) {
+    console.log(`✅ Account deletion OTP email sent to ${resolvedEmail}`)
+  }
+  return ok
+}
+
+export async function sendAccountDeletionConfirmedEmail(to, context = {}) {
+  const resolvedEmail = to || context.userEmail
+  if (!resolvedEmail) return false
+
+  const ctx = await getEmailBrandingContext({
+    userName: context.userName || resolvedEmail.split('@')[0],
+    userEmail: resolvedEmail,
+    accountUid: context.accountUid || 'N/A',
+    deletionId: context.deletionId || `DEL-${Math.floor(100000 + Math.random() * 900000)}`,
+    deletionDateTime:
+      context.deletionDateTime ||
+      new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'medium' }),
+    timeRegion: context.timeRegion || 'Asia/Kolkata (IST, UTC+5:30)',
+    deviceDetails: context.deviceDetails || 'Mobile Application',
+    ipAddress: context.ipAddress || 'Unavailable',
+    locationDetails: context.locationDetails || 'India',
+    currentYear: new Date().getFullYear(),
+    ...context,
+  })
+
+  const html = templates.accountDeletionConfirmed
+    ? templates.accountDeletionConfirmed(ctx)
+    : `<p>Dear ${ctx.userName}, thank you for partnering with Ashirwad Enterprises. Your account (${ctx.userEmail}) has been permanently deleted.</p>`
+
+  const senderUser = (process.env.Email_User || 'ashirwadenterprisesbihar@gmail.com').trim()
+  const ok = await sendResilientMail({
+    from: `"${ctx.companyName}" <${senderUser}>`,
+    to: resolvedEmail,
+    subject: `🙏 Final Account Deletion Confirmation & Receipt [${ctx.deletionId}] — ${ctx.companyName}`,
+    html,
+  })
+  if (ok) {
+    console.log(`✅ Final account deletion confirmation email sent to ${resolvedEmail}`)
+  }
+  return ok
 }
 
 export function normalizeDisplayIp(ip) {

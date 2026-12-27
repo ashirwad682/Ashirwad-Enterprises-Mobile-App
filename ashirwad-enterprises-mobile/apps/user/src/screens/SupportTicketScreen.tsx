@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -13,13 +13,14 @@ import {
   Platform,
   BackHandler,
   Image,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
-import { ordersApi, persistentCache, apiClient } from '@ashirwad/api';
+import { ordersApi, persistentCache, apiClient, notificationsApi } from '@ashirwad/api';
 import { Order } from '@ashirwad/types';
 import { AshirwadEmailSupportModal } from '../components/AshirwadEmailSupportModal';
-import { OutlineBellIcon } from '../components/OutlineBellIcon';
+import { AshirwadGlobalHeader } from '../components/AshirwadGlobalHeader';
 import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
 
 function getImagePicker(): any {
@@ -45,6 +46,10 @@ export interface SupportTicket {
   assignedManagerId?: string;
 }
 
+const SUPPORT_PHONE = '+919304909237';
+const SUPPORT_PHONE_FORMATTED = '+91 93049 09237';
+const SUPPORT_EMAIL = 'ashirwadenterprisesbihar@gmail.com';
+
 export const B2B_CATEGORIES = [
   { id: 'order', label: '📦 Order & Dispatch Issue', icon: '📦' },
   { id: 'cancel', label: '🚫 Order Cancellation Request', icon: '🚫' },
@@ -61,55 +66,75 @@ const CATEGORIES = B2B_CATEGORIES;
 const FAQS_DATA = [
   {
     id: 'faq-1',
+    tag: 'Slab Pricing',
     question: 'How are distributor tiered slab discounts calculated?',
     answer:
       'Discounts are automatically calculated at checkout based on cumulative monthly carton volume. Tier 1 (10–49 units) unlocks 3.5%, Tier 2 (50–199 units) grants 7%, and Master Volume (>200 units) applies a 10.5% upfront wholesale rebate.',
   },
   {
     id: 'faq-2',
+    tag: 'GPS Tracking',
     question: 'How do I track live delivery shipments and vehicle location?',
     answer:
       'Live tracking is available from the Orders tab or Track Order screen once the delivery vehicle departs the regional depot. GPS coordinates and driver contact numbers are updated in real-time every 60 seconds.',
   },
   {
     id: 'faq-3',
+    tag: 'GST Invoices',
     question: 'How do I download monthly GST Tax Invoices and credit notes?',
     answer:
       'Official GST Tax Invoices and Credit Notes can be downloaded directly in PDF format from the Orders screen or via the Statement export in your Commercial Wallet.',
   },
   {
     id: 'faq-4',
+    tag: 'Wallet Balance',
     question: 'How does the Ashirwad Distributor Wallet balance work?',
     answer:
       'Your Commercial Wallet balance is automatically applied at checkout for 1-click orders. You can also top up your wallet via Razorpay or receive instant refund credits for order cancellations.',
   },
   {
     id: 'faq-5',
+    tag: 'Dispatch MOQ',
     question: 'What are the minimum order requirements (MOQ) for dispatch?',
     answer:
       'Standard dispatch requires a minimum carton volume of 5 crates or ₹2,500 total order value. Orders above ₹10,000 qualify for free express route transit across Bihar & Eastern Region.',
   },
 ];
 
+const RATING_LABELS: Record<number, string> = {
+  1: 'Needs Improvement',
+  2: 'Below Expectations',
+  3: 'Good Experience',
+  4: 'Very Smooth',
+  5: 'Outstanding Service',
+};
+
 export const SupportTicketScreen: React.FC<{
   navigation: any;
   route?: { params?: any };
 }> = ({ navigation, route }) => {
-  const { theme, isDark } = useTheme();
+  const { isDark } = useTheme();
   const { user } = useAuth();
   const scrollViewRef = useRef<ScrollView>(null);
+  const [faqSectionY, setFaqSectionY] = useState<number>(0);
 
-  // Tickets State
   const ticketsCacheKey = persistentCache.getUserKey(user?.id, 'tickets');
   const [tickets, setTickets] = useState<SupportTicket[]>(() => {
     return persistentCache.getSync<SupportTicket[]>(ticketsCacheKey) || [];
   });
 
-  // User orders for dropdown in ticket modal
+  useEffect(() => {
+    if (!user?.id) return;
+    const synced = persistentCache.getSync<SupportTicket[]>(ticketsCacheKey);
+    if (Array.isArray(synced)) {
+      setTickets(synced);
+    }
+  }, [user?.id, ticketsCacheKey]);
+
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
 
-  // Modal Visibility
+  // Modals
   const [showEmailSupportModal, setShowEmailSupportModal] = useState(false);
   const [showCreateTicketModal, setShowCreateTicketModal] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
@@ -127,8 +152,65 @@ export const SupportTicketScreen: React.FC<{
   const [feedbackRating, setFeedbackRating] = useState(5);
   const [feedbackText, setFeedbackText] = useState('');
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
 
-  // Parse route parameters matching website SupportTicket.jsx
+  // FAQ Search & Accordion
+  const [expandedFaqId, setExpandedFaqId] = useState<string | null>('faq-1');
+  const [faqSearch, setFaqSearch] = useState('');
+
+  // Telemetry
+  const [lastSyncTime, setLastSyncTime] = useState(() =>
+    new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  );
+  const [latencyMs, setLatencyMs] = useState(36);
+  const [refreshingHealth, setRefreshingHealth] = useState(false);
+
+  const palette = useMemo(
+    () => ({
+      glassSurface: isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)',
+      cardBg: isDark ? '#131c31' : '#ffffff',
+      cardSoft: isDark ? '#0f172a' : '#f8fafc',
+      border: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0',
+      borderHero: isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.96)',
+      textPrimary: isDark ? '#f8fafc' : '#0f172a',
+      textSecondary: isDark ? '#cbd5e1' : '#475569',
+      textMuted: isDark ? '#94a3b8' : '#64748b',
+      accent: '#1d4ed8',
+      accentSoft: isDark ? 'rgba(37, 99, 235, 0.18)' : '#eff6ff',
+      accentBorder: isDark ? '#3b82f6' : '#bfdbfe',
+    }),
+    [isDark]
+  );
+
+  useEffect(() => {
+    let active = true;
+    const uid = user?.id;
+    if (!uid) {
+      setUnreadCount(0);
+      return;
+    }
+    notificationsApi
+      .getNotifications(uid)
+      .then((notifs) => {
+        if (active && Array.isArray(notifs)) {
+          setUnreadCount(notifs.filter((n: any) => !n.is_read).length);
+        }
+      })
+      .catch(() => {});
+
+    const unsub = notificationsApi.subscribeChanges((changedUid, list) => {
+      if (active && changedUid === uid && Array.isArray(list)) {
+        setUnreadCount(list.filter((n: any) => !n.is_read).length);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [user?.id]);
+
+  // Parse route parameters
   const rawOrderId =
     route?.params?.orderId ||
     route?.params?.prefilledOrderId ||
@@ -139,23 +221,26 @@ export const SupportTicketScreen: React.FC<{
   const rawCategory = route?.params?.category || route?.params?.defaultCategory || '';
   const isCancelReq = Boolean(
     rawCategory.toLowerCase().includes('cancel') ||
-    route?.params?.reason?.toLowerCase().includes('cancel') ||
-    route?.params?.isCancelReq
+      route?.params?.reason?.toLowerCase().includes('cancel') ||
+      route?.params?.isCancelReq
   );
 
   const initialCat = isCancelReq
     ? '🚫 Order Cancellation Request'
-    : (B2B_CATEGORIES.find(
+    : B2B_CATEGORIES.find(
         (c) => c.label.toLowerCase().includes(rawCategory.toLowerCase()) || c.id === rawCategory.toLowerCase()
-      )?.label || B2B_CATEGORIES[0].label);
+      )?.label || B2B_CATEGORIES[0].label;
 
   const initialSubj = rawOrderId
-    ? (isCancelReq ? `Cancellation Request for Order #${rawOrderId}` : `Support Case for Order #${rawOrderId}`)
-    : (route?.params?.subject || '');
+    ? isCancelReq
+      ? `Cancellation Request for Order #${rawOrderId}`
+      : `Support Case for Order #${rawOrderId}`
+    : route?.params?.subject || '';
 
-  const initialDesc = rawOrderId && isCancelReq
-    ? `I would like to request immediate cancellation for Order #${rawOrderId}. Delivery partner is not yet assigned. Please process full refund to my wholesale account.`
-    : (route?.params?.description || '');
+  const initialDesc =
+    rawOrderId && isCancelReq
+      ? `I would like to request immediate cancellation for Order #${rawOrderId}. Delivery partner is not yet assigned. Please process full refund to my wholesale account.`
+      : route?.params?.description || '';
 
   useEffect(() => {
     if (rawOrderId) {
@@ -170,7 +255,7 @@ export const SupportTicketScreen: React.FC<{
     }
   }, [rawOrderId, initialSubj, initialCat, initialDesc, isCancelReq, route?.params?.autoOpenModal]);
 
-  // Android Hardware Back Button Handling (Dismiss Modals before navigating away)
+  // Hardware back handling
   useEffect(() => {
     const handleBack = () => {
       if (showEmailSupportModal) {
@@ -196,16 +281,6 @@ export const SupportTicketScreen: React.FC<{
     };
   }, [showEmailSupportModal, showFeedbackModal, showCreateTicketModal, navigation]);
 
-  // Accordion State: first item expanded by default
-  const [expandedFaqId, setExpandedFaqId] = useState<string | null>('faq-1');
-
-  // System Health Telemetry State
-  const [lastSyncTime, setLastSyncTime] = useState(() => {
-    return new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).toLowerCase();
-  });
-  const [latencyMs, setLatencyMs] = useState(38);
-  const [refreshingHealth, setRefreshingHealth] = useState(false);
-
   useEffect(() => {
     if (user?.id) {
       setLoadingOrders(true);
@@ -218,39 +293,54 @@ export const SupportTicketScreen: React.FC<{
     }
   }, [user?.id]);
 
-  // Refresh System Health Telemetry
   const handleRefreshHealth = useCallback(async () => {
     setRefreshingHealth(true);
     const start = Date.now();
     try {
       await apiClient.get('/api/health').catch(() => {});
     } catch (_) {}
-    const duration = Math.max(18, Math.min(120, Date.now() - start));
+    const duration = Math.max(16, Math.min(120, Date.now() - start));
     setLatencyMs(duration);
     setLastSyncTime(
-      new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).toLowerCase()
+      new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     );
     setRefreshingHealth(false);
   }, []);
 
-  // Toggle FAQ Accordion
   const toggleFaq = (id: string) => {
     setExpandedFaqId((prev) => (prev === id ? null : id));
   };
 
-  // Scroll to FAQs
   const handleScrollToFaqs = () => {
-    scrollViewRef.current?.scrollToEnd({ animated: true });
+    if (faqSectionY > 0) {
+      scrollViewRef.current?.scrollTo({ y: Math.max(0, faqSectionY - 12), animated: true });
+    } else {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }
+    if (!expandedFaqId) setExpandedFaqId('faq-1');
   };
 
-  // Handle Call Support
+  const handleOpenLiveChat = (ticket?: SupportTicket) => {
+    if (ticket) {
+      navigation.navigate('ChatAssistance', { ticket });
+      return;
+    }
+    if (tickets.length > 0) {
+      navigation.navigate('ChatAssistance', { ticket: tickets[0] });
+    } else {
+      navigation.navigate('ChatAssistance');
+    }
+  };
+
   const handleCallSupport = () => {
-    Linking.openURL('tel:+919876543210').catch(() => {
-      Alert.alert('Phone Support', 'Distributor Desk: +91 98765 43210\nMonday to Saturday: 9:00 AM – 8:00 PM');
+    Linking.openURL(`tel:${SUPPORT_PHONE}`).catch(() => {
+      Alert.alert(
+        'Distributor Helpline',
+        `Direct Helpline: ${SUPPORT_PHONE_FORMATTED}\nOperating Hours: Mon–Sat, 8:00 AM – 9:00 PM IST`
+      );
     });
   };
 
-  // Submit Feedback
   const handleSubmitFeedback = async () => {
     if (!feedbackText.trim()) {
       Alert.alert('Feedback Required', 'Please share your thoughts or suggestions.');
@@ -258,13 +348,15 @@ export const SupportTicketScreen: React.FC<{
     }
     setSubmittingFeedback(true);
     try {
-      await apiClient.post('/api/settings/feedback', {
-        userId: user?.id,
-        userEmail: user?.email,
-        rating: feedbackRating,
-        feedback: feedbackText.trim(),
-        appVersion: 'v2.8.0-production',
-      }).catch(() => {});
+      await apiClient
+        .post('/api/settings/feedback', {
+          userId: user?.id,
+          userEmail: user?.email,
+          rating: feedbackRating,
+          feedback: feedbackText.trim(),
+          appVersion: 'v3.0.0-production',
+        })
+        .catch(() => {});
     } catch (_) {}
     setSubmittingFeedback(false);
     setShowFeedbackModal(false);
@@ -272,7 +364,6 @@ export const SupportTicketScreen: React.FC<{
     Alert.alert('Thank You!', 'Your feedback has been delivered directly to the Ashirwad operations team.');
   };
 
-  // Attach Photo Evidence (Camera Roll / Library)
   const handleAddImage = async () => {
     if (attachedImages.length >= 4) {
       Alert.alert('Attachment Limit', 'You can attach up to 4 photos per ticket.');
@@ -280,7 +371,7 @@ export const SupportTicketScreen: React.FC<{
     }
     const picker = getImagePicker();
     if (!picker) {
-      Alert.alert('Photo Attachment', 'Image picker module is initializing.');
+      Alert.alert('Photo Attachment', 'Image picker module is not available on this build.');
       return;
     }
 
@@ -305,62 +396,51 @@ export const SupportTicketScreen: React.FC<{
     setAttachedImages((prev) => prev.filter((_, idx) => idx !== idxToRemove));
   };
 
-  // Escalate to Regional Duty Manager (Patna Campus Desk)
   const handleEscalateTicket = (ticket: SupportTicket) => {
     Alert.alert(
       'Escalate to Duty Manager',
-      `Would you like to assign ticket #${ticket.id} directly to Duty Manager Rajesh at Patna Central Hub?`,
+      `Assign ticket #${ticket.id} directly to Duty Manager at Patna Central Hub?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Connect to Manager',
           onPress: () => {
             const managerName = 'Duty Manager Rajesh (Patna Central Desk)';
-            const updated = tickets.map((t) => {
-              if (t.id === ticket.id) {
-                return {
-                  ...t,
-                  status: 'Assigned' as const,
-                  assignedManagerName: managerName,
-                  assignedManagerId: 'bca0719f-77b0-447b-925c-9dcb72dbee34',
-                };
-              }
-              return t;
-            });
+            const updated = tickets.map((t) =>
+              t.id === ticket.id
+                ? {
+                    ...t,
+                    status: 'Assigned' as const,
+                    assignedManagerName: managerName,
+                    assignedManagerId: 'bca0719f-77b0-447b-925c-9dcb72dbee34',
+                  }
+                : t
+            );
             setTickets(updated);
             persistentCache.set(ticketsCacheKey, updated, 30 * 24 * 60 * 60 * 1000);
-            Alert.alert(
-              'Manager Assigned',
-              `${managerName} has been assigned to ticket #${ticket.id}. Tap "Open Live Chat Assistance" to chat now.`
-            );
+            Alert.alert('Manager Assigned', `${managerName} has been assigned to ticket #${ticket.id}.`);
           },
         },
       ]
     );
   };
 
-  // Mark Ticket as Resolved
   const handleResolveTicket = (ticket: SupportTicket) => {
     Alert.alert('Confirm Resolution', `Mark ticket #${ticket.id} as resolved?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Mark Resolved',
         onPress: () => {
-          const updated = tickets.map((t) => {
-            if (t.id === ticket.id) {
-              return { ...t, status: 'Resolved' as const };
-            }
-            return t;
-          });
+          const updated = tickets.map((t) =>
+            t.id === ticket.id ? { ...t, status: 'Resolved' as const } : t
+          );
           setTickets(updated);
           persistentCache.set(ticketsCacheKey, updated, 30 * 24 * 60 * 60 * 1000);
-          Alert.alert('Resolved', `Ticket #${ticket.id} marked as resolved. Thank you!`);
         },
       },
     ]);
   };
 
-  // Category-Tailored B2B AI Diagnosis Engine (Matching PepsiCo SupportTicket.jsx)
   const generateB2BDiagnosis = (
     cat: string,
     subj: string,
@@ -381,64 +461,55 @@ export const SupportTicketScreen: React.FC<{
         const isCod = (found.payment_method || '').toLowerCase() === 'cod';
         const status = found.status || 'Pending';
         const total = Number(found.total_amount || 0).toLocaleString('en-IN');
-        orderInfo = `\n\n📦 Live Order Ground Truth Check: #${String(found.id).slice(0, 8).toUpperCase()}\n- Value: ₹${total} • Payment: ${
-          isCod ? 'Cash on Delivery (COD)' : 'Prepaid (Wallet)'
-        }\n- Status: ${status} • Delivery: ${
-          found.delivery_partner_id ? 'Assigned to Fleet Driver' : 'Pending Central Allocation'
+        orderInfo = `\n\n📦 Order Verification (#${String(found.id).slice(0, 8).toUpperCase()})\n• Value: ₹${total} • ${
+          isCod ? 'COD' : 'Prepaid'
+        }\n• Status: ${status} • ${
+          found.delivery_partner_id ? 'Assigned to Fleet Driver' : 'Pending Depot Allocation'
         }`;
 
         if (isCancel) {
           if (status === 'Cancelled') {
-            return `🔍 Category Diagnosis: Order #${String(found.id)
-              .slice(0, 8)
-              .toUpperCase()} was already cancelled previously.\n💡 Recommended Solution: No duplicate action needed. Transaction credit is logged in your Commercial Wallet.\n📋 Action Plan:\n1. Verify wallet credit note in Wallet tab.\n2. No shipment will depart the depot.`;
+            return `🔍 Diagnosis: Order #${String(found.id).slice(0, 8).toUpperCase()} was already cancelled.\n💡 Next Step: No duplicate action needed. Any prepaid amount is logged in your Commercial Wallet.`;
           }
           if (status === 'Delivered') {
-            return `🔍 Category Diagnosis: Order #${String(found.id)
-              .slice(0, 8)
-              .toUpperCase()} is already delivered.\n💡 Recommended Solution: Delivered orders cannot be cancelled via automated AI dispatch.\n📋 Action Plan:\n1. Check physical cartons at your retail store.\n2. Raise a "Damaged / Broken Cartons" or Return ticket if replacement is needed.`;
+            return `🔍 Diagnosis: Order #${String(found.id).slice(0, 8).toUpperCase()} is already delivered.\n💡 Next Step: Raise a Damaged / Return claim if cartons arrived damaged.`;
           }
           if (found.delivery_partner_id || status === 'Dispatched' || status === 'Out for Delivery') {
-            return `🔍 Category Diagnosis: Order #${String(found.id)
-              .slice(0, 8)
-              .toUpperCase()} is in active transit.\n💡 Recommended Solution: Automated AI cancellation is disabled for shipments already in transit.\n📋 Action Plan:\n1. Tap "Escalate to Duty Manager" below to alert driver.\n2. Driver can reroute or return crate to Patna depot.`;
+            return `🔍 Diagnosis: Order #${String(found.id).slice(0, 8).toUpperCase()} is already in transit.\n💡 Next Step: Escalate to Duty Manager for urgent route coordination.`;
           }
-          return `🔍 Category Diagnosis: Order #${String(found.id)
-            .slice(0, 8)
-            .toUpperCase()} verified & eligible for cancellation.\n💡 Recommended Solution: Eligible for instant cancellation and 100% wallet settlement!\n📋 Action Plan:\n1. Dispatch allocation held at Patna Central Hub.\n2. Instant refund credited to Commercial Wallet.\n3. Digital cancellation receipt generated.${orderInfo}`;
+          return `🔍 Diagnosis: Order #${String(found.id).slice(0, 8).toUpperCase()} qualifies for instant cancellation.\n💡 Next Step: Open Live AI Chat to confirm cancellation and 100% wallet refund.${orderInfo}`;
         }
       }
     }
 
     if (catLower.includes('cancel') || isCancel) {
-      return `🔍 Category Diagnosis: Order Cancellation Request.\n💡 Recommended Solution: Order cancellation is processed with immediate wallet credit when shipment is in pending allocation.\n📋 Action Plan:\n1. Hold warehouse packing at Patna Central Depot.\n2. Reconcile carton invoice balance.\n3. Automatic refund credit to Commercial Wallet.${orderInfo}`;
+      return `🔍 Diagnosis: Order Cancellation Request.\n💡 Recommendation: Unassigned depot orders cancel immediately with full wallet/source settlement.${orderInfo}`;
     }
     if (catLower.includes('delivery') || catLower.includes('delay') || catLower.includes('stoppage')) {
-      return `🔍 Category Diagnosis: Regional Transit & Route Delay.\n💡 Recommended Solution: Fleet transit updates dynamically every 60 seconds across assigned Bihar distribution corridors.\n📋 Action Plan:\n1. Check live vehicle GPS via Track Order tab.\n2. Confirm estimated arrival window with driver.\n3. Escalate to Regional Duty Manager if delayed past scheduled transit slot.${orderInfo}`;
+      return `🔍 Diagnosis: Regional Transit & Route Status.\n💡 Recommendation: Check live GPS ETA in Track Order or escalate to Duty Manager for driver coordination.${orderInfo}`;
     }
     if (catLower.includes('billing') || catLower.includes('payment') || catLower.includes('invoice')) {
-      return `🔍 Category Diagnosis: GST Tax Invoice / Payment Discrepancy.\n💡 Recommended Solution: Compliant e-invoices with HSN breakdown reconcile automatically with bank ledger statements.\n📋 Action Plan:\n1. Cross-reference transaction UTR against Commercial Wallet records.\n2. Re-download signed GST tax invoice PDF from Orders screen.\n3. Depot billing team will issue amended credit note if needed.${orderInfo}`;
+      return `🔍 Diagnosis: GST Invoice & Wallet Ledger Check.\n💡 Recommendation: Re-download the tax invoice PDF in Orders or verify UTR credit in Commercial Wallet.${orderInfo}`;
     }
     if (catLower.includes('damaged') || catLower.includes('broken')) {
-      return `🔍 Category Diagnosis: Damaged / Broken Cartons Claim.\n💡 Recommended Solution: In-transit bottle breakage reported within 24-hour delivery window qualifies for 100% replacement stock or digital wallet credit.\n📋 Action Plan:\n1. Retain tamper seals and broken crate evidence for depot audit.\n2. Replacement carton dispatched on next route cycle.\n3. Credit note issued to distributor ledger.${orderInfo}`;
+      return `🔍 Diagnosis: Damaged / Broken Cartons Claim.\n💡 Recommendation: Attach crate photos inside Live Chat; approved claims qualify for replacement or wallet credit.${orderInfo}`;
     }
     if (catLower.includes('pickup') || catLower.includes('hub')) {
-      return `🔍 Category Diagnosis: Patna Central Hub / Depot Self-Pickup.\n💡 Recommended Solution: Self-pickup orders from our Patna distribution campus are staged in Bay 3 for expedited loading.\n📋 Action Plan:\n1. Present digital Order OTP to depot bay manager.\n2. Vehicle loading inspection completed within 15 minutes.\n3. Gate pass signed and released.${orderInfo}`;
+      return `🔍 Diagnosis: Patna Central Hub Self-Pickup.\n💡 Recommendation: Present your Order OTP at Bay 3 for expedited loading.${orderInfo}`;
     }
-    if (catLower.includes('pricing') || catLower.includes('slab') || catLower.includes('perk') || catLower.includes('vip')) {
-      return `🔍 Category Diagnosis: B2B Pricing Slabs & Distributor VIP Perks.\n💡 Recommended Solution: Commercial wholesale tier discounts (3.5% Tier 1, 7% Tier 2, 10.5% Master Tier) apply automatically based on monthly carton volume.\n📋 Action Plan:\n1. Review monthly order total on VIP Portal.\n2. Maintain active VIP status for complimentary freight transit across Eastern Region.\n3. Contact Duty Manager for custom truckload freight quotes.${orderInfo}`;
+    if (catLower.includes('pricing') || catLower.includes('slab') || catLower.includes('vip')) {
+      return `🔍 Diagnosis: B2B Slab Pricing & VIP Perks.\n💡 Recommendation: Volume slabs (3.5% / 7% / 10.5%) apply dynamically based on monthly carton volume.${orderInfo}`;
     }
-    return `🔍 Category Diagnosis: Commercial Distributor Inquiry.\n💡 Recommended Solution: Case prioritized by Ashirwad B2B Operations Team.\n📋 Action Plan:\n1. Immediate operational review at Patna Central Dispatch Desk.\n2. Real-time updates dispatched to registered account email.\n3. Escalate to Regional Duty Manager if urgent assistance is required.${orderInfo}`;
+    return `🔍 Diagnosis: Commercial Distributor Support Case.\n💡 Recommendation: Case logged for Patna Central Operations review. Open Live Chat for instant tracking.${orderInfo}`;
   };
 
-  // Create Ticket Handler
   const handleCreateTicket = async () => {
     if (!subject.trim()) {
-      Alert.alert('Validation Error', 'Please enter a ticket subject.');
+      Alert.alert('Subject Required', 'Please enter a brief ticket subject.');
       return;
     }
     if (!description.trim()) {
-      Alert.alert('Validation Error', 'Please provide issue details.');
+      Alert.alert('Details Required', 'Please describe your issue or request.');
       return;
     }
 
@@ -467,42 +538,42 @@ export const SupportTicketScreen: React.FC<{
     };
 
     try {
-      await apiClient.post('/api/settings/report-issue', {
-        userId: user?.id,
-        userEmail: user?.email,
-        issueSummary: `[Ticket: ${category}] ${subject.trim()}`,
-        details: `Order: ${selectedOrderId || 'N/A'}\nPriority: ${priority}\n\nDescription:\n${description.trim()}\n\nDiagnosis:\n${aiDiagnosisText}`,
-        appVersion: 'v2.8.0-production',
-        currentPage: 'SupportTicketScreen',
-        errorId: newTicket.id,
-      }).catch(() => {});
+      await apiClient
+        .post('/api/settings/report-issue', {
+          userId: user?.id,
+          userEmail: user?.email,
+          issueSummary: `[Ticket: ${category}] ${subject.trim()}`,
+          details: `Order: ${selectedOrderId || 'N/A'}\nPriority: ${priority}\n\nDescription:\n${description.trim()}\n\nDiagnosis:\n${aiDiagnosisText}`,
+          appVersion: 'v3.0.0-production',
+          currentPage: 'SupportTicketScreen',
+          errorId: newTicket.id,
+        })
+        .catch(() => {});
     } catch (_) {}
 
-    // Synchronize to individual ticket cache for ChatAssistanceScreen
     const chatTicketObj = {
       id: newTicket.id,
       subject: newTicket.subject,
       category: newTicket.category,
       priority: newTicket.priority,
-      status: 'Open',
+      status: 'Open' as const,
       description: newTicket.description,
       createdAt: new Date().toISOString(),
-      agentActive: true,
       orderId: newTicket.orderId,
-      imagePreviews: attachedImages,
+      images: attachedImages.length > 0 ? [...attachedImages] : undefined,
       history: [
         {
           id: 'sys-1',
           type: 'system',
           sender: 'System',
-          text: `Support ticket #${newTicket.id} created. Category: ${newTicket.category}. Priority: ${newTicket.priority}.`,
+          text: `Support ticket #${newTicket.id} created • ${newTicket.category} • Priority: ${newTicket.priority}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
         {
           id: 'bot-1',
           type: 'bot',
           sender: 'AI Assistant',
-          text: `Namaste ${user?.full_name || 'Partner'}! I have analyzed your case regarding "${newTicket.subject}".\n\n${aiDiagnosisText}`,
+          text: `Namaste ${user?.full_name || 'Partner'}! I have analyzed your ticket "${newTicket.subject}".\n\n${aiDiagnosisText}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ],
@@ -521,51 +592,45 @@ export const SupportTicketScreen: React.FC<{
     setAttachedImages([]);
     setSubmittingTicket(false);
     setShowCreateTicketModal(false);
-    Alert.alert('Ticket Created!', `Ticket #${newTicket.id} has been logged with instant AI Diagnosis.`);
+
+    Alert.alert(
+      'Ticket Logged Successfully',
+      `Ticket #${newTicket.id} is ready with instant AI diagnosis.`,
+      [
+        { text: 'Stay Here', style: 'cancel' },
+        {
+          text: 'Open Live Chat',
+          onPress: () => navigation.navigate('ChatAssistance', { ticket: chatTicketObj }),
+        },
+      ]
+    );
   };
+
+  const filteredFaqs = useMemo(() => {
+    if (!faqSearch.trim()) return FAQS_DATA;
+    const q = faqSearch.trim().toLowerCase();
+    return FAQS_DATA.filter(
+      (f) =>
+        f.question.toLowerCase().includes(q) ||
+        f.answer.toLowerCase().includes(q) ||
+        f.tag.toLowerCase().includes(q)
+    );
+  }, [faqSearch]);
 
   return (
     <View style={[styles.rootContainer, { backgroundColor: 'transparent' }]}>
-      {/* Ambient liquid lighting glow */}
       <BlurredAmbientBackground />
 
-      {/* ── Top Dedicated Header Bar Matching Reference Image ── */}
-      <View
-        style={[
-          styles.headerBar,
-          {
-            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.85)',
-            borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)',
-          },
-        ]}
-      >
-        <TouchableOpacity
-          onPress={() => navigation.goBack()}
-          style={styles.backBtn}
-          activeOpacity={0.7}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        >
-          <Text style={[styles.backArrowText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>←</Text>
-        </TouchableOpacity>
-
-        <View style={styles.headerTitleGroup}>
-          <Text style={[styles.headerMainTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-            Support & Help Desk
-          </Text>
-          <Text style={styles.headerSubtitle}>Ashirwad B2B Distributor Network</Text>
-        </View>
-
-        <TouchableOpacity
-          onPress={() => navigation.navigate('Notifications')}
-          style={styles.notifBtn}
-          activeOpacity={0.7}
-        >
-          <OutlineBellIcon size={22} color={isDark ? '#cbd5e1' : '#1e293b'} />
-          <View style={styles.notifBadge}>
-            <Text style={styles.notifBadgeText}>3</Text>
-          </View>
-        </TouchableOpacity>
-      </View>
+      <AshirwadGlobalHeader
+        showBack={true}
+        onBack={() => navigation.goBack()}
+        title="Support & Help Desk"
+        subtitle="ASHIRWAD B2B NETWORK"
+        titleAlign="center"
+        showNotificationBell={true}
+        unreadNotificationsCount={unreadCount}
+        onOpenNotifications={() => navigation.navigate('Notifications')}
+      />
 
       <ScrollView
         ref={scrollViewRef}
@@ -575,138 +640,165 @@ export const SupportTicketScreen: React.FC<{
         nestedScrollEnabled={true}
         keyboardShouldPersistTaps="handled"
       >
-        {/* ── Linked Order Verification Banner (Matching PepsiCo SupportTicket.jsx) ── */}
+        {/* Linked Order Banner */}
         {Boolean(rawOrderId || selectedOrderId) && (
           <View
             style={[
               styles.linkedOrderBanner,
               {
-                backgroundColor: isDark ? 'rgba(30, 58, 138, 0.35)' : '#eff6ff',
-                borderColor: isDark ? '#1e40af' : '#bfdbfe',
+                backgroundColor: palette.accentSoft,
+                borderColor: palette.accentBorder,
               },
             ]}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-              <Text style={{ fontSize: 24 }}>📦</Text>
-              <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 22 }}>📦</Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.linkedOrderTitle, { color: isDark ? '#93c5fd' : '#1e3a8a' }]}>
-                  Linked Order #{rawOrderId || selectedOrderId} Verified
+                  Linked Order #{rawOrderId || selectedOrderId}
                 </Text>
                 <Text style={[styles.linkedOrderSub, { color: isDark ? '#bfdbfe' : '#2563eb' }]}>
-                  Auto-filled for instant AI Diagnosis & dispatch verification.
+                  Pre-attached for instant AI diagnosis & dispatch triage.
                 </Text>
               </View>
             </View>
             <TouchableOpacity
               style={styles.linkedOrderActionBtn}
               onPress={() => setShowCreateTicketModal(true)}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
             >
-              <Text style={styles.linkedOrderActionBtnText}>Create Ticket →</Text>
+              <Text style={styles.linkedOrderActionBtnText}>Open Ticket →</Text>
             </TouchableOpacity>
           </View>
         )}
 
-        {/* ── Card 1: Support & System ── */}
-        <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.cardHeaderLeft}>
-              <View style={[styles.iconBox, { backgroundColor: isDark ? '#0c4a6e' : '#eff6ff' }]}>
-                <Text style={{ fontSize: 18 }}>⏱️</Text>
-              </View>
-              <Text style={[styles.cardTitleBold, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                Support &{'\n'}System
-              </Text>
-            </View>
-
-            <View style={styles.systemStatusPill}>
-              <View style={styles.greenPulseDot} />
-              <Text style={styles.systemStatusText}>All Systems Operational</Text>
-            </View>
-          </View>
-
-          <Text style={[styles.cardSubText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-            Distributor assistance, technical issue reporting, feedback, and live system status.
-          </Text>
-
-          {/* 3 Quick Action Pills */}
-          <View style={styles.quickPillsRow}>
-            <TouchableOpacity
-              style={[styles.pillBtn, styles.pillBlue]}
-              onPress={handleScrollToFaqs}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.pillIcon}>📖</Text>
-              <Text style={[styles.pillText, { color: '#1d4ed8' }]} numberOfLines={1}>Help Cen...</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.pillBtn, styles.pillYellow]}
-              onPress={() => setShowFeedbackModal(true)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.pillIcon}>⭐</Text>
-              <Text style={[styles.pillText, { color: '#b45309' }]} numberOfLines={1}>Submit F...</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.pillBtn, styles.pillRed]}
-              onPress={() => setShowCreateTicketModal(true)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.pillIcon}>⚠️</Text>
-              <Text style={[styles.pillText, { color: '#e11d48' }]} numberOfLines={1}>Report Is...</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* ── Section Subheader ── */}
-        <Text style={styles.sectionHeaderLabel}>DEDICATED DISTRIBUTOR CHANNELS</Text>
-
-        {/* ── Card 2: Help Center & Guides ── */}
-        <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-          <View style={styles.channelRow}>
-            <View style={[styles.channelIconBox, { backgroundColor: isDark ? '#0c4a6e' : '#eff6ff' }]}>
-              <Text style={{ fontSize: 20 }}>📖</Text>
-            </View>
-            <View style={styles.channelMeta}>
-              <Text style={[styles.channelTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                Help Center & Guides
-              </Text>
-              <Text style={[styles.channelSub, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                Browse documentation on stock cataloging, ordering pipelines, and billing statements.
-              </Text>
-            </View>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.outlineActionBtn, { borderColor: isDark ? '#3b82f6' : '#bfdbfe', backgroundColor: isDark ? 'rgba(59, 130, 246, 0.1)' : '#f8fafc' }]}
-            onPress={handleScrollToFaqs}
-            activeOpacity={0.7}
+        {/* ── 1. FROSTED HERO CONSOLE CARD ── */}
+        <View style={styles.heroShadow}>
+          <View
+            style={[
+              styles.heroCard,
+              { backgroundColor: palette.glassSurface, borderColor: palette.borderHero },
+            ]}
           >
-            <Text style={[styles.outlineActionText, { color: isDark ? '#93c5fd' : '#2563eb' }]}>
-              View Help Guides →
-            </Text>
-          </TouchableOpacity>
+            <View style={styles.heroTopRow}>
+              <View style={styles.heroIdentityRow}>
+                <View style={[styles.heroIconBox, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}>
+                  <Text style={{ fontSize: 20 }}>🎧</Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.heroTitle, { color: palette.textPrimary }]}>
+                    Partner Command Desk
+                  </Text>
+                  <Text style={[styles.heroSub, { color: palette.textMuted }]}>
+                    Instant AI triage, ticket tracking & depot escalation
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.systemStatusPill}>
+                <View style={styles.greenPulseDot} />
+                <Text style={styles.systemStatusText}>Operational</Text>
+              </View>
+            </View>
+
+            {/* Clean 2x2 Quick Action Grid (No truncated pill labels!) */}
+            <View style={styles.quickGrid}>
+              <TouchableOpacity
+                style={[styles.quickTile, { backgroundColor: palette.accent, borderColor: palette.accent }]}
+                onPress={() => handleOpenLiveChat()}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.quickTileEmoji}>💬</Text>
+                <View style={styles.quickTileMeta}>
+                  <Text style={styles.quickTileTitleLight}>Live AI Chat</Text>
+                  <Text style={styles.quickTileSubLight}>Instant order & refund help</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.quickTile, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}
+                onPress={() => setShowCreateTicketModal(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.quickTileEmoji}>🎫</Text>
+                <View style={styles.quickTileMeta}>
+                  <Text style={[styles.quickTileTitle, { color: palette.textPrimary }]}>Open Ticket</Text>
+                  <Text style={[styles.quickTileSub, { color: palette.textMuted }]}>Log case + attach photos</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.quickTile, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}
+                onPress={() => setShowEmailSupportModal(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.quickTileEmoji}>✉️</Text>
+                <View style={styles.quickTileMeta}>
+                  <Text style={[styles.quickTileTitle, { color: palette.textPrimary }]}>Email Desk</Text>
+                  <Text style={[styles.quickTileSub, { color: palette.textMuted }]}>Send pre-filled inquiry</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.quickTile, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}
+                onPress={() => setShowFeedbackModal(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.quickTileEmoji}>⭐</Text>
+                <View style={styles.quickTileMeta}>
+                  <Text style={[styles.quickTileTitle, { color: palette.textPrimary }]}>Feedback</Text>
+                  <Text style={[styles.quickTileSub, { color: palette.textMuted }]}>Rate delivery & app</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={[styles.jumpGuideBtn, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]}
+              onPress={handleScrollToFaqs}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.jumpGuideText, { color: palette.accent }]}>
+                📖 Browse Help Center & Slab FAQs ↓
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* ── Card 3: Contact Support Desk ── */}
-        <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-          <View style={styles.channelRow}>
+        {/* ── 2. DEDICATED DISTRIBUTOR CHANNELS ── */}
+        <Text style={[styles.sectionHeaderLabel, { color: palette.textMuted }]}>
+          DIRECT HELPLINE & ESCALATION
+        </Text>
+
+        <View style={[styles.card, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+          <View style={styles.channelTopRow}>
             <View style={[styles.channelIconBox, { backgroundColor: isDark ? '#064e3b' : '#ecfdf5' }]}>
               <Text style={{ fontSize: 20 }}>📞</Text>
             </View>
-            <View style={styles.channelMeta}>
-              <Text style={[styles.channelTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                Contact Support Desk
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.cardTitleBold, { color: palette.textPrimary }]}>
+                Patna Central Logistics Helpline
               </Text>
-              <TouchableOpacity onPress={handleCallSupport} activeOpacity={0.7}>
-                <Text style={[styles.channelSub, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                  Direct access to distributor support team. Phone:{' '}
-                  <Text style={{ color: isDark ? '#60a5fa' : '#2563eb', fontWeight: '700' }}>
-                    +91 98765 43210
-                  </Text>{' '}
-                  (Mon–Sat, 9AM–8PM).
+              <Text style={[styles.channelSub, { color: palette.textMuted }]}>
+                Mon–Sat, 8:00 AM – 9:00 PM IST • Duty Supervisors available
+              </Text>
+            </View>
+          </View>
+
+          <View style={[styles.contactInfoBox, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}>
+            <View style={styles.contactRow}>
+              <Text style={[styles.contactKey, { color: palette.textMuted }]}>Dispatch Phone</Text>
+              <TouchableOpacity onPress={handleCallSupport}>
+                <Text style={[styles.contactLinkVal, { color: palette.accent }]}>
+                  {SUPPORT_PHONE_FORMATTED} ↗
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <View style={[styles.metaHairline, { backgroundColor: palette.border }]} />
+            <View style={styles.contactRow}>
+              <Text style={[styles.contactKey, { color: palette.textMuted }]}>Official Email</Text>
+              <TouchableOpacity onPress={() => setShowEmailSupportModal(true)}>
+                <Text style={[styles.contactLinkVal, { color: palette.accent }]} numberOfLines={1}>
+                  {SUPPORT_EMAIL}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -714,446 +806,383 @@ export const SupportTicketScreen: React.FC<{
 
           <View style={styles.twoBtnRow}>
             <TouchableOpacity
-              style={[styles.emailDeskBtn, { borderColor: isDark ? '#334155' : '#e2e8f0', backgroundColor: isDark ? '#0f172a' : '#f8fafc' }]}
-              onPress={() => setShowEmailSupportModal(true)}
-              activeOpacity={0.7}
+              style={[styles.secondaryOutlineBtn, { borderColor: palette.border, backgroundColor: palette.cardSoft }]}
+              onPress={handleCallSupport}
+              activeOpacity={0.75}
             >
-              <Text style={{ fontSize: 14 }}>✉️</Text>
-              <Text style={[styles.emailDeskText, { color: isDark ? '#cbd5e1' : '#334155' }]}>Email Desk</Text>
+              <Text style={[styles.secondaryOutlineText, { color: palette.textPrimary }]}>📞 Call Desk</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.openTicketBtn}
-              onPress={() => setShowCreateTicketModal(true)}
+              style={styles.primaryEmeraldBtn}
+              onPress={() => handleOpenLiveChat()}
               activeOpacity={0.85}
             >
-              <Text style={{ fontSize: 14 }}>💬</Text>
-              <Text style={styles.openTicketText}>Open Ticket</Text>
+              <Text style={styles.primaryEmeraldText}>💬 Start Live Chat</Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* ── Card 4: Submit Feedback ── */}
-        <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-          <View style={styles.channelRow}>
-            <View style={[styles.channelIconBox, { backgroundColor: isDark ? '#78350f' : '#fef9c3' }]}>
-              <Text style={{ fontSize: 20 }}>⭐</Text>
-            </View>
-            <View style={styles.channelMeta}>
-              <Text style={[styles.channelTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                Submit Feedback
+        {/* ── 3. MY SUPPORT TICKETS ── */}
+        <View style={[styles.card, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+          <View style={styles.ticketsHeaderRow}>
+            <View>
+              <Text style={[styles.cardTitleBold, { color: palette.textPrimary }]}>
+                Support Tickets ({tickets.length})
               </Text>
-              <Text style={[styles.channelSub, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                Share your feedback to help us enhance the ordering and delivery portal experience.
+              <Text style={[styles.cardSubText, { color: palette.textMuted }]}>
+                Track case progress or continue Live AI Chat
               </Text>
             </View>
+            <TouchableOpacity
+              onPress={() => setShowCreateTicketModal(true)}
+              style={styles.newTicketHeaderBtn}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.newTicketHeaderBtnText}>+ New Ticket</Text>
+            </TouchableOpacity>
           </View>
 
-          <TouchableOpacity
-            style={styles.amberFeedbackBtn}
-            onPress={() => setShowFeedbackModal(true)}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.amberFeedbackText}>Leave Feedback →</Text>
-          </TouchableOpacity>
+          {tickets.length === 0 ? (
+            <View style={[styles.emptyTicketsBox, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}>
+              <Text style={{ fontSize: 28 }}>💬</Text>
+              <Text style={[styles.emptyTicketsTitle, { color: palette.textPrimary }]}>
+                No Open Support Tickets
+              </Text>
+              <Text style={[styles.emptyTicketsSub, { color: palette.textMuted }]}>
+                Start an instant Live AI Chat for order tracking/cancellation or log a formal ticket with photos.
+              </Text>
+              <View style={styles.emptyActionsRow}>
+                <TouchableOpacity
+                  style={[styles.emptyBtnSecondary, { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft }]}
+                  onPress={() => handleOpenLiveChat()}
+                >
+                  <Text style={[styles.emptyBtnSecondaryText, { color: palette.accent }]}>Live AI Chat</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.emptyBtnPrimary}
+                  onPress={() => setShowCreateTicketModal(true)}
+                >
+                  <Text style={styles.emptyBtnPrimaryText}>Create Ticket</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <View style={{ gap: 10 }}>
+              {tickets.slice(0, 6).map((t) => (
+                <View
+                  key={t.id}
+                  style={[
+                    styles.ticketRowItem,
+                    { borderColor: palette.border, backgroundColor: palette.cardSoft },
+                  ]}
+                >
+                  <View style={styles.ticketTopLine}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
+                      <Text style={styles.ticketIdBadge}>#{t.id}</Text>
+                      {t.priority && (
+                        <View
+                          style={[
+                            styles.ticketPriorityBadge,
+                            {
+                              backgroundColor:
+                                t.priority === 'Critical'
+                                  ? 'rgba(239, 68, 68, 0.14)'
+                                  : t.priority === 'Urgent'
+                                  ? 'rgba(245, 158, 11, 0.14)'
+                                  : 'rgba(37, 99, 235, 0.12)',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.ticketPriorityBadgeText,
+                              {
+                                color:
+                                  t.priority === 'Critical'
+                                    ? '#dc2626'
+                                    : t.priority === 'Urgent'
+                                    ? '#d97706'
+                                    : '#2563eb',
+                              },
+                            ]}
+                          >
+                            {t.priority}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <View
+                      style={[
+                        styles.ticketStatusTag,
+                        t.status === 'Assigned' && { backgroundColor: '#fef3c7', borderColor: '#fde68a' },
+                        t.status === 'Resolved' && { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.ticketStatusTagText,
+                          t.status === 'Assigned' && { color: '#b45309' },
+                          t.status === 'Resolved' && { color: '#047857' },
+                        ]}
+                      >
+                        {t.status}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {t.assignedManagerName && (
+                    <View style={styles.assignedManagerBanner}>
+                      <Text style={{ fontSize: 12 }}>👔</Text>
+                      <Text style={styles.assignedManagerText} numberOfLines={1}>
+                        {t.assignedManagerName}
+                      </Text>
+                    </View>
+                  )}
+
+                  <Text style={[styles.ticketSubjectText, { color: palette.textPrimary }]}>
+                    {t.subject}
+                  </Text>
+
+                  <Text style={[styles.ticketDateMuted, { color: palette.textMuted }]}>
+                    {t.createdAt}
+                    {t.orderId ? ` • Order #${String(t.orderId).slice(0, 8).toUpperCase()}` : ''}
+                  </Text>
+
+                  {t.images && t.images.length > 0 && (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 6 }}>
+                      {t.images.map((imgUri, i) => (
+                        <Image key={i} source={{ uri: imgUri }} style={styles.ticketAttachedThumb} resizeMode="cover" />
+                      ))}
+                    </ScrollView>
+                  )}
+
+                  {t.aiDiagnosis && (
+                    <View style={[styles.ticketAiSnippet, { backgroundColor: palette.accentSoft }]}>
+                      <Text style={styles.ticketAiSnippetHeader}>🤖 Instant AI Triage Summary</Text>
+                      <Text style={[styles.ticketAiSnippetBody, { color: palette.textSecondary }]} numberOfLines={3}>
+                        {t.aiDiagnosis}
+                      </Text>
+                    </View>
+                  )}
+
+                  <View style={styles.ticketActionsRow}>
+                    <TouchableOpacity
+                      style={styles.ticketChatAction}
+                      onPress={() => handleOpenLiveChat(t)}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.ticketChatActionText}>💬 Open Live Chat →</Text>
+                    </TouchableOpacity>
+
+                    {t.status === 'Open' && (
+                      <TouchableOpacity
+                        style={styles.ticketEscalateBtn}
+                        onPress={() => handleEscalateTicket(t)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.ticketEscalateBtnText}>⚡ Escalate</Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {t.status !== 'Resolved' && (
+                      <TouchableOpacity
+                        style={styles.ticketResolveBtn}
+                        onPress={() => handleResolveTicket(t)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.ticketResolveBtnText}>✓ Resolve</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
 
-        {/* ── Card 5: Real-Time Diagnostic SLA (Matching PepsiCo SupportTicket.jsx) ── */}
-        <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-          <View style={styles.slaHeaderRow}>
-            <View style={styles.slaIconBox}>
-              <Text style={{ fontSize: 16 }}>⚡</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitleBold, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                Real-Time Diagnostic SLA
-              </Text>
-              <Text style={{ fontSize: 11, color: '#059669', fontWeight: '800' }}>
-                Active Auto-Triage &lt; 30 Seconds
-              </Text>
-            </View>
-          </View>
-
-          <View style={{ gap: 8, marginTop: 10 }}>
-            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
-              <Text style={{ color: '#ea580c', fontWeight: '900', fontSize: 12 }}>1.</Text>
-              <Text style={[styles.slaStepText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
-                <Text style={{ fontWeight: '800' }}>Automated Order Querying:</Text> Ground truth database verification of Bihar fleet transit status.
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
-              <Text style={{ color: '#ea580c', fontWeight: '900', fontSize: 12 }}>2.</Text>
-              <Text style={[styles.slaStepText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
-                <Text style={{ fontWeight: '800' }}>Immediate Action Paths:</Text> Direct 1-click cancellation, wallet refund sync, or delivery ETA.
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
-              <Text style={{ color: '#ea580c', fontWeight: '900', fontSize: 12 }}>3.</Text>
-              <Text style={[styles.slaStepText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
-                <Text style={{ fontWeight: '800' }}>Duty Manager Escalation:</Text> Instant handoff to regional Patna distribution supervisors.
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* ── Card 6: Patna Distribution Campus Desk (Matching PepsiCo SupportTicket.jsx) ── */}
-        <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-          <Text style={styles.campusPreTitle}>EMERGENCY LOGISTICS HOTLINE</Text>
-          <Text style={[styles.cardTitleBold, { color: isDark ? '#f8fafc' : '#0f172a', marginBottom: 10 }]}>
-            Patna Distribution Campus Desk
-          </Text>
-
-          <View style={{ gap: 8 }}>
-            <View style={styles.campusRow}>
-              <Text style={[styles.campusLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>Operating Hours:</Text>
-              <Text style={[styles.campusVal, { color: isDark ? '#f8fafc' : '#0f172a' }]}>Mon–Sat (8 AM – 8 PM)</Text>
-            </View>
-            <View style={styles.campusRow}>
-              <Text style={[styles.campusLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>Support Desk:</Text>
-              <Text style={{ color: '#059669', fontWeight: '800', fontSize: 12 }}>● Online (Patna Hub)</Text>
-            </View>
-            <View style={styles.campusRow}>
-              <Text style={[styles.campusLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>Central Email:</Text>
-              <Text style={[styles.campusVal, { color: isDark ? '#f8fafc' : '#0f172a' }]}>ashirwadenterprisesbihar@gmail.com</Text>
-            </View>
-            <View style={styles.campusRow}>
-              <Text style={[styles.campusLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>Dispatch Phone:</Text>
-              <TouchableOpacity onPress={handleCallSupport}>
-                <Text style={{ color: '#2563eb', fontWeight: '800', fontSize: 12 }}>+91 98765 43210 (Click to call)</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-
-        {/* ── Card 7: System Health & Infrastructure ── */}
-        <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
+        {/* ── 4. DIAGNOSTIC SLA & SYSTEM TELEMETRY ── */}
+        <View style={[styles.card, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
           <View style={styles.healthHeaderRow}>
             <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={[styles.healthTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                <Text style={styles.healthUnderline}>System Health</Text> & Infrastructure
+              <Text style={[styles.cardTitleBold, { color: palette.textPrimary }]}>
+                System Health & SLA Status
               </Text>
-              <Text style={[styles.healthSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                Live operational status of cloud services and APIs.
+              <Text style={[styles.cardSubText, { color: palette.textMuted }]}>
+                Live operational telemetry across Bihar cloud & depot APIs
               </Text>
             </View>
 
             <TouchableOpacity
-              style={[styles.refreshStatusBtn, { borderColor: isDark ? '#3b82f6' : '#bfdbfe', backgroundColor: isDark ? 'rgba(59, 130, 246, 0.12)' : '#eff6ff' }]}
+              style={[styles.refreshStatusBtn, { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft }]}
               onPress={handleRefreshHealth}
               disabled={refreshingHealth}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
             >
               {refreshingHealth ? (
-                <ActivityIndicator size="small" color="#2563eb" />
+                <ActivityIndicator size="small" color={palette.accent} />
               ) : (
-                <>
-                  <Text style={{ fontSize: 13, marginRight: 4 }}>🔄</Text>
-                  <Text style={styles.refreshStatusText}>Refresh{'\n'}Status</Text>
-                </>
+                <Text style={[styles.refreshStatusText, { color: palette.accent }]}>↻ Refresh</Text>
               )}
             </TouchableOpacity>
           </View>
 
-          {/* Telemetry Row 1: App Version */}
-          <View style={[styles.telemetryBox, { backgroundColor: isDark ? '#0f172a' : '#f8fafc', borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
-            <View>
-              <Text style={styles.telemetryMiniLabel}>APP VERSION</Text>
-              <Text style={[styles.telemetryCodeText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                v2.8.0-production
-              </Text>
+          <View style={styles.telemetryGrid}>
+            <View style={[styles.telemetryTile, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}>
+              <Text style={[styles.telemetryLabel, { color: palette.textMuted }]}>APP BUILD</Text>
+              <Text style={[styles.telemetryVal, { color: palette.textPrimary }]}>v3.0.0 Prod</Text>
             </View>
-            <View style={[styles.stablePill, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-              <Text style={[styles.stablePillText, { color: isDark ? '#94a3b8' : '#475569' }]}>
-                Enterprise Stable
-              </Text>
+            <View style={[styles.telemetryTile, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}>
+              <Text style={[styles.telemetryLabel, { color: palette.textMuted }]}>API LATENCY</Text>
+              <Text style={[styles.telemetryVal, { color: '#059669' }]}>{latencyMs} ms • Live</Text>
             </View>
-          </View>
-
-          {/* Telemetry Row 2: API Status */}
-          <View style={[styles.telemetryBox, { backgroundColor: isDark ? '#0f172a' : '#f8fafc', borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
-            <View>
-              <Text style={styles.telemetryMiniLabel}>API STATUS</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
-                <View style={styles.greenPulseDot} />
-                <Text style={styles.operationalText}>Operational</Text>
-              </View>
+            <View style={[styles.telemetryTile, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}>
+              <Text style={[styles.telemetryLabel, { color: palette.textMuted }]}>AI TRIAGE SLA</Text>
+              <Text style={[styles.telemetryVal, { color: palette.textPrimary }]}>&lt; 30 Seconds</Text>
             </View>
-            <Text style={[styles.latencyText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-              Latency: {latencyMs} ms
-            </Text>
-          </View>
-
-          {/* Telemetry Row 3: Last Synchronization */}
-          <View style={[styles.telemetryBox, { backgroundColor: isDark ? '#0f172a' : '#f8fafc', borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
-            <View>
-              <Text style={styles.telemetryMiniLabel}>LAST SYNCHRONIZATION</Text>
-              <Text style={[styles.telemetryValText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                {lastSyncTime}
-              </Text>
-            </View>
-            <View style={styles.uptimePill}>
-              <Text style={styles.uptimeText}>Uptime: 99.98%</Text>
+            <View style={[styles.telemetryTile, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}>
+              <Text style={[styles.telemetryLabel, { color: palette.textMuted }]}>LAST SYNC</Text>
+              <Text style={[styles.telemetryVal, { color: palette.textPrimary }]}>{lastSyncTime}</Text>
             </View>
           </View>
         </View>
 
-        {/* ── Card 6: Frequently Asked Questions (FAQs) ── */}
-        <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-          <Text style={[styles.cardTitleBold, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-            Frequently Asked Questions (FAQs)
+        {/* ── 5. HELP CENTER & FAQS (Tracked Scroll Target) ── */}
+        <View
+          onLayout={(e) => setFaqSectionY(e.nativeEvent.layout.y)}
+          style={[styles.card, { backgroundColor: palette.cardBg, borderColor: palette.border }]}
+        >
+          <Text style={[styles.cardTitleBold, { color: palette.textPrimary }]}>
+            Help Center & FAQs
           </Text>
-          <Text style={[styles.cardSubText, { color: isDark ? '#94a3b8' : '#64748b', marginBottom: 14 }]}>
-            Quick solutions for common distributor operational questions.
+          <Text style={[styles.cardSubText, { color: palette.textMuted, marginBottom: 12 }]}>
+            Search slab pricing rules, live tracking, GST billing, and wallet FAQs.
           </Text>
 
-          {/* Accordion Items */}
-          {FAQS_DATA.map((faq, index) => {
-            const isExpanded = expandedFaqId === faq.id;
-            const isLast = index === FAQS_DATA.length - 1;
-            return (
-              <View
-                key={faq.id}
-                style={[
-                  styles.faqItemContainer,
-                  { borderColor: isDark ? '#334155' : '#f1f5f9' },
-                  !isLast && { marginBottom: 8 },
-                ]}
-              >
-                <TouchableOpacity
-                  style={styles.faqHeaderBtn}
-                  onPress={() => toggleFaq(faq.id)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.faqQuestionText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                    {faq.question}
-                  </Text>
-                  <Text style={[styles.faqChevron, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                    {isExpanded ? '⌃' : '⌄'}
-                  </Text>
-                </TouchableOpacity>
-
-                {isExpanded && (
-                  <View style={styles.faqBodyBox}>
-                    <Text style={[styles.faqAnswerText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
-                      {faq.answer}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            );
-          })}
-        </View>
-
-        {/* ── Active Support Tickets Section (If Any Exist) ── */}
-        {tickets.length > 0 && (
-          <View style={[styles.whiteCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-            <View style={styles.ticketsHeaderRow}>
-              <Text style={[styles.cardTitleBold, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                My Active Tickets ({tickets.length})
-              </Text>
-              <TouchableOpacity
-                onPress={() => setShowCreateTicketModal(true)}
-                style={styles.newTicketHeaderBtn}
-              >
-                <Text style={styles.newTicketHeaderBtnText}>+ New</Text>
+          <View style={[styles.faqSearchShell, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}>
+            <Text style={{ fontSize: 13, color: palette.textMuted }}>🔍</Text>
+            <TextInput
+              style={[styles.faqSearchInput, { color: palette.textPrimary }]}
+              placeholder="Search Help Guides (e.g. slab, GST, wallet, MOQ)..."
+              placeholderTextColor="#94a3b8"
+              value={faqSearch}
+              onChangeText={setFaqSearch}
+            />
+            {faqSearch.length > 0 && (
+              <TouchableOpacity onPress={() => setFaqSearch('')}>
+                <Text style={{ fontSize: 13, color: '#94a3b8', fontWeight: '700' }}>✕</Text>
               </TouchableOpacity>
-            </View>
+            )}
+          </View>
 
-            {tickets.slice(0, 5).map((t) => (
-              <View
-                key={t.id}
-                style={[
-                  styles.ticketRowItem,
-                  { borderColor: isDark ? '#334155' : '#f1f5f9', backgroundColor: isDark ? '#0f172a' : '#f8fafc' },
-                ]}
-              >
-                <View style={styles.ticketTopLine}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={styles.ticketIdBadge}>#{t.id}</Text>
-                    {t.priority && (
-                      <View
-                        style={[
-                          styles.ticketPriorityBadge,
-                          {
-                            backgroundColor:
-                              t.priority === 'Critical'
-                                ? 'rgba(239, 68, 68, 0.15)'
-                                : t.priority === 'Urgent'
-                                ? 'rgba(245, 158, 11, 0.15)'
-                                : 'rgba(59, 130, 246, 0.12)',
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.ticketPriorityBadgeText,
-                            {
-                              color:
-                                t.priority === 'Critical'
-                                  ? '#dc2626'
-                                  : t.priority === 'Urgent'
-                                  ? '#d97706'
-                                  : '#2563eb',
-                            },
-                          ]}
-                        >
-                          {t.priority}
+          {filteredFaqs.length === 0 ? (
+            <Text style={[styles.noFaqText, { color: palette.textMuted }]}>
+              No matching guide found. Ask our Live AI Chat above!
+            </Text>
+          ) : (
+            <View style={{ gap: 8 }}>
+              {filteredFaqs.map((faq) => {
+                const isExpanded = expandedFaqId === faq.id;
+                return (
+                  <View
+                    key={faq.id}
+                    style={[styles.faqItemContainer, { borderColor: palette.border, backgroundColor: palette.cardSoft }]}
+                  >
+                    <TouchableOpacity
+                      style={styles.faqHeaderBtn}
+                      onPress={() => toggleFaq(faq.id)}
+                      activeOpacity={0.75}
+                    >
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <View style={[styles.faqTagBadge, { backgroundColor: palette.accentSoft }]}>
+                          <Text style={[styles.faqTagText, { color: palette.accent }]}>{faq.tag}</Text>
+                        </View>
+                        <Text style={[styles.faqQuestionText, { color: palette.textPrimary }]}>
+                          {faq.question}
+                        </Text>
+                      </View>
+                      <Text style={[styles.faqChevron, { color: palette.textMuted }]}>
+                        {isExpanded ? '⌃' : '⌄'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {isExpanded && (
+                      <View style={[styles.faqBodyBox, { borderTopColor: palette.border }]}>
+                        <Text style={[styles.faqAnswerText, { color: palette.textSecondary }]}>
+                          {faq.answer}
                         </Text>
                       </View>
                     )}
                   </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
 
-                  <View
-                    style={[
-                      styles.ticketStatusTag,
-                      t.status === 'Assigned' && { backgroundColor: '#fef3c7', borderColor: '#fde68a' },
-                      t.status === 'Resolved' && { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.ticketStatusTagText,
-                        t.status === 'Assigned' && { color: '#b45309' },
-                        t.status === 'Resolved' && { color: '#047857' },
-                      ]}
-                    >
-                      {t.status}
-                    </Text>
-                  </View>
-                </View>
-
-                {t.assignedManagerName && (
-                  <View style={styles.assignedManagerBanner}>
-                    <Text style={{ fontSize: 13 }}>👔</Text>
-                    <Text style={styles.assignedManagerText} numberOfLines={1}>
-                      Assigned: {t.assignedManagerName}
-                    </Text>
-                  </View>
-                )}
-
-                <Text style={[styles.ticketSubjectText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                  {t.subject}
-                </Text>
-
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                  <Text style={[styles.ticketDateMuted, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                    {t.createdAt}
-                  </Text>
-                  {t.orderId && (
-                    <Text style={{ fontSize: 11, color: '#2563eb', fontWeight: '700' }}>
-                      • Linked Order #{String(t.orderId).slice(0, 8).toUpperCase()}
-                    </Text>
-                  )}
-                </View>
-
-                {t.images && t.images.length > 0 && (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 6 }}>
-                    {t.images.map((imgUri, i) => (
-                      <Image key={i} source={{ uri: imgUri }} style={styles.ticketAttachedThumb} resizeMode="cover" />
-                    ))}
-                  </ScrollView>
-                )}
-
-                {t.aiDiagnosis && (
-                  <View
-                    style={[
-                      styles.ticketAiSnippet,
-                      { backgroundColor: isDark ? 'rgba(59, 130, 246, 0.1)' : '#eff6ff' },
-                    ]}
-                  >
-                    <Text style={styles.ticketAiSnippetHeader}>🤖 Instant B2B AI Diagnosis:</Text>
-                    <Text style={styles.ticketAiSnippetBody} numberOfLines={4}>
-                      {t.aiDiagnosis}
-                    </Text>
-                  </View>
-                )}
-
-                <View style={styles.ticketActionsRow}>
-                  <TouchableOpacity
-                    style={styles.ticketChatAction}
-                    onPress={() => navigation.navigate('ChatAssistance', { ticket: t })}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.ticketChatActionText}>💬 Live Chat Assistance →</Text>
-                  </TouchableOpacity>
-
-                  {t.status === 'Open' && (
-                    <TouchableOpacity
-                      style={styles.ticketEscalateBtn}
-                      onPress={() => handleEscalateTicket(t)}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.ticketEscalateBtnText}>⚡ Duty Manager</Text>
-                    </TouchableOpacity>
-                  )}
-
-                  {t.status !== 'Resolved' && (
-                    <TouchableOpacity
-                      style={styles.ticketResolveBtn}
-                      onPress={() => handleResolveTicket(t)}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.ticketResolveBtnText}>✅ Resolve</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
-            ))}
-          </View>
-        )}
-
-        {/* ── Footer Policy Links & Distributor Trademark ── */}
+        {/* ── 6. FOOTER POLICY LINKS (Wired to dedicated Legal screens) ── */}
         <View style={styles.footerLinksBox}>
           <View style={styles.policyLinksRow}>
-            <TouchableOpacity onPress={() => navigation.navigate('LegalPolicy', { tab: 'terms' })}>
+            <TouchableOpacity onPress={() => navigation.navigate('TermsConditions')}>
               <Text style={styles.policyLinkText}>Terms & Conditions</Text>
             </TouchableOpacity>
             <Text style={styles.policyDot}>•</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('LegalPolicy', { tab: 'privacy' })}>
+            <TouchableOpacity onPress={() => navigation.navigate('PrivacyPolicy')}>
               <Text style={styles.policyLinkText}>Privacy Policy</Text>
             </TouchableOpacity>
             <Text style={styles.policyDot}>•</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('LegalPolicy', { tab: 'shipping' })}>
+            <TouchableOpacity onPress={() => navigation.navigate('ShippingPolicy')}>
               <Text style={styles.policyLinkText}>Shipping Policy</Text>
             </TouchableOpacity>
             <Text style={styles.policyDot}>•</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('LegalPolicy', { tab: 'refund' })}>
-              <Text style={styles.policyLinkText}>Return & Refund Policy</Text>
+            <TouchableOpacity onPress={() => navigation.navigate('ReturnRefundPolicy')}>
+              <Text style={styles.policyLinkText}>Return & Refund</Text>
             </TouchableOpacity>
           </View>
-          <Text style={[styles.copyrightNotice, { color: isDark ? '#64748b' : '#94a3b8' }]}>
+          <Text style={[styles.copyrightNotice, { color: palette.textMuted }]}>
             Ashirwad Enterprises Distributor Network © 2026
           </Text>
         </View>
       </ScrollView>
 
-      {/* ── Modal 1: Open Ticket Creation Dialog ── */}
+      {/* ── MODAL 1: CREATE SUPPORT TICKET SHEET ── */}
       <Modal
         visible={showCreateTicketModal}
         transparent
         animationType="slide"
         onRequestClose={() => setShowCreateTicketModal(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.modalCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+            <View style={styles.modalHandle} />
             <View style={styles.modalHeaderRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ fontSize: 20 }}>💬</Text>
-                <Text style={[styles.modalTitleText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                  Open Support Ticket
-                </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={[styles.modalIconBadge, { backgroundColor: palette.accentSoft }]}>
+                  <Text style={{ fontSize: 18 }}>🎫</Text>
+                </View>
+                <View>
+                  <Text style={[styles.modalTitleText, { color: palette.textPrimary }]}>
+                    Open Support Ticket
+                  </Text>
+                  <Text style={[styles.modalSubText, { color: palette.textMuted }]}>
+                    Includes instant AI diagnosis & Live Chat sync
+                  </Text>
+                </View>
               </View>
               <TouchableOpacity
                 onPress={() => setShowCreateTicketModal(false)}
-                style={styles.modalCloseBtn}
+                style={[styles.modalCloseBtn, { backgroundColor: palette.cardSoft }]}
               >
-                <Text style={styles.modalCloseBtnText}>✕</Text>
+                <Text style={[styles.modalCloseBtnText, { color: palette.textSecondary }]}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
-              {/* Category */}
-              <Text style={styles.inputFieldLabel}>SELECT CATEGORY</Text>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 430 }} keyboardShouldPersistTaps="handled">
+              <Text style={[styles.inputFieldLabel, { color: palette.textMuted }]}>CATEGORY</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
                 {CATEGORIES.map((cat) => {
                   const isSelected = category === cat.label;
@@ -1163,12 +1192,12 @@ export const SupportTicketScreen: React.FC<{
                       style={[
                         styles.catChip,
                         isSelected
-                          ? { backgroundColor: '#0a1d53', borderColor: '#0a1d53' }
-                          : { backgroundColor: isDark ? '#0f172a' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' },
+                          ? { backgroundColor: palette.accent, borderColor: palette.accent }
+                          : { backgroundColor: palette.cardSoft, borderColor: palette.border },
                       ]}
                       onPress={() => setCategory(cat.label)}
                     >
-                      <Text style={[styles.catChipText, { color: isSelected ? '#ffffff' : (isDark ? '#cbd5e1' : '#334155') }]}>
+                      <Text style={[styles.catChipText, { color: isSelected ? '#ffffff' : palette.textPrimary }]}>
                         {cat.label}
                       </Text>
                     </TouchableOpacity>
@@ -1176,12 +1205,13 @@ export const SupportTicketScreen: React.FC<{
                 })}
               </ScrollView>
 
-              {/* Related Order */}
-              {orders.length > 0 && (
+              {loadingOrders ? (
+                <ActivityIndicator size="small" color={palette.accent} style={{ marginBottom: 10 }} />
+              ) : orders.length > 0 ? (
                 <>
-                  <Text style={styles.inputFieldLabel}>RELATED ORDER (OPTIONAL)</Text>
+                  <Text style={[styles.inputFieldLabel, { color: palette.textMuted }]}>RELATED ORDER (OPTIONAL)</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-                    {orders.slice(0, 5).map((o) => {
+                    {orders.slice(0, 6).map((o) => {
                       const isSelected = selectedOrderId === o.id;
                       return (
                         <TouchableOpacity
@@ -1189,27 +1219,26 @@ export const SupportTicketScreen: React.FC<{
                           style={[
                             styles.orderChip,
                             isSelected
-                              ? { backgroundColor: '#2563eb', borderColor: '#2563eb' }
-                              : { backgroundColor: isDark ? '#0f172a' : '#ffffff', borderColor: isDark ? '#334155' : '#cbd5e1' },
+                              ? { backgroundColor: palette.accent, borderColor: palette.accent }
+                              : { backgroundColor: palette.cardSoft, borderColor: palette.border },
                           ]}
                           onPress={() => setSelectedOrderId(isSelected ? '' : o.id)}
                         >
-                          <Text style={[styles.orderChipText, { color: isSelected ? '#ffffff' : (isDark ? '#cbd5e1' : '#1e293b') }]}>
-                            #{String(o.id).slice(0, 8).toUpperCase()} (₹{o.total_amount})
+                          <Text style={[styles.orderChipText, { color: isSelected ? '#ffffff' : palette.textPrimary }]}>
+                            #{String(o.id).slice(0, 8).toUpperCase()} • ₹{o.total_amount}
                           </Text>
                         </TouchableOpacity>
                       );
                     })}
                   </ScrollView>
                 </>
-              )}
+              ) : null}
 
-              {/* Subject */}
-              <Text style={styles.inputFieldLabel}>SUBJECT *</Text>
+              <Text style={[styles.inputFieldLabel, { color: palette.textMuted }]}>SUBJECT *</Text>
               <TextInput
                 style={[
                   styles.formTextInput,
-                  { color: isDark ? '#f8fafc' : '#0f172a', borderColor: isDark ? '#334155' : '#cbd5e1', backgroundColor: isDark ? '#0f172a' : '#ffffff' },
+                  { color: palette.textPrimary, borderColor: palette.border, backgroundColor: palette.cardSoft },
                 ]}
                 placeholder="e.g. Order dispatch delay or crate damage"
                 placeholderTextColor="#94a3b8"
@@ -1217,15 +1246,16 @@ export const SupportTicketScreen: React.FC<{
                 onChangeText={setSubject}
               />
 
-              {/* Details */}
-              <Text style={[styles.inputFieldLabel, { marginTop: 10 }]}>ISSUE DESCRIPTION *</Text>
+              <Text style={[styles.inputFieldLabel, { color: palette.textMuted, marginTop: 12 }]}>
+                ISSUE DESCRIPTION *
+              </Text>
               <TextInput
                 style={[
                   styles.formTextInput,
                   styles.formTextArea,
-                  { color: isDark ? '#f8fafc' : '#0f172a', borderColor: isDark ? '#334155' : '#cbd5e1', backgroundColor: isDark ? '#0f172a' : '#ffffff' },
+                  { color: palette.textPrimary, borderColor: palette.border, backgroundColor: palette.cardSoft },
                 ]}
-                placeholder="Provide details for instant automated AI Diagnosis..."
+                placeholder="Provide carton details, invoice info, or route notes..."
                 placeholderTextColor="#94a3b8"
                 multiline
                 numberOfLines={3}
@@ -1233,24 +1263,24 @@ export const SupportTicketScreen: React.FC<{
                 onChangeText={setDescription}
               />
 
-              {/* Photo Evidence Attachment (Matching PepsiCo SupportTicket.jsx) */}
-              <View style={{ marginTop: 10, marginBottom: 8 }}>
+              <View style={{ marginTop: 12, marginBottom: 8 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <Text style={styles.inputFieldLabel}>ATTACH PHOTO EVIDENCE (OPTIONAL)</Text>
-                  <Text style={{ fontSize: 10, color: '#64748b', fontWeight: '700' }}>
-                    {attachedImages.length}/4 Photos
+                  <Text style={[styles.inputFieldLabel, { color: palette.textMuted, marginBottom: 0 }]}>
+                    PHOTO EVIDENCE (OPTIONAL)
+                  </Text>
+                  <Text style={{ fontSize: 10.5, color: palette.textMuted, fontWeight: '700' }}>
+                    {attachedImages.length}/4
                   </Text>
                 </View>
 
                 {attachedImages.length > 0 && (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
                     {attachedImages.map((uri, idx) => (
                       <View key={idx} style={styles.imagePreviewThumbBox}>
                         <Image source={{ uri }} style={styles.imagePreviewThumbImg} resizeMode="cover" />
                         <TouchableOpacity
                           style={styles.imagePreviewRemoveBtn}
                           onPress={() => handleRemoveImage(idx)}
-                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                         >
                           <Text style={styles.imagePreviewRemoveText}>✕</Text>
                         </TouchableOpacity>
@@ -1261,30 +1291,25 @@ export const SupportTicketScreen: React.FC<{
 
                 {attachedImages.length < 4 && (
                   <TouchableOpacity
-                    style={[
-                      styles.attachPhotoBtn,
-                      {
-                        borderColor: isDark ? '#334155' : '#cbd5e1',
-                        backgroundColor: isDark ? '#0f172a' : '#f8fafc',
-                      },
-                    ]}
+                    style={[styles.attachPhotoBtn, { borderColor: palette.border, backgroundColor: palette.cardSoft }]}
                     onPress={handleAddImage}
-                    activeOpacity={0.7}
+                    activeOpacity={0.75}
                   >
                     <Text style={{ fontSize: 14 }}>📷</Text>
-                    <Text style={[styles.attachPhotoBtnText, { color: isDark ? '#93c5fd' : '#2563eb' }]}>
+                    <Text style={[styles.attachPhotoBtnText, { color: palette.accent }]}>
                       + Attach Photos (Damaged crate, slip, invoice)
                     </Text>
                   </TouchableOpacity>
                 )}
               </View>
 
-              {/* Priority */}
-              <Text style={[styles.inputFieldLabel, { marginTop: 10 }]}>PRIORITY LEVEL</Text>
+              <Text style={[styles.inputFieldLabel, { color: palette.textMuted, marginTop: 8 }]}>
+                PRIORITY LEVEL
+              </Text>
               <View style={styles.priorityRow}>
                 {(['Normal', 'Urgent', 'Critical'] as const).map((p) => {
                   const isSelected = priority === p;
-                  const color = p === 'Critical' ? '#ef4444' : p === 'Urgent' ? '#f59e0b' : '#3b82f6';
+                  const color = p === 'Critical' ? '#dc2626' : p === 'Urgent' ? '#d97706' : palette.accent;
                   return (
                     <TouchableOpacity
                       key={p}
@@ -1292,11 +1317,11 @@ export const SupportTicketScreen: React.FC<{
                         styles.priorityBtn,
                         isSelected
                           ? { backgroundColor: color, borderColor: color }
-                          : { backgroundColor: isDark ? '#0f172a' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' },
+                          : { backgroundColor: palette.cardSoft, borderColor: palette.border },
                       ]}
                       onPress={() => setPriority(p)}
                     >
-                      <Text style={[styles.priorityBtnText, { color: isSelected ? '#ffffff' : (isDark ? '#cbd5e1' : '#334155') }]}>
+                      <Text style={[styles.priorityBtnText, { color: isSelected ? '#ffffff' : palette.textPrimary }]}>
                         {p === 'Critical' ? '🚨 ' : p === 'Urgent' ? '⚡ ' : '🔹 '}
                         {p}
                       </Text>
@@ -1307,7 +1332,7 @@ export const SupportTicketScreen: React.FC<{
             </ScrollView>
 
             <TouchableOpacity
-              style={styles.submitModalBtn}
+              style={[styles.submitModalBtn, { backgroundColor: palette.accent }]}
               onPress={handleCreateTicket}
               disabled={submittingTicket}
               activeOpacity={0.85}
@@ -1315,64 +1340,71 @@ export const SupportTicketScreen: React.FC<{
               {submittingTicket ? (
                 <ActivityIndicator size="small" color="#ffffff" />
               ) : (
-                <Text style={styles.submitModalBtnText}>Submit Ticket & Get AI Diagnosis</Text>
+                <Text style={styles.submitModalBtnText}>Submit Ticket & Run AI Triage</Text>
               )}
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* ── Modal 2: Submit Feedback Dialog ── */}
+      {/* ── MODAL 2: SUBMIT FEEDBACK SHEET ── */}
       <Modal
         visible={showFeedbackModal}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setShowFeedbackModal(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.modalCard, { backgroundColor: palette.cardBg, borderColor: palette.border }]}>
+            <View style={styles.modalHandle} />
             <View style={styles.modalHeaderRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ fontSize: 20 }}>⭐</Text>
-                <Text style={[styles.modalTitleText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                  Submit Feedback
-                </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={[styles.modalIconBadge, { backgroundColor: '#fef3c7' }]}>
+                  <Text style={{ fontSize: 18 }}>⭐</Text>
+                </View>
+                <View>
+                  <Text style={[styles.modalTitleText, { color: palette.textPrimary }]}>
+                    Share Service Feedback
+                  </Text>
+                  <Text style={[styles.modalSubText, { color: palette.textMuted }]}>
+                    Sent directly to Ashirwad Operations Team
+                  </Text>
+                </View>
               </View>
               <TouchableOpacity
                 onPress={() => setShowFeedbackModal(false)}
-                style={styles.modalCloseBtn}
+                style={[styles.modalCloseBtn, { backgroundColor: palette.cardSoft }]}
               >
-                <Text style={styles.modalCloseBtnText}>✕</Text>
+                <Text style={[styles.modalCloseBtnText, { color: palette.textSecondary }]}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            <Text style={[styles.cardSubText, { color: isDark ? '#94a3b8' : '#64748b', marginBottom: 14 }]}>
-              Rate your distributor portal experience to help us improve service dispatch.
-            </Text>
-
-            {/* 5-Star Rating Selector */}
-            <View style={styles.starRatingRow}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <TouchableOpacity
-                  key={star}
-                  onPress={() => setFeedbackRating(star)}
-                  style={styles.starTouch}
-                >
-                  <Text style={[styles.starEmoji, { opacity: star <= feedbackRating ? 1 : 0.3 }]}>
-                    ⭐
-                  </Text>
-                </TouchableOpacity>
-              ))}
+            <View style={[styles.ratingBox, { backgroundColor: palette.cardSoft, borderColor: palette.border }]}>
+              <View style={styles.starRatingRow}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <TouchableOpacity key={star} onPress={() => setFeedbackRating(star)} style={styles.starTouch}>
+                    <Text style={[styles.starEmoji, { opacity: star <= feedbackRating ? 1 : 0.28 }]}>⭐</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={[styles.ratingLabelText, { color: palette.accent }]}>
+                {feedbackRating}/5 • {RATING_LABELS[feedbackRating]}
+              </Text>
             </View>
 
-            <Text style={[styles.inputFieldLabel, { marginTop: 14 }]}>YOUR SUGGESTIONS OR COMMENTS</Text>
+            <Text style={[styles.inputFieldLabel, { color: palette.textMuted, marginTop: 14 }]}>
+              YOUR SUGGESTIONS OR COMMENTS
+            </Text>
             <TextInput
               style={[
                 styles.formTextInput,
                 styles.formTextArea,
-                { color: isDark ? '#f8fafc' : '#0f172a', borderColor: isDark ? '#334155' : '#cbd5e1', backgroundColor: isDark ? '#0f172a' : '#ffffff' },
+                { color: palette.textPrimary, borderColor: palette.border, backgroundColor: palette.cardSoft },
               ]}
-              placeholder="Tell us what you like or how we can make delivery & ordering smoother..."
+              placeholder="Tell us what you appreciate or how dispatch & ordering can improve..."
               placeholderTextColor="#94a3b8"
               multiline
               numberOfLines={4}
@@ -1381,7 +1413,7 @@ export const SupportTicketScreen: React.FC<{
             />
 
             <TouchableOpacity
-              style={[styles.submitModalBtn, { backgroundColor: '#c2410c' }]}
+              style={[styles.submitModalBtn, { backgroundColor: '#d97706' }]}
               onPress={handleSubmitFeedback}
               disabled={submittingFeedback}
               activeOpacity={0.85}
@@ -1393,10 +1425,10 @@ export const SupportTicketScreen: React.FC<{
               )}
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* ── Modal 3: Email Support Modal ── */}
+      {/* ── MODAL 3: EMAIL SUPPORT MODAL ── */}
       <AshirwadEmailSupportModal
         visible={showEmailSupportModal}
         onClose={() => setShowEmailSupportModal(false)}
@@ -1411,761 +1443,434 @@ const styles = StyleSheet.create({
   rootContainer: {
     flex: 1,
   },
-  headerBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'ios' ? 12 : 10,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-  },
-  backBtn: {
-    width: 36,
-    height: 36,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 6,
-  },
-  backArrowText: {
-    fontSize: 22,
-    fontWeight: '700',
-  },
-  headerTitleGroup: {
-    flex: 1,
-  },
-  headerMainTitle: {
-    fontSize: 16.5,
-    fontWeight: '800',
-    letterSpacing: -0.2,
-  },
-  headerSubtitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#b45309',
-    marginTop: 1,
-  },
-  notifBtn: {
-    width: 36,
-    height: 36,
-    justifyContent: 'center',
-    alignItems: 'center',
-    position: 'relative',
-  },
-  notifBadge: {
-    position: 'absolute',
-    top: 2,
-    right: 2,
-    backgroundColor: '#dc2626',
-    borderRadius: 8,
-    width: 16,
-    height: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  notifBadgeText: {
-    color: '#ffffff',
-    fontSize: 9.5,
-    fontWeight: '800',
-  },
-
   scrollArea: {
     flex: 1,
   },
   scrollContent: {
-    padding: 14,
-    paddingBottom: 140,
-    gap: 12,
-  },
-
-  whiteCard: {
-    borderRadius: 18,
-    borderWidth: 1,
     padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1,
+    paddingBottom: 42,
+    gap: 14,
   },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
-  cardHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  iconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  cardTitleBold: {
-    fontSize: 15,
-    fontWeight: '800',
-    lineHeight: 19,
-  },
-  systemStatusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#ecfdf5',
-    borderWidth: 1,
-    borderColor: '#a7f3d0',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 14,
-  },
-  greenPulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#10b981',
-  },
-  systemStatusText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    color: '#059669',
-  },
-  cardSubText: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-
-  quickPillsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 12,
-  },
-  pillBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 6,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 4,
-  },
-  pillBlue: {
-    backgroundColor: '#eff6ff',
-    borderColor: '#bfdbfe',
-  },
-  pillYellow: {
-    backgroundColor: '#fefce8',
-    borderColor: '#fde047',
-  },
-  pillRed: {
-    backgroundColor: '#fff1f2',
-    borderColor: '#fecdd3',
-  },
-  pillIcon: {
-    fontSize: 12,
-  },
-  pillText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-
-  sectionHeaderLabel: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    color: '#64748b',
-    letterSpacing: 0.6,
-    marginTop: 4,
-    marginBottom: 2,
-    marginLeft: 2,
-  },
-
-  channelRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  channelIconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  channelMeta: {
-    flex: 1,
-  },
-  channelTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  channelSub: {
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 2,
-  },
-
-  outlineActionBtn: {
-    marginTop: 14,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  outlineActionText: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  twoBtnRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 14,
-  },
-  emailDeskBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 10,
-  },
-  emailDeskText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  openTicketBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#059669',
-    borderRadius: 12,
-    paddingVertical: 10,
-    shadowColor: '#059669',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  openTicketText: {
-    color: '#ffffff',
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-
-  amberFeedbackBtn: {
-    marginTop: 14,
-    backgroundColor: '#c2410c',
-    borderRadius: 12,
-    paddingVertical: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#c2410c',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  amberFeedbackText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  healthHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  healthTitle: {
-    fontSize: 14.5,
-    fontWeight: '800',
-  },
-  healthUnderline: {
-    textDecorationLine: 'underline',
-  },
-  healthSubtitle: {
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  refreshStatusBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-  },
-  refreshStatusText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#1d4ed8',
-    lineHeight: 13,
-  },
-
-  telemetryBox: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginTop: 8,
-  },
-  telemetryMiniLabel: {
-    fontSize: 8.5,
-    fontWeight: '800',
-    color: '#64748b',
-    letterSpacing: 0.5,
-  },
-  telemetryCodeText: {
-    fontSize: 12.5,
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    fontWeight: '700',
-    marginTop: 2,
-  },
-  stablePill: {
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  stablePillText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  operationalText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#059669',
-  },
-  latencyText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  telemetryValText: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    marginTop: 2,
-  },
-  uptimePill: {
-    backgroundColor: '#ecfdf5',
-    borderWidth: 1,
-    borderColor: '#a7f3d0',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  uptimeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#059669',
-  },
-
-  faqItemContainer: {
-    borderWidth: 1,
-    borderRadius: 12,
-    overflow: 'hidden',
-  },
-  faqHeaderBtn: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-  },
-  faqQuestionText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    flex: 1,
-    marginRight: 8,
-  },
-  faqChevron: {
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  faqBodyBox: {
-    paddingHorizontal: 12,
-    paddingBottom: 11,
-    paddingTop: 2,
-  },
-  faqAnswerText: {
-    fontSize: 11.5,
-    lineHeight: 17,
-  },
-
-  ticketsHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  newTicketHeaderBtn: {
-    backgroundColor: '#eff6ff',
-    borderWidth: 1,
-    borderColor: '#bfdbfe',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  newTicketHeaderBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#1d4ed8',
-  },
-  ticketRowItem: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 8,
-  },
-  ticketTopLine: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  ticketIdBadge: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#2563eb',
-  },
-  ticketStatusTag: {
-    backgroundColor: '#ecfdf5',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  ticketStatusTagText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: '#065f46',
-  },
-  ticketSubjectText: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginTop: 4,
-  },
-  ticketDateMuted: {
-    fontSize: 10,
-    marginTop: 2,
-  },
-  ticketAiSnippet: {
-    borderRadius: 8,
-    padding: 8,
-    marginTop: 6,
-  },
-  ticketAiSnippetHeader: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    color: '#1d4ed8',
-  },
-  ticketAiSnippetBody: {
-    fontSize: 10.5,
-    color: '#1e40af',
-    marginTop: 2,
-    lineHeight: 14,
-  },
-  ticketChatAction: {
-    marginTop: 8,
-    alignSelf: 'flex-start',
-  },
-  ticketChatActionText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#ea580c',
-  },
-
-  footerLinksBox: {
-    alignItems: 'center',
-    paddingVertical: 14,
-    gap: 8,
-  },
-  policyLinksRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 4,
-  },
-  policyLinkText: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: '#3b82f6',
-  },
-  policyDot: {
-    color: '#94a3b8',
-    fontSize: 10,
-  },
-  copyrightNotice: {
-    fontSize: 10,
-    textAlign: 'center',
-  },
-
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 18,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.25,
-    shadowRadius: 20,
-    elevation: 8,
-  },
-  modalHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  modalTitleText: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  modalCloseBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#f1f5f9',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalCloseBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#64748b',
-  },
-
-  inputFieldLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#64748b',
-    letterSpacing: 0.5,
-    marginBottom: 6,
-  },
-  catChip: {
-    borderWidth: 1,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginRight: 6,
-  },
-  catChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  orderChip: {
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    marginRight: 6,
-  },
-  orderChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  formTextInput: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 13,
-  },
-  formTextArea: {
-    height: 70,
-    textAlignVertical: 'top',
-  },
-  priorityRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
-    marginBottom: 16,
-  },
-  priorityBtn: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 7,
-    alignItems: 'center',
-  },
-  priorityBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  submitModalBtn: {
-    backgroundColor: '#2563eb',
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  submitModalBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-
-  starRatingRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 12,
-    paddingVertical: 10,
-  },
-  starTouch: {
-    padding: 6,
-  },
-  starEmoji: {
-    fontSize: 28,
-  },
-
   linkedOrderBanner: {
-    borderRadius: 16,
-    borderWidth: 1.5,
+    borderRadius: 18,
+    borderWidth: 1.2,
     padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
-    marginBottom: 4,
+    gap: 10,
   },
   linkedOrderTitle: {
     fontSize: 13.5,
     fontWeight: '800',
   },
   linkedOrderSub: {
-    fontSize: 11,
+    fontSize: 11.5,
     marginTop: 2,
-    fontWeight: '600',
   },
   linkedOrderActionBtn: {
-    backgroundColor: '#0047AB',
+    backgroundColor: '#1d4ed8',
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   linkedOrderActionBtnText: {
     color: '#ffffff',
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '800',
   },
-
-  slaHeaderRow: {
+  heroShadow: {
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    elevation: 6,
+  },
+  heroCard: {
+    borderRadius: 24,
+    borderWidth: 1.3,
+    padding: 16,
+    gap: 14,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  heroIdentityRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 11,
+    flex: 1,
+    minWidth: 0,
   },
-  slaIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: '#eff6ff',
+  heroIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  slaStepText: {
-    fontSize: 12,
-    flex: 1,
-    lineHeight: 17,
+  heroTitle: {
+    fontSize: 16.5,
+    fontWeight: '800',
+    letterSpacing: -0.3,
   },
-
-  campusPreTitle: {
+  heroSub: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  systemStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ecfdf5',
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 99,
+    gap: 5,
+    flexShrink: 0,
+  },
+  greenPulseDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#10b981',
+  },
+  systemStatusText: {
     fontSize: 10.5,
     fontWeight: '800',
-    color: '#64748b',
-    letterSpacing: 0.6,
-    marginBottom: 4,
+    color: '#047857',
   },
-  campusRow: {
+  quickGrid: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 9,
+  },
+  quickTile: {
+    width: '48.5%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingVertical: 11,
+    paddingHorizontal: 11,
+    borderRadius: 15,
+    borderWidth: 1,
+  },
+  quickTileEmoji: {
+    fontSize: 19,
+  },
+  quickTileMeta: {
+    flex: 1,
+    minWidth: 0,
+  },
+  quickTileTitleLight: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  quickTileSubLight: {
+    color: '#dbeafe',
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  quickTileTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  quickTileSub: {
+    fontSize: 10,
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  jumpGuideBtn: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 9,
     alignItems: 'center',
   },
-  campusLabel: {
+  jumpGuideText: {
     fontSize: 12,
+    fontWeight: '800',
+  },
+  sectionHeaderLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    marginLeft: 4,
+    marginTop: 2,
+  },
+  card: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 16,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  channelTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 12,
+  },
+  channelIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardTitleBold: {
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  cardSubText: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  channelSub: {
+    fontSize: 11.5,
+    marginTop: 2,
+  },
+  contactInfoBox: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    marginBottom: 12,
+  },
+  contactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 9,
+    gap: 10,
+  },
+  metaHairline: {
+    height: 1,
+  },
+  contactKey: {
+    fontSize: 11.5,
     fontWeight: '600',
   },
-  campusVal: {
+  contactLinkVal: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
+    flexShrink: 1,
   },
-
+  twoBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  secondaryOutlineBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 13,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryOutlineText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  primaryEmeraldBtn: {
+    flex: 1.25,
+    backgroundColor: '#059669',
+    borderRadius: 13,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryEmeraldText: {
+    color: '#ffffff',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  ticketsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    gap: 8,
+  },
+  newTicketHeaderBtn: {
+    backgroundColor: '#1d4ed8',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  newTicketHeaderBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  emptyTicketsBox: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 18,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyTicketsTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  emptyTicketsSub: {
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 17,
+    marginBottom: 6,
+  },
+  emptyActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+    marginTop: 4,
+  },
+  emptyBtnSecondary: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  emptyBtnSecondaryText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  emptyBtnPrimary: {
+    flex: 1,
+    backgroundColor: '#1d4ed8',
+    borderRadius: 11,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  emptyBtnPrimaryText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  ticketRowItem: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 13,
+    gap: 6,
+  },
+  ticketTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  ticketIdBadge: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#1d4ed8',
+  },
   ticketPriorityBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
     borderRadius: 6,
   },
   ticketPriorityBadgeText: {
-    fontSize: 9.5,
+    fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 0.3,
+  },
+  ticketStatusTag: {
+    backgroundColor: '#eff6ff',
+    borderColor: '#bfdbfe',
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+  },
+  ticketStatusTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#1d4ed8',
   },
   assignedManagerBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#fef3c7',
-    borderWidth: 1,
-    borderColor: '#fde68a',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    gap: 6,
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 8,
-    marginBottom: 6,
   },
   assignedManagerText: {
     fontSize: 11,
-    fontWeight: '800',
-    color: '#92400e',
+    fontWeight: '700',
+    color: '#b45309',
     flex: 1,
+  },
+  ticketSubjectText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  ticketDateMuted: {
+    fontSize: 11,
+    fontWeight: '500',
   },
   ticketAttachedThumb: {
     width: 52,
     height: 52,
     borderRadius: 8,
-    marginRight: 6,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
+    marginRight: 8,
+  },
+  ticketAiSnippet: {
+    borderRadius: 11,
+    padding: 10,
+    marginTop: 2,
+  },
+  ticketAiSnippetHeader: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1d4ed8',
+    marginBottom: 3,
+  },
+  ticketAiSnippetBody: {
+    fontSize: 11.5,
+    lineHeight: 16,
   },
   ticketActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginTop: 8,
+    marginTop: 4,
     flexWrap: 'wrap',
+  },
+  ticketChatAction: {
+    backgroundColor: '#1d4ed8',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  ticketChatActionText: {
+    color: '#ffffff',
+    fontSize: 11.5,
+    fontWeight: '800',
   },
   ticketEscalateBtn: {
     backgroundColor: '#fef3c7',
     borderWidth: 1,
     borderColor: '#fde68a',
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingVertical: 7,
+    borderRadius: 9,
   },
   ticketEscalateBtnText: {
-    color: '#92400e',
+    color: '#b45309',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -2174,58 +1879,314 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#a7f3d0',
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingVertical: 7,
+    borderRadius: 9,
   },
   ticketResolveBtnText: {
     color: '#047857',
     fontSize: 11,
     fontWeight: '800',
   },
-
-  attachPhotoBtn: {
+  healthHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  attachPhotoBtnText: {
+  refreshStatusBtn: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  refreshStatusText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  telemetryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  telemetryTile: {
+    width: '48.5%',
+    borderWidth: 1,
+    borderRadius: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  telemetryLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  telemetryVal: {
+    fontSize: 13,
+    fontWeight: '800',
+    marginTop: 3,
+  },
+  faqSearchShell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    minHeight: 40,
+    gap: 8,
+    marginBottom: 12,
+  },
+  faqSearchInput: {
+    flex: 1,
+    fontSize: 12.5,
+    paddingVertical: 6,
+  },
+  noFaqText: {
+    fontSize: 12,
+    textAlign: 'center',
+    paddingVertical: 14,
+  },
+  faqItemContainer: {
+    borderWidth: 1,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  faqHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+    gap: 10,
+  },
+  faqTagBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  faqTagText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  faqQuestionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  faqChevron: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  faqBodyBox: {
+    borderTopWidth: 1,
+    padding: 12,
+    paddingTop: 10,
+  },
+  faqAnswerText: {
+    fontSize: 12.5,
+    lineHeight: 18.5,
+  },
+  footerLinksBox: {
+    alignItems: 'center',
+    paddingTop: 8,
+    paddingBottom: 10,
+    gap: 8,
+  },
+  policyLinksRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 7,
+  },
+  policyLinkText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#2563eb',
+  },
+  policyDot: {
+    fontSize: 11,
+    color: '#94a3b8',
+  },
+  copyrightNotice: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    justifyContent: 'flex-end',
+  },
+  modalCard: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: 1,
+    padding: 18,
+    paddingBottom: Platform.OS === 'ios' ? 34 : 22,
+  },
+  modalHandle: {
+    width: 42,
+    height: 4.5,
+    borderRadius: 3,
+    backgroundColor: '#cbd5e1',
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  modalIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalTitleText: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  modalSubText: {
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCloseBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  inputFieldLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    marginBottom: 6,
+  },
+  catChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 11,
+    borderWidth: 1,
+    marginRight: 8,
+  },
+  catChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  orderChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginRight: 8,
+  },
+  orderChipText: {
     fontSize: 11.5,
     fontWeight: '700',
   },
+  formTextInput: {
+    borderWidth: 1.2,
+    borderRadius: 13,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    fontSize: 13.5,
+  },
+  formTextArea: {
+    minHeight: 88,
+    textAlignVertical: 'top',
+  },
   imagePreviewThumbBox: {
-    width: 60,
-    height: 60,
-    borderRadius: 8,
-    overflow: 'hidden',
     position: 'relative',
-    marginRight: 8,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
+    marginRight: 10,
   },
   imagePreviewThumbImg: {
-    width: '100%',
-    height: '100%',
+    width: 64,
+    height: 64,
+    borderRadius: 10,
   },
   imagePreviewRemoveBtn: {
     position: 'absolute',
-    top: 2,
-    right: 2,
-    backgroundColor: 'rgba(239, 68, 68, 0.9)',
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    top: -6,
+    right: -6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#ef4444',
     alignItems: 'center',
     justifyContent: 'center',
   },
   imagePreviewRemoveText: {
     color: '#ffffff',
     fontSize: 10,
-    fontWeight: '900',
+    fontWeight: '800',
+  },
+  attachPhotoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1.2,
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    paddingVertical: 11,
+  },
+  attachPhotoBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  priorityRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  priorityBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  priorityBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  submitModalBtn: {
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 12,
+  },
+  submitModalBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  ratingBox: {
+    borderWidth: 1,
+    borderRadius: 15,
+    padding: 14,
+    alignItems: 'center',
+    gap: 8,
+  },
+  starRatingRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  starTouch: {
+    padding: 4,
+  },
+  starEmoji: {
+    fontSize: 28,
+  },
+  ratingLabelText: {
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

@@ -1,16 +1,21 @@
-import React, { useMemo, useRef, useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  StatusBar,
+  Animated,
+  Image,
   Platform,
   SafeAreaView,
-  Image,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { WebView } from 'react-native-webview';
-import { HD_VIDEO_BASE64, HD_POSTER_BASE64 } from '../assets/brandVideoData';
+import { AshirwadVideoBackground } from '../components/AshirwadVideoBackground';
+import { AshirwadFestiveLogo } from '../components/AshirwadFestiveLogo';
+import { useResponsiveLayout } from '../utils/responsive';
+
+const EXECUTIVE_WELCOME_SCRIM =
+  'linear-gradient(180deg, rgba(7,10,20,0.52) 0%, rgba(7,10,20,0.06) 26%, rgba(7,10,20,0.08) 54%, rgba(7,10,20,0.88) 100%)';
 
 interface BrandVideoWelcomeScreenProps {
   onSelectLogin: () => void;
@@ -23,556 +28,325 @@ export const BrandVideoWelcomeScreen: React.FC<BrandVideoWelcomeScreenProps> = (
   onSelectRegister,
   isActive = true,
 }) => {
-  const webViewRef = useRef<WebView>(null);
+  const responsive = useResponsiveLayout();
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(20)).current;
 
-  // Resume or maintain continuous video playback when screen becomes active
   useEffect(() => {
-    if (isActive && webViewRef.current) {
-      webViewRef.current.injectJavaScript(
-        'var v = document.getElementById("brandVideo"); if (v && v.paused) { v.play().catch(function(){}); }; true;'
-      );
-    }
-  }, [isActive]);
-
-  // Resolve native asset source via React Native bundler
-  const resolvedHdUri = useMemo(() => {
-    try {
-      const asset = require('../../assets/Ashirwad_Enterprises_GuruNanak_Janti.mp4');
-      const resolved = Image.resolveAssetSource(asset);
-      return resolved ? resolved.uri : '';
-    } catch {
-      return '';
-    }
-  }, []);
-
-  // Construct optimized, zero-timeout HTML with Full HD resolution and crisp rendering
-  const videoHtml = useMemo(() => {
-    const videoSources = [
-      // 1. Guaranteed Full HD (1280x720) in-memory stream from Ashirwad_Enterprises_GuruNanak_Janti.mp4
-      `data:video/mp4;base64,${HD_VIDEO_BASE64}`,
-      // 2. Metro / local asset resolver URI
-      resolvedHdUri,
-      // 3. Local asset references
-      'Ashirwad_Enterprises_GuruNanak_Janti.mp4',
-      'file:///android_asset/Ashirwad_Enterprises_GuruNanak_Janti.mp4',
-      'brand_video.mp4',
-      'file:///android_asset/brand_video.mp4',
-      '/Ashirwad_Enterprises_GuruNanak_Janti.mp4',
-      '/brand_video.mp4',
-    ].filter(Boolean);
-
-    const sourcesTags = videoSources
-      .map((url) => `<source src="${url}" type="video/mp4">`)
-      .join('\n');
-
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: #050914;
-      -webkit-font-smoothing: antialiased;
-    }
-    .video-container {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-    }
-    /* Full HD Native Scaling: Pixel-perfect, zero-blur GPU rendering */
-    video {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      object-position: center center;
-      background: #050914;
-      image-rendering: -webkit-optimize-contrast;
-      image-rendering: high-quality;
-      filter: none;
-      -webkit-filter: none;
-      transform: none;
-      will-change: auto;
-    }
-    /* Crystal-Clear Subtle Scrim: Keeps the Full HD video vibrant while ensuring text readability */
-    .scrim {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: linear-gradient(
-        180deg,
-        rgba(5, 9, 20, 0.55) 0%,
-        rgba(5, 9, 20, 0.16) 24%,
-        rgba(5, 9, 20, 0.10) 50%,
-        rgba(5, 9, 20, 0.38) 72%,
-        rgba(5, 9, 20, 0.88) 100%
-      );
-      pointer-events: none;
-      z-index: 2;
-    }
-  </style>
-</head>
-<body>
-  <div class="video-container">
-    <video
-      id="brandVideo"
-      autoplay
-      loop
-      muted
-      playsinline
-      webkit-playsinline
-      preload="auto"
-      poster="data:image/jpeg;base64,${HD_POSTER_BASE64}"
-      x5-video-player-type="h5"
-      x5-video-player-fullscreen="true"
-    >
-      ${sourcesTags}
-    </video>
-    <div class="scrim"></div>
-  </div>
-  <script>
-    (function() {
-      var v = document.getElementById('brandVideo');
-      if (!v) return;
-
-      v.muted = true;
-      v.defaultMuted = true;
-      v.setAttribute('muted', '');
-      v.setAttribute('playsinline', '');
-      v.setAttribute('webkit-playsinline', '');
-      v.loop = true;
-
-      function forcePlay() {
-        if (v && v.paused) {
-          var p = v.play();
-          if (p !== undefined) {
-            p.catch(function() {});
-          }
-        }
-      }
-
-      // Initial instant play
-      forcePlay();
-
-      // Continuous loop handler: seamless restart on end
-      v.addEventListener('ended', function() {
-        v.currentTime = 0;
-        forcePlay();
-      });
-
-      // Seamless loop anticipation: prevent freeze frame near end
-      v.addEventListener('timeupdate', function() {
-        if (v.duration && v.currentTime >= (v.duration - 0.25)) {
-          v.currentTime = 0;
-          forcePlay();
-        }
-      });
-
-      // Guard against background auto-pausing
-      v.addEventListener('pause', function() {
-        setTimeout(forcePlay, 80);
-      });
-
-      // Unlock on initial touch if browser policies require user gesture
-      document.addEventListener('touchstart', function() {
-        forcePlay();
-      }, { once: true });
-
-      // Continuous playback heartbeat watcher
-      setInterval(forcePlay, 1200);
-    })();
-  </script>
-</body>
-</html>`;
-  }, [resolvedHdUri]);
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 520,
+        useNativeDriver: true,
+      }),
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 520,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [fadeAnim, slideAnim]);
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" translucent={true} backgroundColor="transparent" />
+    <View style={styles.root}>
+      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
 
-      {/* ── 1. Full-Screen Continuous Looping Full HD Video Background ── */}
-      <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
-        {Platform.OS === 'web' ? (
-          <View style={{ flex: 1, position: 'relative' }}>
-            <video
-              autoPlay
-              loop
-              muted
-              playsInline
-              poster={`data:image/jpeg;base64,${HD_POSTER_BASE64}`}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-              }}
-              src={`data:video/mp4;base64,${HD_VIDEO_BASE64}`}
-            />
-            <View
-              style={{
-                ...StyleSheet.absoluteFillObject,
-                backgroundColor: 'rgba(5, 9, 20, 0.35)',
-              }}
-            />
-          </View>
-        ) : (
-          <WebView
-            ref={webViewRef as any}
-            originWhitelist={['*']}
-            source={{
-              html: videoHtml,
-              baseUrl: Platform.OS === 'android' ? 'file:///android_asset/' : 'about:blank',
-            }}
-            allowsInlineMediaPlayback={true}
-            mediaPlaybackRequiresUserAction={false}
-            allowFileAccess={true}
-            allowFileAccessFromFileURLs={true}
-            allowUniversalAccessFromFileURLs={true}
-            androidHardwareAccelerationDisabled={false}
-            mixedContentMode="always"
-            javaScriptEnabled={true}
-            domStorageEnabled={true}
-            scrollEnabled={false}
-            bounces={false}
-            showsHorizontalScrollIndicator={false}
-            showsVerticalScrollIndicator={false}
-            style={styles.webView}
-          />
-        )}
-      </View>
+      <AshirwadVideoBackground
+        isActive={isActive}
+        scrimGradient={EXECUTIVE_WELCOME_SCRIM}
+      />
 
-      {/* ── 2. Foreground User Interface ── */}
-      <SafeAreaView style={styles.safeArea}>
-        {/* Top Brand Crest & Header */}
-        <View style={styles.topSection}>
-          {/* Brand Crest & B2B Verification Pill */}
-          <View style={styles.brandCrestRow}>
-            <View style={styles.brandIconWrapper}>
-              <Image
-                source={require('../../assets/ashirwad_icon.png')}
-                style={styles.brandIconImg}
-                resizeMode="cover"
-              />
+      <SafeAreaView
+        style={[
+          styles.safeArea,
+          { paddingHorizontal: responsive.isSmallPhone ? 16 : 22 },
+        ]}
+      >
+        {/* Sleek Top Brand Bar */}
+        <Animated.View style={[styles.topBar, { opacity: fadeAnim }]}>
+          <View style={styles.brandBadge}>
+            <View style={styles.logoFrame}>
+              <AshirwadFestiveLogo size={30} shape="circle" backgroundColor="#FFFFFF" />
             </View>
-            <View style={styles.badgeColumn}>
-              <View style={styles.pillBadge}>
-                <View style={styles.pulsingDot} />
-                <Text style={styles.pillBadgeText}>AUTHORIZED B2B NETWORK</Text>
-              </View>
-              <Text style={styles.subRegionText}>📍 Bihar & Eastern Wholesale Region</Text>
+            <View>
+              <Text style={styles.brandName}>ASHIRWAD</Text>
+              <Text style={styles.brandSub}>ENTERPRISES</Text>
             </View>
           </View>
 
-          {/* Hero Typography */}
-          <View style={styles.heroTitleBox}>
-            <Text style={styles.heroTitleMain}>Ashirwad</Text>
-            <Text style={styles.heroTitleAccent}>Wholesale</Text>
+          <View style={styles.portalPill}>
+            <View style={styles.portalDot} />
+            <Text style={styles.portalText}>B2B PORTAL</Text>
+          </View>
+        </Animated.View>
+
+        {/* Open Center Stage for Looping Brand Video */}
+        <View style={styles.videoSpacer} pointerEvents="none" />
+
+        {/* Frosted Liquid-Glass Bottom Card */}
+        <Animated.View
+          style={[
+            styles.bottomWrap,
+            {
+              opacity: fadeAnim,
+              transform: [{ translateY: slideAnim }],
+              maxWidth: responsive.isTablet ? 440 : 400,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.glassDockCard,
+              {
+                paddingHorizontal: responsive.isSmallPhone ? 18 : 22,
+                paddingVertical: responsive.isSmallPhone ? 18 : 22,
+              },
+            ]}
+          >
+            <View style={styles.cardSpecularTop} />
+            <View style={styles.accentBar} />
+
+            <Text
+              style={[
+                styles.title,
+                { fontSize: responsive.ms(24) },
+              ]}
+            >
+              Ashirwad Connect
+            </Text>
+            <Text
+              style={[
+                styles.subtitle,
+                { fontSize: responsive.ms(12.5) },
+              ]}
+            >
+              Authorized B2B Wholesale & Express Dispatch
+            </Text>
+
+            <View style={styles.actionsColumn}>
+              <TouchableOpacity
+                activeOpacity={0.86}
+                onPress={onSelectLogin}
+                style={styles.primaryButton}
+                accessibilityRole="button"
+                accessibilityLabel="Sign In"
+              >
+                <Text style={styles.primaryButtonText}>Sign In</Text>
+                <View style={styles.arrowChip}>
+                  <Text style={styles.primaryButtonArrow}>→</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.82}
+                onPress={onSelectRegister}
+                style={styles.secondaryButton}
+                accessibilityRole="button"
+                accessibilityLabel="Create Account"
+              >
+                <Text style={styles.secondaryButtonText}>Create Account</Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
-          {/* Hero Subtitle Description */}
-          <Text style={styles.heroSubtitle}>
-            Empowering verified retail partners across Bihar with authentic FMCG carton inventory, direct distributor pricing, and express logistics.
+          <Text style={styles.copyrightText}>
+            © {new Date().getFullYear()} Ashirwad Enterprises. All rights reserved.
           </Text>
-        </View>
-
-        {/* Bottom Actions Section (ALL 100% TRANSPARENT BUTTONS) */}
-        <View style={styles.bottomSection}>
-          {/* 1. Transparent Frosted Glass Login Button */}
-          <TouchableOpacity
-            style={styles.glassLoginBtn}
-            onPress={onSelectLogin}
-            activeOpacity={0.75}
-            delayPressIn={0}
-            accessibilityRole="button"
-            accessibilityLabel="Login to account"
-          >
-            <View style={styles.specularShine} />
-            <Text style={styles.glassLoginBtnText}>Login to Account</Text>
-            <Text style={styles.btnArrow}>→</Text>
-          </TouchableOpacity>
-
-          {/* 2. Transparent Frosted Glass Get Started Button */}
-          <TouchableOpacity
-            style={styles.glassGetStartedBtn}
-            onPress={onSelectRegister}
-            activeOpacity={0.75}
-            delayPressIn={0}
-            accessibilityRole="button"
-            accessibilityLabel="Get started and create partner account"
-          >
-            <View style={styles.specularShineSubtle} />
-            <Text style={styles.glassGetStartedBtnText}>Get Started (New Retailer)</Text>
-          </TouchableOpacity>
-
-          {/* 3. Transparent Mini Register Pill */}
-          <TouchableOpacity
-            style={styles.registerPillLink}
-            onPress={onSelectRegister}
-            activeOpacity={0.7}
-            hitSlop={{ top: 10, bottom: 10, left: 20, right: 20 }}
-            accessibilityRole="button"
-            accessibilityLabel="Register new partner store"
-          >
-            <Text style={styles.registerPillLinkText}>
-              Don’t have an account? <Text style={styles.registerPillLinkBold}>Register</Text>
-            </Text>
-          </TouchableOpacity>
-
-          {/* 4. Depot Support Hotline */}
-          <View style={styles.supportFooterRow}>
-            <Text style={styles.supportFooterText}>
-              🏢 Patna Central Depot Desk • 24/7 B2B Logistics Support
-            </Text>
-          </View>
-        </View>
+        </Animated.View>
       </SafeAreaView>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
-    backgroundColor: '#050914',
-    position: 'relative',
+    backgroundColor: '#070A14',
   },
-  webView: {
-    flex: 1,
-    backgroundColor: 'transparent',
-  },
-
   safeArea: {
     flex: 1,
     justifyContent: 'space-between',
-    paddingHorizontal: 22,
+    paddingTop: Platform.OS === 'android' ? 40 : 12,
+    paddingBottom: Platform.OS === 'ios' ? 18 : 22,
   },
-
-  topSection: {
-    paddingTop: Platform.OS === 'ios' ? 16 : 30,
-  },
-  brandCrestRow: {
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginBottom: 16,
+    justifyContent: 'space-between',
   },
-  brandIconWrapper: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 180, 50, 0.45)',
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
-    overflow: 'hidden',
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#f59e0b',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  brandIconImg: {
-    width: 44,
-    height: 44,
-  },
-  badgeColumn: {
-    flex: 1,
-    gap: 3,
-  },
-  pillBadge: {
+  brandBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
-    paddingHorizontal: 12,
-    paddingVertical: 4.5,
-    borderRadius: 999,
-    alignSelf: 'flex-start',
+    gap: 10,
+    backgroundColor: 'rgba(9, 14, 26, 0.48)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+    borderRadius: 999,
+    paddingVertical: 5,
+    paddingLeft: 6,
+    paddingRight: 14,
   },
-  pulsingDot: {
+  logoFrame: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  brandLogo: {
+    width: 24,
+    height: 24,
+  },
+  brandName: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    letterSpacing: 1.3,
+    lineHeight: 14,
+  },
+  brandSub: {
+    fontSize: 8,
+    fontWeight: '700',
+    color: '#FDBA74',
+    letterSpacing: 1.6,
+    lineHeight: 10,
+  },
+  portalPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(9, 14, 26, 0.48)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  portalDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#f59e0b',
-    shadowColor: '#f59e0b',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 4,
+    backgroundColor: '#FF671F',
   },
-  pillBadgeText: {
-    color: '#fed7aa',
+  portalText: {
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1.1,
+    color: 'rgba(255, 255, 255, 0.9)',
+    letterSpacing: 0.9,
   },
-  subRegionText: {
-    fontSize: 10.5,
+  videoSpacer: {
+    flex: 1,
+  },
+  bottomWrap: {
+    width: '100%',
+    alignSelf: 'center',
+    alignItems: 'center',
+    gap: 12,
+  },
+  glassDockCard: {
+    width: '100%',
+    backgroundColor: 'rgba(9, 14, 26, 0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.20)',
+    borderRadius: 28,
+    alignItems: 'center',
+    position: 'relative',
+    overflow: 'hidden',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.36,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  cardSpecularTop: {
+    position: 'absolute',
+    top: 0,
+    left: 28,
+    right: 28,
+    height: 1.2,
+    backgroundColor: 'rgba(255, 255, 255, 0.34)',
+  },
+  accentBar: {
+    width: 28,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: '#FF671F',
+    marginBottom: 10,
+  },
+  title: {
+    fontWeight: '900',
+    color: '#FFFFFF',
+    letterSpacing: -0.5,
+    textAlign: 'center',
+  },
+  subtitle: {
     fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.72)',
-    marginLeft: 2,
-  },
-
-  heroTitleBox: {
-    marginBottom: 8,
-  },
-  heroTitleMain: {
-    fontSize: 38,
-    fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: -0.6,
-    lineHeight: 44,
-    textShadowColor: 'rgba(0, 0, 0, 0.75)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 8,
-  },
-  heroTitleAccent: {
-    fontSize: 38,
-    fontWeight: '900',
-    color: '#fed7aa',
-    letterSpacing: -0.6,
-    lineHeight: 44,
-    textShadowColor: 'rgba(0, 0, 0, 0.75)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 8,
-  },
-  heroSubtitle: {
-    fontSize: 13.5,
-    lineHeight: 20.5,
-    color: 'rgba(255, 255, 255, 0.90)',
-    fontWeight: '500',
+    color: 'rgba(226, 232, 240, 0.78)',
+    letterSpacing: 0.2,
+    textAlign: 'center',
+    marginTop: 4,
     marginBottom: 16,
-    textShadowColor: 'rgba(0, 0, 0, 0.65)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
   },
-
-  /* Bottom Actions Section */
-  bottomSection: {
-    paddingBottom: Platform.OS === 'ios' ? 14 : 24,
-    gap: 10,
+  actionsColumn: {
+    width: '80%',
+    maxWidth: 254,
+    gap: 8,
   },
-
-  /* 1. Transparent Frosted Glass Login Button */
-  glassLoginBtn: {
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.45)',
+  primaryButton: {
+    height: 43,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 4,
-    position: 'relative',
-    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    elevation: 5,
   },
-  specularShine: {
-    position: 'absolute',
-    top: 1.5,
-    left: 20,
-    right: 20,
-    height: 1.5,
-    backgroundColor: 'rgba(255, 255, 255, 0.65)',
-    borderRadius: 1,
-  },
-  glassLoginBtnText: {
-    color: '#ffffff',
-    fontSize: 16,
+  primaryButtonText: {
+    fontSize: 14,
     fontWeight: '800',
-    letterSpacing: 0.3,
+    color: '#0F172A',
+    letterSpacing: 0.2,
   },
-  btnArrow: {
-    color: '#fed7aa',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-
-  /* 2. Transparent Frosted Glass Get Started Button */
-  glassGetStartedBtn: {
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.30)',
+  arrowChip: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#FF671F',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.18,
-    shadowRadius: 8,
-    elevation: 3,
-    position: 'relative',
-    overflow: 'hidden',
   },
-  specularShineSubtle: {
-    position: 'absolute',
-    top: 1.5,
-    left: 20,
-    right: 20,
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.38)',
-    borderRadius: 1,
+  primaryButtonArrow: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    color: '#FFFFFF',
   },
-  glassGetStartedBtnText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-  },
-
-  /* 3. Transparent Mini Register Pill */
-  registerPillLink: {
-    alignSelf: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  secondaryButton: {
+    height: 39,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-    borderRadius: 20,
-    paddingVertical: 7,
-    paddingHorizontal: 16,
-    marginTop: 2,
-  },
-  registerPillLinkText: {
-    color: 'rgba(255, 255, 255, 0.90)',
-    fontSize: 12.5,
-    fontWeight: '500',
-  },
-  registerPillLinkBold: {
-    fontWeight: '800',
-    color: '#fed7aa',
-    textDecorationLine: 'underline',
-  },
-
-  /* 4. Support Footer */
-  supportFooterRow: {
+    borderColor: 'rgba(255, 255, 255, 0.24)',
     alignItems: 'center',
-    marginTop: 4,
+    justifyContent: 'center',
   },
-  supportFooterText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.65)',
-    letterSpacing: 0.3,
+  secondaryButtonText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+  },
+  copyrightText: {
+    fontSize: 10.5,
+    fontWeight: '500',
+    color: 'rgba(255, 255, 255, 0.56)',
+    textAlign: 'center',
+    letterSpacing: 0.2,
   },
 });

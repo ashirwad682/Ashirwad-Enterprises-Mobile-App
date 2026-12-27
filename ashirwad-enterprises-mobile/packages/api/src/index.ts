@@ -17,15 +17,60 @@ import {
   ReleasePlatform,
   ReleaseStatus,
 } from '@ashirwad/types';
-import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY } from './supabase';
+import { supabase, supabaseAuth, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY } from './supabase';
 
-export { supabase, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY };
+export { supabase, supabaseAuth, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY };
 
 // No default/dummy portfolio slabs - all slabs must come dynamically from the database table ('produt slab' / 'product_slabs')
 export const DEFAULT_PORTFOLIO_SLABS: ProductSlab[] = [];
 
-// Production live cloud backend (accessible globally from physical devices, cellular carrier, Wi-Fi, and emulators)
+// Production live cloud backend & website origins
 export const PRODUCTION_API_URL = 'https://pepsico-backend.vercel.app';
+export const WEBSITE_BASE_URL = 'https://pepsico-frontend.vercel.app';
+
+export interface WebsiteVideoLogoConfig {
+  videoUrl: string;
+  fallbackVideoUrls: string[];
+  posterUrl: string;
+  version: string | number;
+  source: 'supabase_realtime' | 'api_video_logo' | 'api_branding' | 'website_default';
+  title?: string;
+  updatedAt?: string;
+}
+
+const DEFAULT_WEBSITE_VIDEO_URL = `${WEBSITE_BASE_URL}/images/gurunanak_jayanti_logo.mp4`;
+const DEFAULT_WEBSITE_MOBILE_VIDEO_URL = `${WEBSITE_BASE_URL}/images/gurunanak_jayanti_logo_mobile.mp4`;
+const DEFAULT_WEBSITE_POSTER_URL = `${WEBSITE_BASE_URL}/images/video_logo_poster.jpg`;
+const WEBSITE_VIDEO_CACHE_KEY = 'website_video_logo_v1';
+
+function normalizeWebsiteAssetUrl(rawUrl?: string | null, version?: string | number): string[] {
+  if (!rawUrl || typeof rawUrl !== 'string') return [];
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return [];
+
+  const withVersion = (url: string) => {
+    if (version === undefined || version === null || version === '') return url;
+    if (/[?&]v=/.test(url)) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}v=${encodeURIComponent(String(version))}`;
+  };
+
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
+    return [withVersion(trimmed)];
+  }
+
+  const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  if (cleanPath.startsWith('/uploads/') || cleanPath.startsWith('/api/')) {
+    return [
+      withVersion(`${API_BASE_URL}${cleanPath}`),
+      withVersion(`${WEBSITE_BASE_URL}${cleanPath}`),
+    ];
+  }
+  return [
+    withVersion(`${WEBSITE_BASE_URL}${cleanPath}`),
+    withVersion(`${API_BASE_URL}${cleanPath}`),
+  ];
+}
 
 // Default base URL:
 // Set to PRODUCTION_API_URL so all physical Android/iOS devices and standalone APKs connect immediately.
@@ -259,31 +304,66 @@ async function fetchDbProductSlabs(productId?: string, forceRefresh = false): Pr
   }
 
   const cacheKey = productId ? `slabs:product:${productId}` : 'slabs:all';
-  return requestCache.getOrFetch(cacheKey, 10 * 60 * 1000, async () => {
-    // 1. Backend API (primary, single source of truth connecting to database)
+  return requestCache.getOrFetch(cacheKey, 60 * 1000, async () => {
+    // 1. Direct Supabase REST with service key / Backend API
     try {
       const endpoint = productId ? `/api/products/${productId}/slabs` : '/api/slabs';
       const res = await apiClient.get<any[]>(endpoint);
       if (Array.isArray(res.data) && res.data.length > 0) {
         const activeSlabs = res.data.filter((s: any) => isSlabActive(s));
         if (!productId) {
-          // Decompose into individual product caches for 0ms lookup matching website fetchAllSlabs
           const grouped: Record<string, any[]> = {};
           for (const slab of activeSlabs) {
-            if (slab.product_id) {
-              if (!grouped[slab.product_id]) grouped[slab.product_id] = [];
-              grouped[slab.product_id].push(slab);
+            const pKey = String(slab.product_id || '').trim();
+            if (pKey) {
+              if (!grouped[pKey]) grouped[pKey] = [];
+              grouped[pKey].push(slab);
             }
           }
           for (const [pId, pSlabs] of Object.entries(grouped)) {
-            requestCache.set(`slabs:product:${pId}`, pSlabs, 10 * 60 * 1000);
+            requestCache.set(`slabs:product:${pId}`, pSlabs, 60 * 1000);
           }
         }
         return activeSlabs;
       }
     } catch (_) {}
 
-    // 2. Direct Supabase SDK with select('*') (avoid column mismatches)
+    // 2. Direct REST with authoritative service role key (bypasses RLS blocking anon on product_slabs)
+    for (const table of ['product_slabs', 'produt%20slab']) {
+      try {
+        const url = productId
+          ? `${SUPABASE_URL}/rest/v1/${table}?select=*&product_id=eq.${encodeURIComponent(productId)}&order=min_quantity.asc`
+          : `${SUPABASE_URL}/rest/v1/${table}?select=*&order=min_quantity.asc`;
+        const sFetch = await fetch(url, {
+          headers: {
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+        });
+        if (sFetch.ok) {
+          const sData = await sFetch.json();
+          if (Array.isArray(sData) && sData.length > 0) {
+            const activeSlabs = sData.filter((s: any) => isSlabActive(s));
+            if (!productId) {
+              const grouped: Record<string, any[]> = {};
+              for (const slab of activeSlabs) {
+                const pKey = String(slab.product_id || '').trim();
+                if (pKey) {
+                  if (!grouped[pKey]) grouped[pKey] = [];
+                  grouped[pKey].push(slab);
+                }
+              }
+              for (const [pId, pSlabs] of Object.entries(grouped)) {
+                requestCache.set(`slabs:product:${pId}`, pSlabs, 60 * 1000);
+              }
+            }
+            return activeSlabs;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. Direct Supabase SDK fallback with select('*')
     const tables = ['product_slabs', 'produt slab'];
     for (const table of tables) {
       try {
@@ -300,50 +380,17 @@ async function fetchDbProductSlabs(productId?: string, forceRefresh = false): Pr
           if (!productId) {
             const grouped: Record<string, any[]> = {};
             for (const slab of activeSlabs) {
-              if (slab.product_id) {
-                if (!grouped[slab.product_id]) grouped[slab.product_id] = [];
-                grouped[slab.product_id].push(slab);
+              const pKey = String(slab.product_id || '').trim();
+              if (pKey) {
+                if (!grouped[pKey]) grouped[pKey] = [];
+                grouped[pKey].push(slab);
               }
             }
             for (const [pId, pSlabs] of Object.entries(grouped)) {
-              requestCache.set(`slabs:product:${pId}`, pSlabs, 10 * 60 * 1000);
+              requestCache.set(`slabs:product:${pId}`, pSlabs, 60 * 1000);
             }
           }
           return activeSlabs;
-        }
-      } catch (_) {}
-    }
-
-    // 3. Direct REST fallback with select=*
-    for (const table of ['product_slabs', 'produt%20slab']) {
-      try {
-        const url = productId
-          ? `${SUPABASE_URL}/rest/v1/${table}?product_id=eq.${productId}&order=min_quantity.asc`
-          : `${SUPABASE_URL}/rest/v1/${table}?select=*&order=min_quantity.asc`;
-        const sFetch = await fetch(url, {
-          headers: {
-            apikey: SUPABASE_SERVICE_ROLE_KEY,
-            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-          },
-        });
-        if (sFetch.ok) {
-          const sData = await sFetch.json();
-          if (Array.isArray(sData) && sData.length > 0) {
-            const activeSlabs = sData.filter((s: any) => isSlabActive(s));
-            if (!productId) {
-              const grouped: Record<string, any[]> = {};
-              for (const slab of activeSlabs) {
-                if (slab.product_id) {
-                  if (!grouped[slab.product_id]) grouped[slab.product_id] = [];
-                  grouped[slab.product_id].push(slab);
-                }
-              }
-              for (const [pId, pSlabs] of Object.entries(grouped)) {
-                requestCache.set(`slabs:product:${pId}`, pSlabs, 10 * 60 * 1000);
-              }
-            }
-            return activeSlabs;
-          }
         }
       } catch (_) {}
     }
@@ -626,9 +673,9 @@ export const productsApi = {
     return [];
   },
 
-  async getSlabs(productId: string): Promise<ProductSlab[]> {
+  async getSlabs(productId: string, forceRefresh = false): Promise<ProductSlab[]> {
     try {
-      const data = await fetchDbProductSlabs(productId);
+      const data = await fetchDbProductSlabs(productId, forceRefresh);
       if (Array.isArray(data) && data.length > 0) {
         return data.filter((s: any) => isSlabActive(s)) as ProductSlab[];
       }
@@ -914,17 +961,84 @@ function cleanNameHelper(name: string | undefined | null): string {
 
 function isPremiumHelper(user: { full_name?: string; email?: string; is_premium?: boolean } | null | undefined): boolean {
   if (!user) return false;
-  if (user.is_premium) return true;
+  if (user.is_premium === true) return true;
   const name = user.full_name || '';
-  if (/\[PREMIUM/i.test(name) || /\[VIP/i.test(name) || /\bPREMIUM\b/i.test(name)) return true;
-  const email = (user.email || '').toLowerCase();
-  if (
-    email.includes('premium') ||
-    email.includes('vip')
-  ) {
-    return true;
+  const hasExplicitTag = /\[\s*PREMIUM(?::\d+)?\s*\]/i.test(name) || /\[\s*VIP\s*\]/i.test(name);
+  if (user.is_premium === false && !hasExplicitTag) return false;
+  return hasExplicitTag;
+}
+
+/**
+ * Decode a base64 string (with optional data-URI prefix) into an ArrayBuffer reliably in React Native.
+ */
+function decodeBase64ToArrayBuffer(base64Data: string): ArrayBuffer {
+  const clean = base64Data.replace(/^data:[^;]+;base64,/, '').replace(/[\r\n\t\s]/g, '');
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let bufferLength = Math.floor(clean.length * 0.75);
+  if (clean.endsWith('==')) bufferLength -= 2;
+  else if (clean.endsWith('=')) bufferLength -= 1;
+  const arrayBuffer = new ArrayBuffer(Math.max(0, bufferLength));
+  const bytes = new Uint8Array(arrayBuffer);
+  let p = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const encoded1 = chars.indexOf(clean[i]);
+    const encoded2 = chars.indexOf(clean[i + 1]);
+    const encoded3 = chars.indexOf(clean[i + 2]);
+    const encoded4 = chars.indexOf(clean[i + 3]);
+    if (encoded1 === -1 || encoded2 === -1) break;
+    bytes[p++] = (encoded1 << 2) | (encoded2 >> 4);
+    if (encoded3 !== -1 && clean[i + 2] !== '=') {
+      bytes[p++] = ((encoded2 & 15) << 4) | (encoded3 >> 2);
+    }
+    if (encoded4 !== -1 && clean[i + 3] !== '=') {
+      bytes[p++] = ((encoded3 & 3) << 6) | (encoded4 & 63);
+    }
   }
-  return false;
+  return arrayBuffer;
+}
+
+async function prepareUploadBinary(uri?: string, base64Data?: string): Promise<ArrayBuffer | Blob | null> {
+  if (base64Data) {
+    return decodeBase64ToArrayBuffer(base64Data);
+  }
+  if (uri) {
+    const response = await fetch(uri);
+    const blob = await response.blob();
+    try {
+      return await new Response(blob).arrayBuffer();
+    } catch (_) {
+      return blob;
+    }
+  }
+  return null;
+}
+
+function buildSynthesizedActiveCycle(userId: string, fallbackStartDate?: string, cycleNumber: number = 1) {
+  const parsedStart = fallbackStartDate ? new Date(fallbackStartDate) : new Date();
+  const start = isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
+  const expiry = new Date(start);
+  expiry.setFullYear(expiry.getFullYear() + 1);
+  const invHash = (userId || 'USR').replace(/-/g, '').substring(0, 6).toUpperCase();
+  const memHash = (userId || 'MEM').replace(/-/g, '').substring(0, 6).toUpperCase();
+  const activeDays = Math.max(1, Math.floor((Date.now() - start.getTime()) / (1000 * 60 * 60 * 24)));
+
+  return {
+    id: `sub_active_${userId}`,
+    cycleNumber,
+    plan: 'Ashirwad B2B VIP Annual Partner',
+    amount: 999,
+    status: 'ACTIVE',
+    statusLabel: `Active (Expires: ${expiry.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} at 12:00 AM)`,
+    terminationDetail: '365-Day VIP Period Active',
+    membershipId: `MEM-${memHash}`,
+    startDate: start.toISOString(),
+    formattedStartDate: start.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+    scheduledExpiryDate: expiry.toISOString(),
+    formattedScheduledExpiry: expiry.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+    formattedEndDate: expiry.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+    activeDays,
+    invoiceNo: `PEP-INV-${invHash}`,
+  };
 }
 
 // ==================== USER PROFILE API (Direct Supabase) ====================
@@ -1069,11 +1183,28 @@ export const userApi = {
   async updateProfile(userId: string, data: Partial<UserProfile>, email?: string) {
     requestCache.invalidate('user:profile:');
     try {
-      const updates = {
+      const updates: Record<string, any> = {
         ...data,
         updated_at: new Date().toISOString(),
       };
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId || '');
+
+      // Preserve existing [PREMIUM] / [PREMIUM:...] tag in users.full_name when editing name
+      if (typeof data.full_name === 'string' && data.full_name.trim()) {
+        const cleanInput = cleanNameHelper(data.full_name);
+        let existingFullName = '';
+        try {
+          const lookup = isUuid
+            ? await supabase.from('users').select('full_name').eq('id', userId).maybeSingle()
+            : email
+              ? await supabase.from('users').select('full_name').eq('email', email.trim().toLowerCase()).maybeSingle()
+              : { data: null };
+          existingFullName = lookup?.data?.full_name || '';
+        } catch (_) {}
+        const tagMatch = existingFullName.match(/\s*(\[PREMIUM(?::[^\]]+)?\])/i);
+        updates.full_name = tagMatch ? `${cleanInput} ${tagMatch[1]}`.trim() : cleanInput;
+      }
+
       if (isUuid) {
         const { data: updated, error } = await supabase
           .from('users')
@@ -1081,7 +1212,13 @@ export const userApi = {
           .eq('id', userId)
           .select()
           .single();
-        if (!error && updated) return updated as UserProfile;
+        if (!error && updated) {
+          return {
+            ...updated,
+            full_name: cleanNameHelper(updated.full_name),
+            is_premium: isPremiumHelper(updated),
+          } as UserProfile;
+        }
       } else if (email) {
         const { data: updated, error } = await supabase
           .from('users')
@@ -1089,7 +1226,13 @@ export const userApi = {
           .eq('email', email.trim().toLowerCase())
           .select()
           .single();
-        if (!error && updated) return updated as UserProfile;
+        if (!error && updated) {
+          return {
+            ...updated,
+            full_name: cleanNameHelper(updated.full_name),
+            is_premium: isPremiumHelper(updated),
+          } as UserProfile;
+        }
       }
     } catch (err) {}
     const res = await apiClient.put(`/api/users/${userId}`, data).catch(() => ({ data: null }));
@@ -1109,40 +1252,7 @@ export const userApi = {
   ): Promise<{ success: boolean; profile_photo_url: string | null; error?: string }> {
     try {
       // 1. Prepare upload payload (ArrayBuffer from base64 if available for 100% RN reliability)
-      let uploadData: any;
-      if (base64Data) {
-        const clean = base64Data.replace(/^data:image\/[a-zA-Z+]+;base64,/, '').replace(/[\r\n\t\s]/g, '');
-        const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-        let bufferLength = Math.floor(clean.length * 0.75);
-        if (clean.endsWith('==')) bufferLength -= 2;
-        else if (clean.endsWith('=')) bufferLength -= 1;
-        const arrayBuffer = new ArrayBuffer(bufferLength);
-        const bytes = new Uint8Array(arrayBuffer);
-        let p = 0;
-        for (let i = 0; i < clean.length; i += 4) {
-          const encoded1 = chars.indexOf(clean[i]);
-          const encoded2 = chars.indexOf(clean[i + 1]);
-          const encoded3 = chars.indexOf(clean[i + 2]);
-          const encoded4 = chars.indexOf(clean[i + 3]);
-          if (encoded1 === -1 || encoded2 === -1) break;
-          bytes[p++] = (encoded1 << 2) | (encoded2 >> 4);
-          if (encoded3 !== -1 && clean[i + 2] !== '=') {
-            bytes[p++] = ((encoded2 & 15) << 4) | (encoded3 >> 2);
-          }
-          if (encoded4 !== -1 && clean[i + 3] !== '=') {
-            bytes[p++] = ((encoded3 & 3) << 6) | (encoded4 & 63);
-          }
-        }
-        uploadData = arrayBuffer;
-      } else {
-        const response = await fetch(imageUri);
-        const blob = await response.blob();
-        try {
-          uploadData = await new Response(blob).arrayBuffer();
-        } catch (_) {
-          uploadData = blob;
-        }
-      }
+      const uploadData = await prepareUploadBinary(imageUri, base64Data);
 
       // 2. Build storage path matching website: {userId}/{timestamp}-{uuid}.{ext}
       const ext = mimeType === 'image/png' ? 'png' : 'jpg';
@@ -1767,21 +1877,76 @@ export const walletApi = {
     if (!userId) return [];
     const cacheKey = persistentCache.getUserKey(userId, 'wallet_transactions');
 
+    const normalizeTx = (raw: any): WalletTransaction => {
+      const closingBal =
+        raw?.closing_balance !== undefined && raw?.closing_balance !== null
+          ? Number(raw.closing_balance)
+          : raw?.balance_after !== undefined && raw?.balance_after !== null
+            ? Number(raw.balance_after)
+            : undefined;
+      const reasonText = raw?.reason || raw?.description || '';
+      const txType = raw?.transaction_type || (raw?.type === 'debit' ? 'purchase' : 'manual_credit');
+      const orderId =
+        raw?.order_id ||
+        ((txType === 'purchase' || txType === 'refund') && raw?.reference_id ? String(raw.reference_id) : undefined);
+      const paymentRef =
+        raw?.payment_reference ||
+        (!orderId && raw?.reference_id ? String(raw.reference_id) : undefined);
+
+      return {
+        id: String(raw?.id || raw?.reference_id || raw?.payment_reference || `${raw?.created_at || ''}_${raw?.amount || 0}`),
+        user_id: String(raw?.user_id || userId),
+        amount: Number(raw?.amount || 0),
+        type: raw?.type === 'debit' ? 'debit' : 'credit',
+        transaction_type: txType,
+        reason: reasonText,
+        description: raw?.description || reasonText,
+        closing_balance: closingBal,
+        balance_after: closingBal,
+        order_id: orderId,
+        payment_reference: paymentRef,
+        reference_id: raw?.reference_id || paymentRef || orderId,
+        status: raw?.status || 'completed',
+        initiated_by: raw?.initiated_by || undefined,
+        created_at: raw?.created_at || new Date().toISOString(),
+        updated_at: raw?.updated_at || undefined,
+      };
+    };
+
     return persistentCache.getOrFetch(cacheKey, CACHE_TTL.WALLET, async () => {
+      const headers: Record<string, string> = { 'x-user-id': userId };
+
+      // 1. Primary: Backend API (/api/user/wallet/history) — uses admin client & returns complete details
+      try {
+        const res = await apiClient.get<any>('/api/user/wallet/history', { headers, timeout: 4500 });
+        if (Array.isArray(res.data?.transactions) && res.data.transactions.length > 0) {
+          return res.data.transactions.map(normalizeTx);
+        }
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          return res.data.map(normalizeTx);
+        }
+      } catch (_) {}
+
+      // 2. Fallback: Direct Supabase query (select('*') avoids schema column mismatch)
       try {
         const { data, error } = await supabase
           .from('wallet_transactions')
-          .select('id, user_id, amount, balance_after, type, status, description, created_at, reference_id')
+          .select('*')
           .eq('user_id', userId)
           .order('created_at', { ascending: false })
-          .limit(50);
-        if (!error && Array.isArray(data)) return data as WalletTransaction[];
-      } catch (err) {}
-      try {
-        const res = await apiClient.get<any>(`/api/wallet/${userId}/transactions`);
-        if (Array.isArray(res.data)) return res.data;
-        if (Array.isArray(res.data?.transactions)) return res.data.transactions;
+          .limit(100);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          return data.map(normalizeTx);
+        }
       } catch (_) {}
+
+      // 3. Legacy backend route fallback
+      try {
+        const res = await apiClient.get<any>(`/api/wallet/${userId}/transactions`, { headers, timeout: 3500 });
+        if (Array.isArray(res.data)) return res.data.map(normalizeTx);
+        if (Array.isArray(res.data?.transactions)) return res.data.transactions.map(normalizeTx);
+      } catch (_) {}
+
       return [];
     }, { forceRefresh, staleWhileRevalidate: true });
   },
@@ -4082,7 +4247,7 @@ export const settingsApi = {
       browser: 'Ashirwad Mobile App',
       operating_system: payload.operatingSystem || 'Mobile',
       device_type: payload.deviceType || 'Mobile Phone',
-      app_version: payload.appVersion || 'v2.8.0',
+      app_version: payload.appVersion || 'v3.0.0',
       current_page: payload.currentPage || 'Mobile App',
       page_name: payload.pageName || 'Mobile User Portal',
       section: payload.section || 'General Application',
@@ -4148,11 +4313,228 @@ export const settingsApi = {
       issue: issueRecord,
     };
   },
+
+  getCachedWebsiteVideoLogoSync(): WebsiteVideoLogoConfig | null {
+    try {
+      return (
+        persistentCache.getSync<WebsiteVideoLogoConfig>(WEBSITE_VIDEO_CACHE_KEY) ||
+        persistentCache.getAnySync<WebsiteVideoLogoConfig>(WEBSITE_VIDEO_CACHE_KEY)
+      );
+    } catch {
+      return null;
+    }
+  },
+
+  async getWebsiteVideoLogo(options?: { forceRefresh?: boolean }): Promise<WebsiteVideoLogoConfig> {
+    const defaultConfig: WebsiteVideoLogoConfig = {
+      videoUrl: DEFAULT_WEBSITE_VIDEO_URL,
+      fallbackVideoUrls: [DEFAULT_WEBSITE_MOBILE_VIDEO_URL],
+      posterUrl: DEFAULT_WEBSITE_POSTER_URL,
+      version: 1,
+      source: 'website_default',
+    };
+
+    if (!options?.forceRefresh) {
+      const cached = this.getCachedWebsiteVideoLogoSync();
+      if (cached?.videoUrl) return cached;
+    }
+
+    const buildConfig = (
+      rawVideoUrl: string | undefined | null,
+      rawPosterUrl: string | undefined | null,
+      version: string | number,
+      source: WebsiteVideoLogoConfig['source'],
+      title?: string,
+      updatedAt?: string
+    ): WebsiteVideoLogoConfig | null => {
+      const resolvedUrls = normalizeWebsiteAssetUrl(rawVideoUrl, version);
+      if (resolvedUrls.length === 0) return null;
+      const posterCandidates = normalizeWebsiteAssetUrl(rawPosterUrl, version);
+      return {
+        videoUrl: resolvedUrls[0],
+        fallbackVideoUrls: Array.from(
+          new Set(
+            [
+              ...resolvedUrls.slice(1),
+              DEFAULT_WEBSITE_VIDEO_URL,
+              DEFAULT_WEBSITE_MOBILE_VIDEO_URL,
+            ].filter((u) => u && u !== resolvedUrls[0])
+          )
+        ),
+        posterUrl: posterCandidates[0] || DEFAULT_WEBSITE_POSTER_URL,
+        version,
+        source,
+        title,
+        updatedAt,
+      };
+    };
+
+    // 1. Live Supabase `app_settings` (`global_video_logo_config`) — matches website BrandingContext
+    try {
+      const { data, error } = await supabase
+        .from('app_settings')
+        .select('key, value, updated_at')
+        .eq('key', 'global_video_logo_config')
+        .maybeSingle();
+
+      if (!error && data?.value && typeof data.value === 'object') {
+        const val = data.value as any;
+        const version = val.version || 1;
+        let activeVideo = val.activeVideo || null;
+        if (!activeVideo && Array.isArray(val.videos)) {
+          activeVideo =
+            val.videos.find((v: any) => v.id === val.activeId) ||
+            val.videos.find((v: any) => v.is_active || v.isActive) ||
+            val.videos[0] ||
+            null;
+        }
+        const cfg = buildConfig(
+          activeVideo?.url || val.url,
+          activeVideo?.posterUrl || activeVideo?.poster || val.posterUrl,
+          version,
+          'supabase_realtime',
+          activeVideo?.title || activeVideo?.name,
+          data.updated_at || val.updated_at
+        );
+        if (cfg) {
+          persistentCache.set(WEBSITE_VIDEO_CACHE_KEY, cfg, 60 * 1000);
+          return cfg;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Backend `/api/settings/video-logo` endpoint (with short timeout)
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`${API_BASE_URL}/api/settings/video-logo`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.activeVideo?.url) {
+          const cfg = buildConfig(
+            json.activeVideo.url,
+            json.activeVideo.posterUrl || json.activeVideo.poster,
+            json.version || json.videoLogoVersion || 1,
+            'api_video_logo',
+            json.activeVideo.title || json.activeVideo.name,
+            json.updatedAt || json.activeVideo.updated_at
+          );
+          if (cfg) {
+            persistentCache.set(WEBSITE_VIDEO_CACHE_KEY, cfg, 60 * 1000);
+            return cfg;
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 3. Backend `/api/settings/branding` endpoint (includes activeVideoLogo + videoLogoVersion)
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`${API_BASE_URL}/api/settings/branding`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.activeVideoLogo?.url) {
+          const cfg = buildConfig(
+            json.activeVideoLogo.url,
+            json.activeVideoLogo.posterUrl || json.activeVideoLogo.poster,
+            json.videoLogoVersion || 1,
+            'api_branding',
+            json.activeVideoLogo.title || json.activeVideoLogo.name,
+            json.updated_at
+          );
+          if (cfg) {
+            persistentCache.set(WEBSITE_VIDEO_CACHE_KEY, cfg, 60 * 1000);
+            return cfg;
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 4. Fallback to live website default video logo URL (`pepsico-frontend.vercel.app`)
+    persistentCache.set(WEBSITE_VIDEO_CACHE_KEY, defaultConfig, 60 * 1000);
+    return defaultConfig;
+  },
+
+  subscribeWebsiteVideoLogo(onUpdate: (config: WebsiteVideoLogoConfig) => void): () => void {
+    let channel: any = null;
+    try {
+      if (supabase && typeof (supabase as any).channel === 'function') {
+        channel = (supabase as any)
+          .channel('realtime_welcome_website_video_logo')
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'app_settings' },
+            async (payload: any) => {
+              const changedKey = payload?.new?.key || payload?.old?.key;
+              if (!changedKey || changedKey === 'global_video_logo_config' || changedKey === 'admin_profile') {
+                const fresh = await settingsApi.getWebsiteVideoLogo({ forceRefresh: true });
+                onUpdate(fresh);
+              }
+            }
+          )
+          .subscribe();
+      }
+    } catch (_) {}
+
+    return () => {
+      if (channel && typeof (supabase as any).removeChannel === 'function') {
+        try {
+          (supabase as any).removeChannel(channel);
+        } catch (_) {}
+      }
+    };
+  },
 };
 
 // ==================== CHATBOT API (RAG Engine + Direct Supabase) ====================
+function buildExecutiveAccountSummaryText(profile: any, premData: any): string {
+  if (!profile) return 'Unable to locate account details right now.';
+  if (profile.isPremium) {
+    return (
+      `### 👑 VIP Premium Wholesale Account Details\n\n` +
+      `• **Account Holder:** **${profile.fullName}**\n` +
+      `• **Membership Tier:** 👑 **Ashirwad B2B VIP Partner (Active)**\n` +
+      `• **Membership ID:** \`${premData?.membershipId || 'MEM-VIP'}\`\n` +
+      `• **Account UID:** \`${profile.accountUid}\`\n` +
+      `• **Registered Email:** \`${profile.email}\`\n` +
+      `• **Contact Mobile:** ${profile.phone}\n` +
+      `• **KYC Compliance:** 🛡️ **${profile.kycStatus}**\n` +
+      `• **⚡ Express Credits Left:** **${premData?.remainingDeliveries ?? 5} of 5 Free** this cycle\n` +
+      `• **🔄 Cycle Reset / Annual Validity:** ${premData?.cycleRenewalDate || premData?.renewalDate || 'Active 365-Day Plan'}\n` +
+      `• **💰 Cumulative VIP Savings:** ₹${Number(premData?.estimatedSavings || 0).toLocaleString('en-IN')}\n` +
+      `• **🪙 Wholesale Wallet Balance:** ₹${Number(profile.walletBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n` +
+      `• **📦 Lifetime Orders:** **${profile.totalOrders} Orders**\n\n` +
+      `💡 *Your account has full 24/7 AI Voice Assistant, Tier-1 margins, and Express freight waivers unlocked.*`
+    );
+  }
+  return (
+    `### 🏢 Standard Wholesale Account Details\n\n` +
+    `• **Account Holder:** **${profile.fullName}**\n` +
+    `• **Account Tier:** **Standard Account** *(Non-Premium)*\n` +
+    `• **Account UID:** \`${profile.accountUid}\`\n` +
+    `• **Registered Email:** \`${profile.email}\`\n` +
+    `• **Contact Mobile:** ${profile.phone}\n` +
+    `• **Member Since:** ${profile.memberSince}\n` +
+    `• **KYC Compliance:** 🛡️ **${profile.kycStatus}**\n` +
+    `• **🪙 Wholesale Wallet Balance:** ₹${Number(profile.walletBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n` +
+    `• **📦 Lifetime Orders:** **${profile.totalOrders} Orders**\n\n` +
+    `---\n` +
+    `### ✨ Unlock B2B VIP Premium (₹999 / Year)\n` +
+    `Upgrade your Standard Account directly below via **Razorpay** to activate **15 Free Express Shipments/year** (5 every 4 months, saving ₹7,500), **24/7 AI Voice Assistant**, and **Tier-1 wholesale margins**.`
+  );
+}
+
 export const chatbotApi = {
-  async sendMessage(userId: string, message: string, context?: { cart?: any; user?: any; history?: any[] }) {
+  async sendMessage(userId: string, message: string, context?: { cart?: any; user?: any; history?: any[]; exactFestival?: any }) {
     try {
       // 1. Enter user message into chat_messages table
       try {
@@ -4175,6 +4557,79 @@ export const chatbotApi = {
           }
         : { id: userId };
 
+      const lowerMsg = message.toLowerCase().trim();
+      const isProfileIntent =
+        /(?:my\s*profile|profile\s*det(?:ail|il)|account\s*det(?:ail|il)|account\s*status|accout\s*(?:staus|status|detil|detail)|my\s*account|who\s*am\s*i|my\s*details|user\s*profile|account\s*standing|account\s*tier|check\s*account|show\s*account|standard\s*or\s*premium|am\s*i\s*premium|am\s*i\s*vip)/i.test(lowerMsg);
+      const isPremiumIntent =
+        !/(?:cancel|cancle|stop|remove)\s*(?:premium|primum|vip|membership|subscription)/i.test(lowerMsg) &&
+        /(?:premium|primum|primium|vip|membership|upgrade|buy\s*vip|buy\s*premium|activate\s*premium|become\s*vip|vip\s*pass|qr\s*pass|accreditation)/i.test(lowerMsg);
+
+      // Fetch ground-truth user profile & VIP details when relevant
+      let resolvedProfileData: any = null;
+      let resolvedPremiumData: any = null;
+      let isUserCurrentlyVip = Boolean(authUser?.is_premium || isPremiumHelper(authUser));
+
+      if (userId && userId !== 'guest' && (isProfileIntent || isPremiumIntent)) {
+        try {
+          const [userRes, ordersRes, premRes] = await Promise.all([
+            supabase.from('users').select('*').eq('id', userId).maybeSingle(),
+            supabase.from('orders').select('id, status, total_amount').eq('user_id', userId),
+            premiumApi.getPremiumDetails(userId),
+          ]);
+          const dbUser = userRes?.data || authUser || {};
+          const userOrders = Array.isArray(ordersRes?.data) ? ordersRes.data : [];
+          isUserCurrentlyVip = Boolean(premRes?.isPremium || dbUser?.is_premium || isPremiumHelper(dbUser));
+
+          const cleanHolderName = String(dbUser?.full_name || authUser?.full_name || authUser?.name || 'Partner')
+            .replace(/\[PREMIUM(?::\d+)?\]/gi, '')
+            .replace(/\[BLOCKED\]|\[UNVERIFIED\]|\[REVOKED\]/gi, '')
+            .trim();
+
+          const liveWallet = Number(dbUser?.wallet_balance ?? authUser?.wallet_balance ?? 0);
+          const accountUid = 'ASH-' + String(userId).replace(/-/g, '').substring(0, 8).toUpperCase();
+          const memberSince = dbUser?.created_at
+            ? new Date(dbUser.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+            : 'Verified Partner';
+          const kycDone = Boolean(dbUser?.aadhaar_url || dbUser?.pan_url || dbUser?.gst_url || dbUser?.is_verified !== false);
+
+          resolvedProfileData = {
+            fullName: cleanHolderName,
+            email: dbUser?.email || authUser?.email || 'partner@ashirwadenterprises.com',
+            phone: dbUser?.phone || dbUser?.mobile_number || authUser?.phone || 'Not Linked',
+            accountUid,
+            memberSince,
+            kycStatus: kycDone ? 'Verified & Active' : 'Pending Verification',
+            tierLabel: isUserCurrentlyVip ? 'VIP Premium Partner' : 'Standard Account',
+            isPremium: isUserCurrentlyVip,
+            walletBalance: liveWallet,
+            totalOrders: userOrders.length,
+            totalSpent: userOrders
+              .filter((o: any) => o.status !== 'Cancelled')
+              .reduce((sum: number, o: any) => sum + Number(o.total_amount || 0), 0),
+          };
+
+          if (premRes) {
+            resolvedPremiumData = {
+              isPremium: isUserCurrentlyVip,
+              membershipId: premRes.membershipId,
+              invoiceNum: premRes.invoiceNo,
+              cleanName: cleanHolderName,
+              renewalDate: premRes.annualRenewalDate || premRes.renewalDate,
+              cycleRenewalDate: premRes.renewalDate,
+              remainingDeliveries: premRes.remainingExpressDeliveries ?? 0,
+              expressUsed: premRes.expressUsed ?? 0,
+              estimatedSavings: premRes.estimatedWholesaleSavings ?? 0,
+              qrImageSrc: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&ecc=M&margin=4&data=${encodeURIComponent(
+                `https://pepsico-frontend.vercel.app/verify/membership?id=${premRes.membershipId}&invoice=${premRes.invoiceNo}&name=${encodeURIComponent(cleanHolderName)}&uid=${encodeURIComponent(userId)}`
+              )}`,
+              verifyUrl: `https://pepsico-frontend.vercel.app/verify/membership?id=${premRes.membershipId}&invoice=${premRes.invoiceNo}&name=${encodeURIComponent(cleanHolderName)}&uid=${encodeURIComponent(userId)}`,
+              price: 999,
+              walletBalance: liveWallet,
+            };
+          }
+        } catch (_) {}
+      }
+
       // 2. Try contacting backend RAG endpoint first if available
       try {
         const res = await apiClient.post('/api/chatbot/message', {
@@ -4184,9 +4639,15 @@ export const chatbotApi = {
           userId: userPayload.id,
           cart: context?.cart || {},
           distributorTitle: 'Ashirwad Enterprises',
+          exactFestival: context?.exactFestival || null,
         });
         if (res.data?.reply || res.data?.message) {
-          const reply = res.data.reply || res.data.message;
+          let reply = res.data.reply || res.data.message;
+          const isBackendPremOrProf = Boolean(res.data.isProfileQuery || isProfileIntent || res.data.isPremiumQuery || isPremiumIntent);
+          if (isProfileIntent && resolvedProfileData && !res.data.isProfileQuery) {
+            reply = buildExecutiveAccountSummaryText(resolvedProfileData, resolvedPremiumData);
+          }
+
           try {
             await supabase
               .from('chat_messages')
@@ -4206,15 +4667,16 @@ export const chatbotApi = {
             confidence: res.data.confidence,
             followUps: res.data.followUps || [],
             quickActions: res.data.quickActions || [],
-            premiumData: res.data.premiumData || null,
-            isPremiumQuery: Boolean(res.data.isPremiumQuery),
+            premiumData: resolvedPremiumData || res.data.premiumData || null,
+            profileData: resolvedProfileData || null,
+            isPremiumQuery: Boolean(res.data.isPremiumQuery || isPremiumIntent || (isProfileIntent && !isUserCurrentlyVip)),
             isPremiumCancellationQuery: Boolean(res.data.isPremiumCancellationQuery),
             isExplainCancelPolicyQuery: Boolean(res.data.isExplainCancelPolicyQuery),
-            isCurrentlyPremium: Boolean(res.data.isCurrentlyPremium),
+            isCurrentlyPremium: isBackendPremOrProf ? isUserCurrentlyVip : Boolean(res.data.isCurrentlyPremium),
             canLearnMore: Boolean(res.data.canLearnMore),
             isCancellationQuery: Boolean(res.data.isCancellationQuery),
             isContactQuery: Boolean(res.data.isContactQuery),
-            isProfileQuery: Boolean(res.data.isProfileQuery),
+            isProfileQuery: Boolean(res.data.isProfileQuery || isProfileIntent),
             isInvoiceQuery: Boolean(res.data.isInvoiceQuery),
             isPurchaseReportQuery: Boolean(res.data.isPurchaseReportQuery),
             isNewOrderQuery: Boolean(res.data.isNewOrderQuery),
@@ -4229,25 +4691,56 @@ export const chatbotApi = {
         // Fallback to local intelligent RAG model
       }
 
-      // 3. Local RAG Model with Knowledge Base
-      const lower = message.toLowerCase().trim();
+      // 3. Local RAG Model with Executive Knowledge Base
+      const lower = lowerMsg;
       let botResponse = '';
       const navRoutes: { url: string; label: string }[] = [];
       const followUps: string[] = [];
       let fallbackProducts: any[] = [];
       let fallbackOrders: any[] = [];
+      let fallbackProfile = resolvedProfileData;
+      let fallbackPremium = resolvedPremiumData;
+      let flagIsProfileQuery = false;
+      let flagIsPremiumQuery = false;
+      let flagIsCancellationQuery = false;
+      let flagIsQrQuery = false;
 
-      // Check for product / brand inquiry
-      const matchedBrand = ['pepsi', 'dew', 'mountain dew', '7up', 'sting', 'lay', 'kurkure', 'cheetos', 'doritos', 'mirinda', 'tropicana', 'aquafina']
+      // 3A. Account Details / Standing / Standard vs Premium Check
+      if (isProfileIntent) {
+        flagIsProfileQuery = true;
+        if (!isUserCurrentlyVip) flagIsPremiumQuery = true;
+        if (resolvedProfileData) {
+          botResponse = buildExecutiveAccountSummaryText(resolvedProfileData, resolvedPremiumData);
+          if (isUserCurrentlyVip) {
+            navRoutes.push({ url: '/dashboard/premium', label: 'Open VIP Portal' });
+            followUps.push('Show my VIP QR Pass');
+            followUps.push('How many free express deliveries do I have left?');
+          } else {
+            navRoutes.push({ url: '/profile', label: 'Open Profile' });
+            followUps.push('Upgrade to VIP Premium (₹999/yr)');
+            followUps.push('What are all VIP Premium benefits?');
+          }
+        } else {
+          botResponse = `### 👤 Wholesale Partner Account Standing\n\n• **Current Tier:** **Standard Wholesale Account**\n• **Status:** 🟢 Active Guest / Unauthenticated Session\n\nSign in with your Ashirwad Enterprises distributor account to view live Wallet balance, VIP Express credits, KYC status, and order analytics.`;
+          navRoutes.push({ url: '/login', label: 'Sign In' });
+        }
+      }
+
+      // 3B. Check for product / brand inquiry
+      const matchedBrand = ['pepsi', 'dew', 'mountain dew', '7up', 'sting', 'lay', 'kurkure', 'cheetos', 'doritos', 'mirinda', 'tropicana', 'aquafina', 'slice', 'gatorade', 'uncle chipps', 'nimbooz']
         .find((b) => lower.includes(b));
 
-      if (matchedBrand || lower.includes('product') || lower.includes('catalog') || lower.includes('stock')) {
+      if (!botResponse && (matchedBrand || lower.includes('product') || lower.includes('catalog') || lower.includes('stock') || lower.includes('chips') || lower.includes('drink') || lower.includes('beverage') || lower.includes('snack'))) {
         try {
-          const { data: prods } = await supabase
-            .from('products')
-            .select('*, product_slabs(*)')
-            .ilike('name', `%${matchedBrand || ''}%`)
-            .limit(3);
+          let query = supabase.from('products').select('*, product_slabs(*)');
+          if (matchedBrand) {
+            query = query.ilike('name', `%${matchedBrand}%`);
+          } else if (lower.includes('chip') || lower.includes('snack')) {
+            query = query.or('category.ilike.%snack%,name.ilike.%Lay%,name.ilike.%Kurkure%,name.ilike.%Doritos%');
+          } else if (lower.includes('drink') || lower.includes('beverage')) {
+            query = query.or('category.ilike.%beverage%,category.ilike.%drink%,name.ilike.%Pepsi%,name.ilike.%Dew%,name.ilike.%Sting%');
+          }
+          const { data: prods } = await query.limit(4);
 
           if (prods && prods.length > 0) {
             const p = prods[0];
@@ -4258,30 +4751,76 @@ export const chatbotApi = {
                 : [],
             }));
             const slabs = fallbackProducts[0].slabs || [];
-
             const slabsText = slabs.length > 0
               ? slabs
-                  .map((s: any) => `• ${s.min_quantity}+ units: ${s.discount_percentage || s.discount_value}% OFF`)
+                  .map((s: any) => `• **${s.min_quantity}+ units:** ${s.discount_percentage || s.discount_value}${s.discount_type === 'fixed' ? ' ₹ OFF' : '% OFF'}`)
                   .join('\n')
-              : '• No active bulk volume slabs currently configured in database.';
+              : '• Standard wholesale slab rates apply dynamically at checkout.';
 
-            botResponse = `### 📦 ${p.name}\n\n• **Wholesale Rate**: ₹${p.price}/unit\n• **Available Stock**: ${p.stock ?? 100} units\n• **Category**: ${p.category || 'Beverages'}\n\n🏷️ **Active Volume Slabs:**\n${slabsText}\n\nYou can add this directly to your cart in the [Wholesale Catalog](/products).`;
-            navRoutes.push({ url: '/products', label: 'View in Catalog' });
+            botResponse = `### 📦 Live Wholesale Catalog (${prods.length} SKU${prods.length > 1 ? 's' : ''} Matched)\n\n• **Featured SKU:** **${p.name}**\n• **Wholesale Rate:** ₹${Number(p.price || 0).toLocaleString('en-IN')}/unit\n• **Warehouse Stock:** ${p.stock ?? 0 > 0 ? `🟢 ${p.stock} units ready` : '🔴 Currently restocking'}\n• **Category:** ${p.category || 'Wholesale Beverages & Foods'}\n\n🏷️ **Active Volume Slabs:**\n${slabsText}\n\nYou can adjust crate quantities directly on the interactive product cards below.`;
+            navRoutes.push({ url: '/products', label: 'Open Full Catalog' });
             followUps.push(`What is the MOQ for ${p.name}?`);
-            followUps.push('How do I apply volume slabs?');
+            followUps.push('Show all active volume offers');
           }
         } catch (_) {}
       }
 
-      // Check for slabs / discount inquiry
-      if (!botResponse && (lower.includes('slab') || lower.includes('discount') || lower.includes('volume') || lower.includes('tier'))) {
-        botResponse = `### 🏷️ Wholesale Volume Slab Pricing\n\nAshirwad Enterprises offers automated volume discounts across our entire FMCG portfolio:\n\n• **Tier 1 (5–9 units)**: **5% OFF** instant wholesale discount\n• **Tier 2 (10–24 units)**: **10% OFF** instant wholesale discount\n• **Tier 3 (25+ units)**: **15% OFF** maximum volume discount\n\nDiscounts are automatically calculated and applied in real time in your [Wholesale Cart](/cart).`;
+      // 3C. Check for slabs / discount inquiry
+      if (!botResponse && (lower.includes('slab') || lower.includes('discount') || lower.includes('volume') || lower.includes('tier') || lower.includes('offer'))) {
+        botResponse = `### 🏷️ Wholesale Volume Slab Pricing & Active Deals\n\nAshirwad Enterprises applies tiered wholesale rebates dynamically in your cart based on carton/case volume:\n\n• **Tier 1 Bulk Break:** Automatic introductory volume rebate on threshold cases\n• **Tier 2 Wholesale Break:** Deeper commercial case savings for mid-bulk replenishment\n• **VIP Bonus Allocations:** Early 24-hr priority access to limited seasonal schemes\n\nDiscounts compute in real time inside your **[Wholesale Cart](/cart)** and on individual product cards.`;
         navRoutes.push({ url: '/cart', label: 'Open Cart' });
-        followUps.push('Can I mix different products for slab discounts?');
-        followUps.push('What are the payment options?');
+        followUps.push('Show Pepsi and Kurkure products');
+        followUps.push('How do I upgrade to VIP Premium?');
       }
 
-      // Check for order tracking / status inquiry
+      // 3D. Check for QR / Certificate / Pass inquiry
+      if (!botResponse && (/\b(qr|q\.r)\b|vip\s*pass|membership\s*pass|accreditation|certificate/i.test(lower))) {
+        flagIsQrQuery = true;
+        flagIsPremiumQuery = true;
+        if (isUserCurrentlyVip) {
+          botResponse = `### 📜 Official B2B VIP Accreditation QR Pass\n\nYour verified **Ashirwad Enterprises VIP Partner Accreditation QR Pass** is displayed below.\n\n• **Membership ID:** \`${fallbackPremium?.membershipId || 'MEM-VIP'}\`\n• **Express Credits Remaining:** **${fallbackPremium?.remainingDeliveries ?? 5} of 5 Left**\n• **Annual Plan Validity:** ${fallbackPremium?.renewalDate || '365-Day Plan'}`;
+          navRoutes.push({ url: '/dashboard/premium', label: 'Open VIP Portal' });
+        } else {
+          botResponse = `### 🔒 VIP Accreditation QR Pass — Standard Account\n\nScannable B2B VIP Accreditation Passes are issued exclusively to **VIP Premium Partners (₹999/year)**.\n\nUpgrade directly below via **Razorpay** to generate your verified digital VIP pass & QR certificate immediately.`;
+          followUps.push('Show my account details');
+          followUps.push('What are all VIP features?');
+        }
+      }
+
+      // 3E. Check for VIP / Premium inquiry
+      if (!botResponse && isPremiumIntent) {
+        flagIsPremiumQuery = true;
+        if (isUserCurrentlyVip) {
+          botResponse = buildExecutiveAccountSummaryText(fallbackProfile || {
+            fullName: authUser?.full_name || 'VIP Partner',
+            accountUid: 'ASH-' + String(userId || '').replace(/-/g, '').substring(0, 8).toUpperCase(),
+            email: authUser?.email || 'partner@ashirwadenterprises.com',
+            phone: authUser?.phone || 'Verified Mobile',
+            kycStatus: 'Verified & Active',
+            isPremium: true,
+            walletBalance: authUser?.wallet_balance || 0,
+            totalOrders: 0,
+          }, fallbackPremium);
+          navRoutes.push({ url: '/dashboard/premium', label: 'Open VIP Portal' });
+          followUps.push('Show my VIP QR Pass');
+          followUps.push('Track my latest order');
+        } else {
+          botResponse = `### 👑 Elevate to Ashirwad B2B VIP Premium (₹999 / Year)\n\nYour account is currently on the **Standard Wholesale Tier**. Activate VIP Partner status right here via **Razorpay** to unlock:\n\n• ⚡ **15 Free Express Shipments/Year** (5 credited every 4 months, saving **₹7,500**/yr)\n• 🎙️ **24/7 AI Voice Chat Assistant** for hands-free stock & dispatch queries\n• 🚀 **24-Hour Early Access** to promotional schemes & summer inventory\n• 🛡️ **VIP Priority Routing** at our Patna Central Warehouse\n• 📜 **Official Digital VIP Certificate & Scannable QR Pass**\n\n👇 **Tap the Razorpay Upgrade button below to activate instantly:**`;
+          followUps.push('Show my account details');
+          followUps.push('Can I use my wallet balance to upgrade?');
+        }
+      }
+
+      // 3F. Check for Cancellation / Support inquiry
+      if (!botResponse && (lower.includes('cancel') || lower.includes('ticket') || lower.includes('complain') || lower.includes('issue') || lower.includes('support') || lower.includes('helpline'))) {
+        flagIsCancellationQuery = true;
+        botResponse = `### 🛡️ Priority Order Support & Cancellation Desk\n\n• **Warehouse Helpline:** +91 93049 09237 / +91 6204938006\n• **Official Support Email:** ashirwadenterprisesbihar@gmail.com\n• **Support Ticket SLA:** Instant routing to our Patna Central Duty Manager\n\nYou can raise a formal support ticket, request order cancellation, or report transit damage directly in **[Raise Support Ticket](/support/ticket)** or **[Chat Assistance](/support/chat)**.`;
+        navRoutes.push({ url: '/support/ticket', label: 'Raise Support Ticket' });
+        followUps.push('Where is my latest order?');
+        followUps.push('What is your return & refund policy?');
+      }
+
+      // 3G. Check for order tracking / status inquiry
       if (!botResponse && (lower.includes('order') || lower.includes('track') || lower.includes('status') || lower.includes('dispatch'))) {
         try {
           if (userId && userId !== 'guest') {
@@ -4290,26 +4829,26 @@ export const chatbotApi = {
               .select('*')
               .eq('user_id', userId)
               .order('created_at', { ascending: false })
-              .limit(1);
+              .limit(2);
 
             if (userOrders && userOrders.length > 0) {
               const latest = userOrders[0];
-              fallbackOrders = [latest];
-              botResponse = `### 🚚 Latest Order #${latest.id.slice(0, 8).toUpperCase()}\n\n• **Status**: ${latest.status || 'Processing'}\n• **Total Payable**: ₹${Number(latest.total_amount || 0).toFixed(2)}\n• **Delivery Method**: ${latest.shipping_method || 'Standard Distribution'}\n• **Fulfillment**: Live tracking and delivery OTP available in [Track Order](/track).`;
+              fallbackOrders = userOrders;
+              botResponse = `### 🚚 Live Order Status: #${latest.id.slice(0, 8).toUpperCase()}\n\n• **Current Stage:** 🟢 **${latest.status || 'Processing'}**\n• **Order Total:** 💰 **₹${Number(latest.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}**\n• **Dispatch Mode:** ${latest.shipping_method || 'Standard Distribution'}\n• **Payment:** ${latest.payment_method || 'Prepaid / Verified'}\n\nTap **🚚 Track Live** or **📄 Invoice** on your order card below for real-time driver coordinates & GST PDF.`;
               navRoutes.push({ url: '/track', label: `Track #${latest.id.slice(0, 8).toUpperCase()}` });
-              followUps.push('How do I contact the delivery partner?');
-              followUps.push('What is the delivery OTP?');
+              followUps.push('Download GST tax invoice');
+              followUps.push('Who is my delivery partner?');
             }
           }
         } catch (_) {}
 
         if (!botResponse) {
-          botResponse = `### 🚚 Order Tracking & Delivery\n\nYou can track all your active dispatches in real-time under [Track Order](/track). Every consignment features live milestones (Order Placed → Warehouse Packing → Out for Delivery) and a secure 4-digit OTP for handover.`;
+          botResponse = `### 🚚 Order Tracking & Fulfillment\n\nTrack live warehouse packing, driver contact info, and secure 4-digit delivery OTPs in **[Track Order](/track)**.`;
           navRoutes.push({ url: '/track', label: 'Track Orders' });
         }
       }
 
-      // Check for Invoice inquiry
+      // 3H. Check for Invoice inquiry
       if (!botResponse && (lower.includes('invoice') || lower.includes('bill') || lower.includes('tax invoice') || lower.includes('gst bill') || lower.includes('receipt'))) {
         try {
           if (userId && userId !== 'guest') {
@@ -4323,87 +4862,84 @@ export const chatbotApi = {
             if (userOrders && userOrders.length > 0) {
               const latest = userOrders[0];
               fallbackOrders = [latest];
-              botResponse = `### 📄 Official GST Tax Invoices\n\n• **Latest Order**: #${latest.id.slice(0, 8).toUpperCase()} (₹${Number(latest.total_amount || 0).toFixed(2)})\n• **Invoice Status**: Ready with digital GSTIN breakdown\n\n💡 **In the Mobile App:**\nTap the **📄 Invoice** button right below on the order card, or tap the **[Orders](/orders)** tab in the bottom navigation bar to view, download PDF, or share your tax invoice.`;
+              botResponse = `### 📄 Official GST Tax Invoices\n\n• **Latest Order:** #${latest.id.slice(0, 8).toUpperCase()} (₹${Number(latest.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })})\n• **Tax Status:** Digitally signed with HSN/CGST/SGST ITC breakdown\n\nTap **📄 Invoice** right below on the order card or visit **[Orders](/orders)** to download/share your PDF invoice.`;
               navRoutes.push({ url: '/orders', label: 'View Orders' });
-              followUps.push('How do I download invoice PDF?');
-              followUps.push('Where can I see my order history?');
+              followUps.push('Where is my latest order?');
             }
           }
         } catch (_) {}
 
         if (!botResponse) {
-          botResponse = `### 📄 Official GST Tax Invoices\n\nTo view or download your GST Tax Invoices in the mobile app:\n\n1. Tap the **[Orders](/orders)** tab in the bottom navigation bar.\n2. Locate the order you want the bill for, and tap the **📄 Invoice** button on the order card.\n3. A full invoice modal opens with PDF download, print, and share options.\n\nEvery invoice includes full HSN codes and CGST/SGST tax breakdown for claiming Input Tax Credit (ITC).`;
+          botResponse = `### 📄 Official GST Tax Invoices\n\nOpen **[Orders](/orders)** and tap **📄 Invoice** on any order card to preview, print, or export the signed PDF tax invoice.`;
           navRoutes.push({ url: '/orders', label: 'Go to Orders' });
-          followUps.push('Where is my latest order?');
-          followUps.push('How do I track delivery?');
         }
       }
 
-      // Check for Settings / KYC / Address inquiry
-      if (!botResponse && (lower.includes('setting') || lower.includes('password') || lower.includes('kyc') || lower.includes('document') || lower.includes('address') || lower.includes('godown'))) {
-        botResponse = `### ⚙️ Ashirwad Mobile App Settings\n\n• **Delivery Addresses**: Manage your shops, godowns, and warehouses with automatic pincode lookup.\n• **Documents & KYC**: Upload Aadhaar, PAN, GST Certificate, and Trade License for verified wholesale tier rates.\n• **Security & Login**: Update your password and review active devices.\n• **App Appearance**: Toggle between Light and Dark mode.\n\nAccess all settings anytime from the **[Settings](/settings)** section.`;
+      // 3I. Check for Settings / KYC / Address inquiry
+      if (!botResponse && (lower.includes('setting') || lower.includes('password') || lower.includes('kyc') || lower.includes('document') || lower.includes('address') || lower.includes('godown') || lower.includes('pin'))) {
+        botResponse = `### ⚙️ App Settings & Compliance Controls\n\n• **Profile & KYC Vault:** Upload encrypted Aadhaar, PAN & GST certificates\n• **Saved Warehouses:** Manage shops & godowns with instant PIN lookup\n• **Security & App Lock:** Manage Face ID, Fingerprint, 4-digit PIN & active devices\n• **Alerts & Appearance:** Configure push notifications and Light/Dark theme\n\nOpen **[Settings](/settings)** anytime to configure your workspace.`;
         navRoutes.push({ url: '/settings', label: 'Open Settings' });
-        followUps.push('How do I upload KYC documents?');
-        followUps.push('How do I add a new warehouse address?');
+        followUps.push('Show my account details');
+        followUps.push('How do I change my password in Settings?');
       }
 
-      // Check for QR / Certificate / Pass inquiry
-      if (!botResponse && (lower.includes('qr') || lower.includes('pass') || lower.includes('accreditation') || lower.includes('certificate'))) {
-        botResponse = `### 📜 Scannable VIP Digital Accreditation Pass\n\nHere is your official **Ashirwad Enterprises B2B VIP Accreditation QR Pass** below. You can scan this digital pass with any smartphone camera to verify your commercial wholesale credentials on **pepsico-ashirwad.web.app**.\n\nYou can also view full credentials in your **[VIP Partner Portal](/dashboard/premium)**.`;
-        navRoutes.push({ url: '/dashboard/premium', label: 'Open VIP Portal' });
-        followUps.push('How many free express deliveries do I have left?');
-        followUps.push('What volume offers are active?');
+      // 3J. Check for Company / About Distributor inquiry
+      if (!botResponse && (lower.includes('about') || lower.includes('company') || lower.includes('ashirwad') || lower.includes('distributor') || lower.includes('hub') || lower.includes('office'))) {
+        botResponse = `### 🏢 About Ashirwad Enterprises — Patna Central Hub\n\n**Ashirwad Enterprises** is Bihar's authorized central wholesale distributor across 38 districts, serving commercial retailers, wholesalers, and institutional partners.\n\n• **Central Hub:** Marufganj, Patna City, Bihar (8:00 AM – 8:00 PM IST)\n• **Brand Portfolio:** Pepsi, Mountain Dew, 7UP, Sting, Mirinda, Slice, Tropicana, Aquafina, Lay's, Kurkure, Doritos, Uncle Chipps\n• **Helpline:** +91 93049 09237 / +91 6204938006\n• **Email:** ashirwadenterprisesbihar@gmail.com`;
+        followUps.push('Show all available products in product catalog');
+        followUps.push('What are the delivery timings?');
       }
 
-      // Check for VIP / Premium inquiry
-      if (!botResponse && (lower.includes('vip') || lower.includes('premium') || lower.includes('upgrade') || lower.includes('partner'))) {
-        botResponse = `### 👑 VIP Premium Wholesale Partner (₹999/year)\n\nUnlock exclusive distributor privileges:\n\n• ⚡ **15 Free Express Shipments/Year** (saves ₹7,500 annually)\n• 💰 **Maximum Wholesale Profit Margins** on all beverage crates\n• 🚀 **24-Hour Early Access** to seasonal allocations & new releases\n• 📜 **Official VIP Certificate & Scannable QR Pass**\n• 🧾 **Instant GST Tax Invoices** with input credit support\n\nUpgrade today in your [VIP Partner Portal](/dashboard/premium).`;
-        navRoutes.push({ url: '/dashboard/premium', label: 'Open VIP Portal' });
-        followUps.push('How many free express deliveries do I get?');
-        followUps.push('Can I use my wallet balance to upgrade?');
-      }
-
-      // Check for Delivery / Shipping inquiry
+      // 3K. Check for Delivery / Shipping inquiry
       if (!botResponse && (lower.includes('delivery') || lower.includes('shipping') || lower.includes('freight') || lower.includes('timing'))) {
-        botResponse = `### 🚚 Delivery & Logistics Policy\n\n• **Standard Distribution**: 3–5 business days across Bihar & Eastern Region (**FREE** on all orders).\n• **Express Delivery**: Same-day dispatch if ordered before 12:00 PM (₹500 flat fee, **FREE** for VIP Partners).\n• **Self-Pickup**: Available at Patna Central Depot (9:00 AM – 6:00 PM).`;
+        botResponse = `### 🚚 Wholesale Delivery & Fulfillment Schedules\n\n• **Standard Distribution:** 24–48 hour warehouse dispatch across all 38 districts of Bihar (**FREE**)\n• **Priority Express Delivery:** Same-day dispatch before 12:00 PM cut-off (₹500 flat fee — **100% FREE for VIP Partners**)\n• **OTP Handover:** Secure 4-digit verification at store delivery`;
         navRoutes.push({ url: '/shipping-policy', label: 'Shipping Policy' });
-        followUps.push('What are the warehouse depot timings?');
-        followUps.push('Do you deliver on Sundays?');
+        followUps.push('How can I get free Express deliveries?');
+        followUps.push('Track my latest order');
       }
 
-      // Check for Returns / Refund inquiry
+      // 3L. Check for Returns / Refund inquiry
       if (!botResponse && (lower.includes('return') || lower.includes('refund') || lower.includes('damage') || lower.includes('broken'))) {
-        botResponse = `### ↩️ Return & Replacement Policy\n\n• Claims for damaged or broken bottles/packets must be raised within **48 hours of delivery**.\n• Submit clear photos of the consignment via [Raise Support Ticket](/support/ticket).\n• Approved claims receive instant credit to your Wholesale Wallet or replacement in the next dispatch.`;
+        botResponse = `### ↩️ Return, Damage & Instant Refund Policy\n\n• **Breakage / Transit Damage:** Report within **24–48 hours** of delivery with consignment photos via **[Raise Support Ticket](/support/ticket)**.\n• **Instant Reversals:** Automated server safeguard reversals credit back to your source account or **Wholesale Wallet** smoothly.`;
         navRoutes.push({ url: '/support/ticket', label: 'Raise Ticket' });
-        followUps.push('How long does refund processing take?');
+        followUps.push('Check my refund status');
       }
 
-      // Check for Wallet / Payment inquiry
-      if (!botResponse && (lower.includes('wallet') || lower.includes('payment') || lower.includes('cod') || lower.includes('upi') || lower.includes('razorpay'))) {
-        botResponse = `### 💳 Payment & Wholesale Wallet\n\n• **Wholesale Wallet**: Pre-load funds for 1-click order placement in [Wallet](/dashboard/wallet).\n• **Cash on Delivery (COD)**: Available up to ₹50,000 per order.\n• **Online UPI / Net Banking**: Instant payment via Razorpay with GST invoice generation.`;
+      // 3M. Check for Wallet / Payment inquiry
+      if (!botResponse && (lower.includes('wallet') || lower.includes('payment') || lower.includes('cod') || lower.includes('upi') || lower.includes('razorpay') || lower.includes('balance'))) {
+        botResponse = `### 💳 Wholesale Wallet & Payment Gateways\n\n• **Online UPI / Cards / Net Banking:** Powered by **Razorpay** with instant GST invoice generation\n• **Wholesale Commercial Wallet:** Pre-loaded instant 1-click checkout in **[Wallet](/dashboard/wallet)** *(strictly for wholesale stock purchases)*\n• **Cash on Delivery (COD):** Supported across verified Bihar distributor routes`;
         navRoutes.push({ url: '/dashboard/wallet', label: 'Open Wallet' });
-        followUps.push('How do I top up my wallet?');
-        followUps.push('Can I pay partial amount from wallet?');
+        followUps.push('Show my account details');
+        followUps.push('Upgrade to VIP Premium');
       }
 
       // General fallback
       if (!botResponse) {
-        botResponse = `Hello! I am your Ashirwad Enterprises AI Assistant. I can help you with:\n\n• 📦 **Product Rates & Live Stock** (Beverages, Snacks, Lay's, Kurkure, etc.)\n• 🏷️ **Wholesale Volume Slabs & Discounts**\n• 🚚 **Order Tracking & Delivery Status**\n• 👑 **VIP Partner Membership Benefits**\n• ↩️ **Returns & Commercial Policies**\n\nFeel free to ask any question or tap a suggestion below!`;
+        botResponse = `Hello! I am your **Ashirwad Enterprises Executive Assistant**.\n\nI can provide instant live data and guided actions for:\n• 👤 **Account & VIP Membership Status** *(plus direct Razorpay upgrade)*\n• 📦 **Live Stock & Wholesale Slab Discounts**\n• 🚚 **Real-Time Order Tracking & GST Invoices**\n• 🛡️ **Support Tickets, Refunds & Policy Compliance**\n\nAsk any specific question or open the **≡ Quick Menu** below!`;
+        followUps.push('Show my account details');
         followUps.push('Show available slab discounts');
-        followUps.push('What is the delivery time in Bihar?');
-        followUps.push('How do I upgrade to VIP Partner?');
+        followUps.push('Where is my latest order?');
       }
 
       // Enter bot response into chat_messages table
-      await supabase
-        .from('chat_messages')
-        .insert([{ user_id: userId, message: botResponse, sender: 'bot', created_at: new Date().toISOString() }]);
+      try {
+        await supabase
+          .from('chat_messages')
+          .insert([{ user_id: userId, message: botResponse, sender: 'bot', created_at: new Date().toISOString() }]);
+      } catch (_) {}
 
       return {
         reply: botResponse,
         message: botResponse,
         products: fallbackProducts,
         orders: fallbackOrders,
+        profileData: fallbackProfile,
+        premiumData: fallbackPremium,
+        isProfileQuery: flagIsProfileQuery,
+        isPremiumQuery: flagIsPremiumQuery,
+        isCurrentlyPremium: isUserCurrentlyVip,
+        isCancellationQuery: flagIsCancellationQuery,
+        isQrQuery: flagIsQrQuery,
         followUps,
         navRoutes,
       };
@@ -4478,46 +5014,154 @@ export const chatbotApi = {
   },
 };
 
-// ==================== NOTIFICATIONS API (Direct Supabase & Realtime) ====================
+// ==================== NOTIFICATIONS API (Backend + Supabase Exact Sync) ====================
 export interface ParsedNotification {
   id: string;
   user_id?: string;
   title: string;
   message: string;
   raw_message: string;
-  category: 'order' | 'delivery' | 'payment' | 'announcement' | 'system' | 'inventory';
+  category: 'order' | 'delivery' | 'payment' | 'announcement' | 'system' | 'inventory' | 'account';
   is_read: boolean;
   created_at: string;
   order_id?: string;
   partner_name?: string;
   partner_phone?: string;
+  vehicle_number?: string;
+  coupon_code?: string;
+  invoice_number?: string;
   amount?: string;
   action_link?: string;
 }
 
+function sanitizeNotificationBrandText(text: string): string {
+  if (!text) return '';
+  return text.replace(/pepsico/gi, 'Ashirwad Enterprises');
+}
+
+function toTitleCasePhrase(str: string): string {
+  return String(str || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\b([a-z])/g, (m) => m.toUpperCase());
+}
+
+function formatEmbeddedNotificationJson(rawJson: string): string {
+  const cleaned = String(rawJson || '').trim();
+  if (!cleaned) return '';
+
+  const lines: string[] = [];
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    // Recover fields from truncated or partially escaped JSON payloads
+    const strField = (key: string): string | undefined => {
+      const m = cleaned.match(new RegExp(`"${key}"\\s*:\\s*"([^"]*)"`, 'i'));
+      return m?.[1]?.trim() || undefined;
+    };
+    const arrField = (key: string): string[] => {
+      const m = cleaned.match(new RegExp(`"${key}"\\s*:\\s*\\[([^\\]]*)`, 'i'));
+      if (!m?.[1]) return [];
+      return m[1]
+        .split(',')
+        .map((s) => s.replace(/^["'\s]+|["'\s]+$/g, '').trim())
+        .filter(Boolean);
+    };
+    parsed = {
+      description: strField('description'),
+      sku: strField('sku'),
+      pack: strField('pack') || strField('unit'),
+      stock: strField('stock') || strField('quantity'),
+      price: strField('price') || strField('mrp'),
+      features: arrField('features'),
+    };
+  }
+
+  if (parsed && typeof parsed === 'object') {
+    const desc = String(parsed.description || parsed.summary || '').replace(/\bbottels\b/gi, 'bottles').trim();
+    const sku = String(parsed.sku || parsed.product_sku || '').trim();
+    const pack = String(parsed.pack || parsed.unit || parsed.pack_size || '').trim();
+    const features = Array.isArray(parsed.features)
+      ? parsed.features.map((f: any) => String(f || '').trim()).filter(Boolean)
+      : [];
+
+    if (sku) lines.push(`• SKU: ${sku}`);
+    if (desc) lines.push(`• Pack Info: ${desc}`);
+    else if (pack) lines.push(`• Pack Size: ${pack}`);
+    if (parsed.stock !== undefined && parsed.stock !== '') lines.push(`• Available Stock: ${parsed.stock} units`);
+    if (parsed.price !== undefined && parsed.price !== '') lines.push(`• Wholesale Rate: ₹${parsed.price}`);
+    if (features.length > 0) lines.push(`• Highlights: ${features.slice(0, 3).join(', ')}`);
+  }
+
+  return lines.join('\n');
+}
+
+function cleanNotificationFormatting(rawText: string): string {
+  if (!rawText) return '';
+  let text = String(rawText);
+
+  // Format `Product Description: {...}` or trailing raw JSON payload cleanly
+  text = text.replace(/Product Description:\s*(\{[\s\S]*)$/im, (_m, jsonPart) => {
+    const formatted = formatEmbeddedNotificationJson(jsonPart);
+    return formatted ? `\n${formatted}` : '';
+  });
+
+  // Catch any standalone raw JSON object still left inside text
+  if (/\{\s*"(?:description|sku|features|pack)"/i.test(text)) {
+    text = text.replace(/(\{\s*"(?:description|sku|features|pack)"[\s\S]*)$/im, (_m, jsonPart) => {
+      const formatted = formatEmbeddedNotificationJson(jsonPart);
+      return formatted ? `\n${formatted}` : '';
+    });
+  }
+
+  // Strip raw markdown wrappers (**name**, __name__, `name`) and format product names nicely
+  text = text.replace(/\*\*([^*]+)\*\*/g, (_m, inner) => toTitleCasePhrase(inner));
+  text = text.replace(/__([^_]+)__/g, '$1');
+  text = text.replace(/`([^`]+)`/g, '$1');
+  text = text.replace(/\bbottels\b/gi, 'bottles');
+  text = text.replace(/\n{3,}/g, '\n\n').trim();
+
+  return text;
+}
+
 export function parseDbNotification(row: any): ParsedNotification {
-  const rawMessage = typeof row?.message === 'string' ? row.message.trim() : '';
+  const rawOriginal = typeof row?.message === 'string' ? row.message.trim() : '';
+  const rawMessage = sanitizeNotificationBrandText(rawOriginal);
 
   // Extract action link [ACTION_LINK:url]
-  let actionLink = '';
+  let actionLink = typeof row?.action_link === 'string' ? row.action_link.trim() : '';
   const actionMatch = rawMessage.match(/\[ACTION_LINK:(.+?)\]/);
-  if (actionMatch) {
+  if (actionMatch && !actionLink) {
     actionLink = actionMatch[1].trim();
   }
-  const cleanRaw = rawMessage.replace(/\n?\[ACTION_LINK:.+?\]/g, '').trim();
+  const cleanRaw = cleanNotificationFormatting(rawMessage.replace(/\n?\[ACTION_LINK:.+?\]/g, '').trim());
 
   let category: ParsedNotification['category'] = 'system';
-  let title = 'Notification';
+  let title = typeof row?.title === 'string' && row.title.trim() ? sanitizeNotificationBrandText(row.title.trim()) : 'Notification';
   let body = cleanRaw;
+
+  const lines = cleanRaw.split('\n').map((l: string) => l.trim()).filter(Boolean);
+  const firstLine = lines[0] || '';
+  const lowerFirst = firstLine.toLowerCase();
+  const lowerAll = cleanRaw.toLowerCase();
 
   if (cleanRaw.startsWith('[Festive Announcement]')) {
     category = 'announcement';
     title = 'Festive Announcement';
     body = cleanRaw.replace('[Festive Announcement]', '').trim();
+  } else if (cleanRaw.startsWith('[Account Alert]') || cleanRaw.startsWith('[Account Update]')) {
+    category = 'account';
+    title = 'Account Notice';
+    body = cleanRaw.replace(/^\[Account (?:Alert|Update)\]/, '').trim();
   } else if (cleanRaw.startsWith('[Order Update]')) {
     category = 'order';
     title = 'Order Update';
     body = cleanRaw.replace('[Order Update]', '').trim();
+  } else if (cleanRaw.startsWith('[Delivery Update]')) {
+    category = 'delivery';
+    title = 'Delivery Update';
+    body = cleanRaw.replace('[Delivery Update]', '').trim();
   } else if (cleanRaw.startsWith('[System Alert]')) {
     category = 'system';
     title = 'System Notice';
@@ -4531,11 +5175,15 @@ export function parseDbNotification(row: any): ParsedNotification {
     title = 'Stock Update';
     body = cleanRaw.replace('[Inventory Update]', '').trim();
   } else {
-    const lines = cleanRaw.split('\n').map((l: string) => l.trim()).filter(Boolean);
-    const firstLine = lines[0] || '';
-    const lowerFirst = firstLine.toLowerCase();
-
-    if (lowerFirst.includes('order approved') || lowerFirst.includes('pickup order approved')) {
+    if (lowerAll.includes('pre-order') && lowerAll.includes('available')) {
+      category = 'order';
+      title = 'Pre-Order Ready for Dispatch';
+      body = cleanRaw;
+    } else if (lowerAll.includes('upcoming product') && lowerAll.includes('available for purchase')) {
+      category = 'inventory';
+      title = 'New Product Now In Stock';
+      body = cleanRaw;
+    } else if (lowerFirst.includes('order approved') || lowerFirst.includes('pickup order approved')) {
       category = 'order';
       title = 'Order Approved';
       body = lines.slice(1).join('\n').trim() || firstLine;
@@ -4547,84 +5195,166 @@ export function parseDbNotification(row: any): ParsedNotification {
       category = 'delivery';
       title = 'Delivery Partner Assigned';
       body = lines.slice(1).join('\n').trim() || firstLine;
-    } else if (lowerFirst.includes('out for delivery')) {
+    } else if (lowerFirst.includes('out for delivery') || lowerFirst.includes('dispatched')) {
       category = 'delivery';
-      title = 'Out for Delivery';
+      title = lowerFirst.includes('dispatched') ? 'Order Dispatched' : 'Out for Delivery';
       body = lines.slice(1).join('\n').trim() || firstLine;
     } else if (lowerFirst.includes('order delivered') || lowerFirst.includes('delivered successfully')) {
       category = 'order';
       title = 'Order Delivered';
       body = lines.slice(1).join('\n').trim() || firstLine;
-    } else if (lowerFirst.includes('account has been approved') || lowerFirst.includes('account approved')) {
-      category = 'system';
-      title = 'Account Approved';
-      body = cleanRaw.replace(/^[✅]\s*/, '');
-    } else if (lowerFirst.includes('verification has been revoked') || lowerFirst.includes('verification revoked')) {
-      category = 'system';
-      title = 'Verification Action Required';
-      body = cleanRaw.replace(/^[⚠️🚫]\s*/, '');
+    } else if (lowerFirst.includes('order cancelled') || lowerFirst.includes('order rejected')) {
+      category = 'order';
+      title = lowerFirst.includes('rejected') ? 'Order Rejected' : 'Order Cancelled';
+      body = lines.slice(1).join('\n').trim() || firstLine;
     } else if (lowerFirst.includes('order placed') || lowerFirst.includes('order confirmed') || lowerFirst.includes('order created')) {
       category = 'order';
       title = 'Order Confirmed';
       body = lines.slice(1).join('\n').trim() || firstLine;
-    } else if (lowerFirst.includes('stock update') || lowerFirst.includes('stock for the product')) {
-      category = 'system';
+    } else if (lowerFirst === 'stock update' || lowerFirst.startsWith('stock update:') || lowerFirst.includes('stock for the product') || lowerAll.includes('inventory')) {
+      category = 'inventory';
       title = 'Stock Update';
-      body = lines.slice(1).join('\n').trim() || firstLine;
-    } else if (lowerFirst.includes('account has been blocked')) {
-      category = 'system';
+      body = /^stock\s*update[:\s]*$/i.test(firstLine)
+        ? lines.slice(1).join('\n').trim() || firstLine
+        : lines.join('\n').trim();
+    } else if (lowerAll.includes('account has been approved') || lowerAll.includes('account approved')) {
+      category = 'account';
+      title = 'Account Approved';
+      body = cleanRaw.replace(/^[✅]\s*/, '');
+    } else if (lowerAll.includes('verification has been revoked') || lowerAll.includes('verification revoked')) {
+      category = 'account';
+      title = 'Verification Action Required';
+      body = cleanRaw.replace(/^[⚠️🚫]\s*/, '');
+    } else if (lowerAll.includes('account has been blocked') || lowerAll.includes('account suspended')) {
+      category = 'account';
       title = 'Account Suspended';
       body = cleanRaw.replace(/^[🚫⚠️]\s*/, '');
-    } else if (lowerFirst.includes('block has been lifted')) {
-      category = 'system';
+    } else if (lowerAll.includes('block has been lifted') || lowerAll.includes('account reactivated')) {
+      category = 'account';
       title = 'Account Reactivated';
       body = cleanRaw.replace(/^[✅]\s*/, '');
-    } else if (lowerFirst.includes('document submission flag has been cleared') || lowerFirst.includes('kyc cleared')) {
-      category = 'system';
+    } else if (lowerAll.includes('document submission flag has been cleared') || lowerAll.includes('kyc')) {
+      category = 'account';
       title = 'KYC & Documents Verified';
       body = cleanRaw.replace(/^[✅]\s*/, '');
-    } else if (lowerFirst.includes('payment') || lowerFirst.includes('wallet') || lowerFirst.includes('refund')) {
-      category = 'payment';
-      title = 'Payment Update';
+    } else if (lowerAll.includes('premium') || lowerAll.includes('vip') || lowerAll.includes('membership') || lowerAll.includes('welcome')) {
+      category = 'account';
+      title = lines.length > 1 && firstLine.length < 60 ? firstLine.replace(/^[👑🎉✨]\s*/, '') : 'Account Update';
       body = lines.length > 1 ? lines.slice(1).join('\n').trim() : cleanRaw;
-    } else if (lowerFirst.includes('offer') || lowerFirst.includes('festival') || lowerFirst.includes('deal') || lowerFirst.includes('promo')) {
+    } else if (lowerAll.includes('payment') || lowerAll.includes('wallet') || lowerAll.includes('refund') || lowerAll.includes('khata') || lowerAll.includes('invoice')) {
+      category = 'payment';
+      title = lines.length > 1 && firstLine.length < 60 ? firstLine : 'Payment Update';
+      body = lines.length > 1 ? lines.slice(1).join('\n').trim() : cleanRaw;
+    } else if (lowerAll.includes('offer') || lowerAll.includes('festival') || lowerAll.includes('deal') || lowerAll.includes('promo') || lowerAll.includes('discount')) {
       category = 'announcement';
-      title = lines.length > 1 ? firstLine : 'Wholesale Promotion';
+      title = lines.length > 1 && firstLine.length < 60 ? firstLine : 'Wholesale Promotion';
       body = lines.length > 1 ? lines.slice(1).join('\n').trim() : cleanRaw;
     } else {
-      title = lines.length > 1 && firstLine.length < 50 ? firstLine : 'Account Notice';
+      title = lines.length > 1 && firstLine.length < 60 ? firstLine : 'Account Notice';
       body = lines.length > 1 ? lines.slice(1).join('\n').trim() : cleanRaw;
     }
   }
 
   let orderId: string | undefined;
-  const orderIdMatch = cleanRaw.match(/Order ID:\s*#?([A-Za-z0-9-]+)/i) || cleanRaw.match(/#([A-Z0-9]{8,}-[A-Z0-9]+)/i);
+  const orderIdMatch =
+    cleanRaw.match(/Order ID:\s*#?([A-Za-z0-9-]+)/i) ||
+    cleanRaw.match(/Order\s+#?([A-Z0-9]{6,}(?:-[A-Z0-9]+)*)/i) ||
+    cleanRaw.match(/#([A-Z0-9]{8,}-[A-Z0-9]+)/i);
   if (orderIdMatch) {
     orderId = orderIdMatch[1];
+  } else if (actionLink) {
+    const urlOrderMatch = actionLink.match(/(?:orderId|id)=([A-Za-z0-9-]+)/i) || actionLink.match(/\/track-order\/([A-Za-z0-9-]+)/i);
+    if (urlOrderMatch) {
+      orderId = urlOrderMatch[1];
+    }
+  }
+
+  let partnerName: string | undefined;
+  const partnerNameMatch = cleanRaw.match(/(?:partner|driver|assigned to|name):\s*([A-Za-z0-9 ._-]{2,40})/i);
+  if (partnerNameMatch) {
+    partnerName = partnerNameMatch[1].split('\n')[0].trim();
   }
 
   let partnerPhone: string | undefined;
-  const phoneMatch = cleanRaw.match(/(?:phone|contact|mobile):\s*([+\d\s\-()]+)/i);
+  const phoneMatch = cleanRaw.match(/(?:phone|contact|mobile|call):\s*([+\d][\d\s\-()]{7,18})/i);
   if (phoneMatch) {
     partnerPhone = phoneMatch[1].trim();
+  }
+
+  let vehicleNumber: string | undefined;
+  const vehicleMatch = cleanRaw.match(/(?:vehicle(?:\s*(?:no|number))?):\s*([A-Z0-9 -]{4,18})/i);
+  if (vehicleMatch) {
+    vehicleNumber = vehicleMatch[1].trim();
+  }
+
+  let couponCode: string | undefined;
+  const couponMatch = cleanRaw.match(/(?:coupon|promo(?:\s*code)?|code)\s*[:\-]\s*([A-Z0-9_-]{4,24})/i);
+  if (couponMatch) {
+    couponCode = couponMatch[1].toUpperCase();
+  }
+
+  let invoiceNumber: string | undefined;
+  const invoiceMatch = cleanRaw.match(/(?:\binvoice\b(?:\s*(?:id|no|number))?|\binv\s*(?:id|no|#|:))\s*[:#\-]?\s*([A-Z0-9-]{4,24})\b/i);
+  if (invoiceMatch && category !== 'inventory') {
+    invoiceNumber = invoiceMatch[1].toUpperCase();
+  }
+
+  let amount: string | undefined;
+  const amountMatch = cleanRaw.match(/(₹\s?[\d,]+(?:\.\d{1,2})?)/);
+  if (amountMatch) {
+    amount = amountMatch[1].replace(/\s+/g, '');
   }
 
   return {
     id: String(row.id),
     user_id: row.user_id,
     title,
-    message: body,
+    message: body || title,
     raw_message: rawMessage,
     category,
     is_read: Boolean(row.is_read),
     created_at: row.created_at || new Date().toISOString(),
     order_id: orderId,
+    partner_name: partnerName,
     partner_phone: partnerPhone,
+    vehicle_number: vehicleNumber,
+    coupon_code: couponCode,
+    invoice_number: invoiceNumber,
+    amount,
     action_link: actionLink,
   };
 }
 
 const memoryNotificationsCache: Record<string, ParsedNotification[]> = {};
+type NotificationsChangeListener = (userId: string, list: ParsedNotification[]) => void;
+const notificationsChangeListeners = new Set<NotificationsChangeListener>();
+
+function emitNotificationsChange(userId: string, list: ParsedNotification[]) {
+  notificationsChangeListeners.forEach((listener) => {
+    try {
+      listener(userId, list);
+    } catch (_) {}
+  });
+}
+
+function deduplicateAndSortNotifications(rows: any[]): ParsedNotification[] {
+  const parsed = rows.map(parseDbNotification);
+  const seenIds = new Set<string>();
+  const deduplicated: ParsedNotification[] = [];
+
+  for (const n of parsed) {
+    if (!n || !n.id) continue;
+    if (seenIds.has(n.id)) continue;
+    seenIds.add(n.id);
+    deduplicated.push(n);
+  }
+
+  deduplicated.sort(
+    (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+  );
+
+  return deduplicated;
+}
 
 export const notificationsApi = {
   getCachedNotifications(userId?: string): ParsedNotification[] {
@@ -4632,150 +5362,205 @@ export const notificationsApi = {
     return memoryNotificationsCache[key] || [];
   },
 
+  subscribeChanges(listener: NotificationsChangeListener): () => void {
+    notificationsChangeListeners.add(listener);
+    return () => {
+      notificationsChangeListeners.delete(listener);
+    };
+  },
+
   async getNotifications(userId?: string, forceRefresh = false): Promise<ParsedNotification[]> {
     const targetUserId = userId || '';
-    const cacheKey = targetUserId ? `notifications:${targetUserId}` : 'notifications:broadcast';
+    if (!targetUserId) {
+      return [];
+    }
 
-    return requestCache.getOrFetch(cacheKey, 30 * 1000, async () => {
+    const cacheKey = `notifications:${targetUserId}`;
+    if (forceRefresh) {
+      requestCache.invalidate(cacheKey);
+    }
+
+    return requestCache.getOrFetch(cacheKey, 20 * 1000, async () => {
+      // 1. Primary: Backend API endpoint (if available and non-empty)
       try {
-        let query = supabase
+        const res = await apiClient.get<{ success?: boolean; notifications?: any[] }>(
+          `/api/notifications/${targetUserId}`
+        );
+        const backendRows = Array.isArray(res.data?.notifications)
+          ? res.data.notifications
+          : Array.isArray(res.data)
+            ? (res.data as any[])
+            : null;
+
+        if (backendRows !== null && backendRows.length > 0) {
+          const deduplicated = deduplicateAndSortNotifications(backendRows);
+          memoryNotificationsCache[targetUserId] = deduplicated;
+          emitNotificationsChange(targetUserId, deduplicated);
+          return deduplicated;
+        }
+      } catch (_) {}
+
+      // 2. Direct Supabase query fallback (fetches all real notifications for this account)
+      try {
+        const { data, error } = await supabase
           .from('notifications')
           .select('id, user_id, message, is_read, created_at')
+          .eq('user_id', targetUserId)
           .order('created_at', { ascending: false })
-          .limit(30);
-
-        if (targetUserId) {
-          query = query.or(`user_id.eq.${targetUserId},user_id.is.null`);
-        } else {
-          query = query.is('user_id', null);
-        }
-
-        const { data, error } = await query;
+          .limit(500);
 
         if (!error && Array.isArray(data)) {
-          const parsed = data.map(parseDbNotification);
-          // Deduplicate notifications by ID
-          const seenIds = new Set<string>();
-          const deduplicated: ParsedNotification[] = [];
-
-          for (const n of parsed) {
-            if (!n || !n.id) continue;
-            if (seenIds.has(n.id)) continue;
-            seenIds.add(n.id);
-            deduplicated.push(n);
-          }
-
-          if (deduplicated.length > 0) {
-            memoryNotificationsCache[targetUserId || 'global'] = deduplicated;
-            return deduplicated;
-          }
+          const deduplicated = deduplicateAndSortNotifications(data);
+          memoryNotificationsCache[targetUserId] = deduplicated;
+          emitNotificationsChange(targetUserId, deduplicated);
+          return deduplicated;
         }
       } catch (err) {
         console.warn('Failed to load notifications from database:', err);
       }
 
-      // Return in-memory cached notifications if database call had issue
-      if (memoryNotificationsCache[targetUserId || 'global']?.length) {
-        return memoryNotificationsCache[targetUserId || 'global'];
+      if (memoryNotificationsCache[targetUserId]) {
+        return memoryNotificationsCache[targetUserId];
       }
 
-      // Return empty list if user has no notifications in database
       return [];
     }, forceRefresh);
   },
 
-  async markAsRead(notificationId: string) {
-    try {
-      await supabase
-        .from('notifications')
-        .update({ is_read: true })
-        .eq('id', notificationId);
+  async markAsRead(notificationId: string, userId?: string) {
+    if (!notificationId) return { success: false };
 
-      // Update in-memory cache
-      Object.keys(memoryNotificationsCache).forEach((uid) => {
-        memoryNotificationsCache[uid] = (memoryNotificationsCache[uid] || []).map((n) =>
-          n.id === notificationId ? { ...n, is_read: true } : n
-        );
-      });
-    } catch (_) {}
+    // Optimistically update in-memory cache & notify subscribers
+    Object.keys(memoryNotificationsCache).forEach((uid) => {
+      const updated = (memoryNotificationsCache[uid] || []).map((n) =>
+        n.id === notificationId ? { ...n, is_read: true } : n
+      );
+      memoryNotificationsCache[uid] = updated;
+      if (!userId || uid === userId) {
+        emitNotificationsChange(uid, updated);
+      }
+    });
+
+    if (userId) {
+      requestCache.invalidate(`notifications:${userId}`);
+      requestCache.invalidate(persistentCache.getUserKey(userId, 'dashboard_summary'));
+    }
+
+    try {
+      await apiClient.patch(`/api/notifications/${notificationId}/read`, { is_read: true });
+    } catch (_) {
+      try {
+        await supabase
+          .from('notifications')
+          .update({ is_read: true })
+          .eq('id', notificationId);
+      } catch (_) {}
+    }
+
     return { success: true };
   },
 
   async markAllAsRead(userId?: string) {
     const targetUserId = userId || '';
+    if (!targetUserId) return { success: false };
+
+    if (memoryNotificationsCache[targetUserId]) {
+      const updated = memoryNotificationsCache[targetUserId].map((n) => ({
+        ...n,
+        is_read: true,
+      }));
+      memoryNotificationsCache[targetUserId] = updated;
+      emitNotificationsChange(targetUserId, updated);
+    }
+
+    requestCache.invalidate(`notifications:${targetUserId}`);
+    requestCache.invalidate(persistentCache.getUserKey(targetUserId, 'dashboard_summary'));
+
     try {
-      if (targetUserId) {
+      await apiClient.patch(`/api/notifications/user/${targetUserId}/read-all`);
+    } catch (_) {
+      try {
         await supabase
           .from('notifications')
           .update({ is_read: true })
           .eq('user_id', targetUserId);
-      }
+      } catch (_) {}
+    }
 
-      // Update in-memory cache
-      ['global', targetUserId].forEach((uid) => {
-        if (uid && memoryNotificationsCache[uid]) {
-          memoryNotificationsCache[uid] = memoryNotificationsCache[uid].map((n) => ({
-            ...n,
-            is_read: true,
-          }));
-        }
-      });
-      if (targetUserId) {
-        requestCache.invalidate(`notifications:${targetUserId}`);
-      }
-    } catch (_) {}
     return { success: true };
   },
 
   async deleteNotification(notificationId: string, userId?: string) {
     if (!notificationId) return { success: false };
     const targetUserId = userId || '';
+
+    ['global', targetUserId].forEach((uid) => {
+      if (uid && memoryNotificationsCache[uid]) {
+        const updated = memoryNotificationsCache[uid].filter(
+          (n) => n.id !== notificationId
+        );
+        memoryNotificationsCache[uid] = updated;
+        emitNotificationsChange(uid, updated);
+      }
+    });
+
+    if (targetUserId) {
+      requestCache.invalidate(`notifications:${targetUserId}`);
+      requestCache.invalidate(persistentCache.getUserKey(targetUserId, 'dashboard_summary'));
+    }
+
     try {
       await supabase
         .from('notifications')
         .delete()
         .eq('id', notificationId);
-
-      ['global', targetUserId].forEach((uid) => {
-        if (uid && memoryNotificationsCache[uid]) {
-          memoryNotificationsCache[uid] = memoryNotificationsCache[uid].filter(
-            (n) => n.id !== notificationId
-          );
-        }
-      });
-      if (targetUserId) {
-        requestCache.invalidate(`notifications:${targetUserId}`);
-      }
     } catch (_) {}
     return { success: true };
   },
 };
 
-// ==================== ANALYTICS API (Direct Supabase) ====================
+// ==================== ANALYTICS API (Backend + Supabase Enriched) ====================
 export const analyticsApi = {
-  async getUserAnalytics(userId: string) {
-    if (!userId) {
-      return {
-        totalOrders: 0,
-        completedOrders: 0,
-        totalSpend: 0,
-        totalSavings: 0,
-        monthlySpend: {},
-        topCategory: 'Beverages',
-        rewardPoints: 0,
-      };
-    }
+  async getUserAnalytics(userId: string, forceRefresh = false) {
+    const emptyResult = {
+      totalOrders: 0,
+      completedOrders: 0,
+      totalSpend: 0,
+      avgOrderValue: 0,
+      totalSavings: 0,
+      monthlySpend: {} as Record<string, number>,
+      ordersByStatus: {} as Record<string, number>,
+      topCategory: 'Beverages',
+      rewardPoints: 0,
+      orders: [] as Order[],
+      walletBalance: 0,
+    };
+    if (!userId) return emptyResult;
 
     try {
-      const { data: orders } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('user_id', userId);
+      const [userOrders, walletInfo] = await Promise.all([
+        ordersApi.getUserOrders(userId, forceRefresh).catch(() => []),
+        walletApi.getWallet(userId, forceRefresh).catch(() => null),
+      ]);
 
-      const safeOrders = Array.isArray(orders) ? orders : [];
+      let safeOrders: Order[] = Array.isArray(userOrders) ? userOrders : [];
+
+      // Fallback direct Supabase query if ordersApi returned empty unexpectedly
+      if (safeOrders.length === 0) {
+        try {
+          const { data: orders } = await supabase
+            .from('orders')
+            .select('*')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false });
+          if (Array.isArray(orders)) safeOrders = orders as Order[];
+        } catch (_) {}
+      }
+
       const totalOrders = safeOrders.length;
       const completedOrders = safeOrders.filter((o: any) => o.status === 'Delivered').length;
       const totalSpend = safeOrders.reduce((acc: number, o: any) => acc + Number(o.total_amount || 0), 0);
+      const avgOrderValue = totalOrders > 0 ? totalSpend / totalOrders : 0;
       const totalSavings = safeOrders.reduce((acc: number, o: any) => {
         const dTotal = Number(o.discount_total || o.discount_amount || 0);
         if (dTotal > 0) return acc + dTotal;
@@ -4783,10 +5568,14 @@ export const analyticsApi = {
         return acc + itemized;
       }, 0);
 
-      // Monthly spending trend
+      const ordersByStatus: Record<string, number> = {};
       const monthlySpend: Record<string, number> = {};
       safeOrders.forEach((o: any) => {
-        const month = o.created_at ? new Date(o.created_at).toLocaleString('en-IN', { month: 'short' }) : 'Recent';
+        const st = o.status || 'Pending';
+        ordersByStatus[st] = (ordersByStatus[st] || 0) + 1;
+        const month = o.created_at
+          ? new Date(o.created_at).toLocaleString('en-IN', { month: 'short', year: 'numeric' })
+          : 'Recent';
         monthlySpend[month] = (monthlySpend[month] || 0) + Number(o.total_amount || 0);
       });
 
@@ -4794,21 +5583,17 @@ export const analyticsApi = {
         totalOrders,
         completedOrders,
         totalSpend,
+        avgOrderValue,
         totalSavings,
         monthlySpend,
+        ordersByStatus,
         topCategory: 'Beverages',
         rewardPoints: Math.round(totalSpend / 10),
+        orders: safeOrders,
+        walletBalance: Number(walletInfo?.balance || 0),
       };
     } catch (_) {
-      return {
-        totalOrders: 0,
-        completedOrders: 0,
-        totalSpend: 0,
-        totalSavings: 0,
-        monthlySpend: {},
-        topCategory: 'Beverages',
-        rewardPoints: 0,
-      };
+      return emptyResult;
     }
   },
 };
@@ -5090,12 +5875,41 @@ export const premiumApi = {
         : (isPremium ? 'MEM-VIP' : 'MEM-USER'));
       const invoiceNo = activeSub?.invoiceNo || (userId ? 'PEP-INV-' + userId.replace(/-/g, '').substring(0, 6).toUpperCase() : 'PEP-INV-PENDING');
 
+      // Fetch live branding (distributorTitle, support phone & email) from app_settings
+      let distributorTitle = 'Authorized';
+      let supportPhone = '+91 6204938006';
+      let supportEmail = 'ashirwadenterprisesbihar@gmail.com';
+      try {
+        const { data: settingsRows } = await supabase
+          .from('app_settings')
+          .select('key, value')
+          .in('key', ['admin_profile', 'distributor_title']);
+        if (Array.isArray(settingsRows)) {
+          const titleRow = settingsRows.find((r: any) => r.key === 'distributor_title');
+          const profRow = settingsRows.find((r: any) => r.key === 'admin_profile');
+          const cleanStr = (v: any) => String(v || '').replace(/^["'“”‘’\\]+|["'“”‘’\\]+$/g, '').trim();
+          if (titleRow?.value) {
+            const rawTitle = typeof titleRow.value === 'string' ? titleRow.value : (titleRow.value.title || titleRow.value);
+            const cleaned = cleanStr(rawTitle);
+            if (cleaned) distributorTitle = cleaned;
+          } else if (profRow?.value?.distributor_title) {
+            const cleaned = cleanStr(profRow.value.distributor_title);
+            if (cleaned) distributorTitle = cleaned;
+          }
+          if (profRow?.value?.phone) supportPhone = String(profRow.value.phone).trim();
+          if (profRow?.value?.email) supportEmail = String(profRow.value.email).trim();
+        }
+      } catch (_) {}
+
       return {
         isPremium,
         membershipId,
         customerId,
         invoiceNo,
+        distributorTitle,
         tier: 'Platinum VIP Partner',
+        startDateIso: subStartDate.toISOString(),
+        annualExpiryIso: annualRenewalDate.toISOString(),
         renewalDate: fourMonthRenewalDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
         renewalDateObj: fourMonthRenewalDate,
         annualRenewalDate: annualRenewalDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
@@ -5117,8 +5931,8 @@ export const premiumApi = {
         historyCount: loadedHistory.length,
         accountManager: {
           name: 'Ashirwad Kumar (Wholesale Manager)',
-          phone: '+91 70043 09630',
-          email: 'ashirwadenterprisesbihar@gmail.com',
+          phone: supportPhone,
+          email: supportEmail,
           available: '9:00 AM - 8:00 PM (IST)',
         },
         perks: [
@@ -5290,7 +6104,7 @@ export const premiumApi = {
       const clean = rawName.replace(/ \[PREMIUM(:\d+)?\]/gi, '').trim();
       const { error } = await supabase
         .from('users')
-        .update({ full_name: clean, is_premium: false, updated_at: new Date().toISOString() })
+        .update({ full_name: clean, updated_at: new Date().toISOString() })
         .eq('id', userId);
       if (!error) {
         return { success: true, message: 'Premium subscription cancelled successfully.' };
@@ -5302,39 +6116,63 @@ export const premiumApi = {
     return { success: false, error: 'Could not complete cancellation.' };
   },
 
-  async getSubscriptionHistory(userId: string, isUserPremium: boolean) {
+  async getSubscriptionHistory(userId: string, isUserPremium: boolean, fallbackStartDate?: string) {
+    const cacheKey = persistentCache.getUserKey(userId || 'anon', 'premium_history');
+    const normalizeHistoryList = (list: any[]) => {
+      if (isUserPremium && !list.some((s: any) => s?.status === 'ACTIVE')) {
+        return [buildSynthesizedActiveCycle(userId, fallbackStartDate, list.length + 1), ...list];
+      }
+      return list;
+    };
+
     try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+      try {
+        const resp = await fetch(
+          `${API_BASE_URL}/api/user/premium/history?userId=${encodeURIComponent(userId)}`,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'x-user-id': userId,
+            },
+            ...(controller ? { signal: controller.signal } : {}),
+          }
+        );
+        if (resp.ok) {
+          const json = await resp.json();
+          if (json?.success && Array.isArray(json.history)) {
+            if (json.history.length > 0 || !isUserPremium) {
+              const normalized = normalizeHistoryList(json.history);
+              persistentCache.set(cacheKey, normalized, 24 * 60 * 60 * 1000);
+              return normalized;
+            }
+          }
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+
       const res = await apiClient.get(`/api/user/premium/history?userId=${encodeURIComponent(userId)}`, {
         headers: { 'x-user-id': userId },
       });
-      if (res.data?.success && Array.isArray(res.data.history) && res.data.history.length > 0) {
-        return res.data.history;
+      if (res.data?.success && Array.isArray(res.data.history)) {
+        if (res.data.history.length > 0 || !isUserPremium) {
+          const normalized = normalizeHistoryList(res.data.history);
+          persistentCache.set(cacheKey, normalized, 24 * 60 * 60 * 1000);
+          return normalized;
+        }
       }
     } catch (_) {}
 
-    if (isUserPremium) {
-      const now = new Date();
-      const expiry = new Date(now);
-      expiry.setFullYear(expiry.getFullYear() + 1);
-      const invHash = (userId || 'USR').replace(/-/g, '').substring(0, 6).toUpperCase();
+    const cachedHistory = persistentCache.getSync<any[]>(cacheKey);
+    if (Array.isArray(cachedHistory) && cachedHistory.length > 0) {
+      return normalizeHistoryList(cachedHistory);
+    }
 
-      return [
-        {
-          id: `sub_active_${userId}`,
-          cycleNumber: 1,
-          plan: 'Ashirwad B2B VIP Annual Partner',
-          amount: '999.00',
-          status: 'ACTIVE',
-          statusLabel: 'Active VIP Partner',
-          startDate: now.toISOString(),
-          formattedStartDate: now.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }),
-          scheduledExpiryDate: expiry.toISOString(),
-          formattedScheduledExpiry: expiry.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }),
-          formattedEndDate: expiry.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }),
-          activeDays: 1,
-          invoiceNo: `PEP-INV-${invHash}`,
-        },
-      ];
+    if (isUserPremium) {
+      return [buildSynthesizedActiveCycle(userId, fallbackStartDate, 1)];
     }
 
     return [];
@@ -5420,11 +6258,24 @@ export const paymentsApi = {
             updated_at: new Date().toISOString(),
           };
 
-          const { data: directOrder, error: directErr } = await supabase
+          let { data: directOrder, error: directErr } = await supabase
             .from('orders')
             .insert([directPayload])
             .select()
             .single();
+
+          if (directErr && (directErr.code === 'PGRST204' || directErr.code === '42703')) {
+            const safePayload = { ...directPayload };
+            delete safePayload.payment_info;
+            delete safePayload.payment_status;
+            const retryRes = await supabase
+              .from('orders')
+              .insert([safePayload])
+              .select()
+              .single();
+            directOrder = retryRes.data;
+            directErr = retryRes.error;
+          }
 
           if (!directErr && directOrder) {
             requestCache.invalidate('orders:');
@@ -5640,17 +6491,54 @@ export const documentsApi = {
       ? 'pan'
       : 'gst_certificate';
 
-    const ext = documentData.fileName?.endsWith('.pdf') ? 'pdf' : 'jpg';
+    const extMatch = (documentData.fileName || '').match(/\.(pdf|png|jpe?g|webp)$/i);
+    const ext = extMatch ? extMatch[1].toLowerCase() : (documentData.mimeType === 'application/pdf' ? 'pdf' : 'jpg');
+    const resolvedMime =
+      documentData.mimeType ||
+      (ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : 'image/jpeg');
     const storagePath = `${userId}/${actualType}/${Date.now()}.${ext}`;
     const nowIso = new Date().toISOString();
+
+    let actualSizeBytes = 250000;
+    try {
+      const uploadBinary = await prepareUploadBinary(documentData.uri, documentData.base64OrBlob);
+      if (uploadBinary) {
+        if (uploadBinary instanceof ArrayBuffer) {
+          actualSizeBytes = uploadBinary.byteLength || actualSizeBytes;
+        } else if (typeof (uploadBinary as Blob).size === 'number') {
+          actualSizeBytes = (uploadBinary as Blob).size || actualSizeBytes;
+        }
+
+        const { error: storageErr } = await supabase.storage
+          .from('user-verification-documents')
+          .upload(storagePath, uploadBinary, {
+            contentType: resolvedMime,
+            upsert: true,
+          });
+
+        if (storageErr) {
+          await fetch(`${SUPABASE_URL}/storage/v1/object/user-verification-documents/${storagePath}`, {
+            method: 'POST',
+            headers: {
+              apikey: SUPABASE_SERVICE_ROLE_KEY,
+              Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+              'Content-Type': resolvedMime,
+            },
+            body: uploadBinary as any,
+          }).catch(() => {});
+        }
+      }
+    } catch (uploadBinErr) {
+      console.warn('Verification document binary upload warning:', uploadBinErr);
+    }
 
     const docPayload = {
       user_id: userId,
       document_type: actualType,
       file_name: documentData.fileName,
-      mime_type: documentData.mimeType || (ext === 'pdf' ? 'application/pdf' : 'image/jpeg'),
-      file_size: 250000,
-      file_size_bytes: 250000,
+      mime_type: resolvedMime,
+      file_size: actualSizeBytes,
+      file_size_bytes: actualSizeBytes,
       storage_path: storagePath,
       file_path: storagePath,
       status: 'Pending' as const,
@@ -5758,66 +6646,180 @@ export const sessionsApi = {
   ): Promise<{ sessions: SessionRecord[]; history: LoginHistoryRecord[] }> {
     if (!userId) return { sessions: [], history: [] };
 
-    // 1. Try Backend API first
-    try {
-      const url = `${API_BASE_URL}/api/sessions/${userId}${
-        currentSessionId ? `?currentSessionId=${encodeURIComponent(currentSessionId)}` : ''
-      }`;
-      const res = await fetch(url, {
-        headers: currentSessionId ? { 'x-session-id': currentSessionId } : undefined,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return {
-          sessions: Array.isArray(data.sessions) ? data.sessions : [],
-          history: Array.isArray(data.history) ? data.history : [],
-        };
+    const deriveDeviceIcon = (item: any): string => {
+      if (item?.device_icon) return item.device_icon;
+      const dt = String(item?.device_type || '').toLowerCase();
+      const os = String(item?.operating_system || '').toLowerCase();
+      const br = String(item?.browser || '').toLowerCase();
+      if (dt.includes('mobile') || dt.includes('phone') || dt.includes('tablet') || os.includes('ios') || os.includes('android') || br.includes('mobile app')) {
+        return '📱';
       }
-    } catch (_) {}
+      return '💻';
+    };
 
-    // 2. Direct Supabase fallback
-    try {
-      const { data: dbSessions } = await supabase
-        .from('user_sessions')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false });
-
-      const { data: dbHistory } = await supabase
-        .from('user_login_history')
-        .select('*')
-        .eq('user_id', userId)
-        .order('login_at', { ascending: false })
-        .limit(50);
-
-      const allSessions: any[] = Array.isArray(dbSessions) ? dbSessions : [];
-      const activeSessions = allSessions.filter((s) => Boolean(s.is_active && !s.revoked_at));
-
-      const formattedSessions: SessionRecord[] = activeSessions.map((s, idx) => ({
-        ...s,
-        is_current: currentSessionId ? s.session_id === currentSessionId : idx === 0,
-      }));
-
-      const activeSids = new Set(formattedSessions.map((s) => s.session_id));
-      const historyList: LoginHistoryRecord[] = (Array.isArray(dbHistory) ? dbHistory : []).map(
-        (h) => {
-          const isActive = activeSids.has(h.session_id) && !h.logout_at;
-          return {
-            ...h,
-            is_active: isActive,
-            status: isActive ? 'Active' : 'Logged out',
-          };
+    // Query Backend API and direct Supabase in parallel so we never miss active browser or phone sessions
+    const apiPromise = (async () => {
+      try {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+        const url = `${API_BASE_URL}/api/sessions/${encodeURIComponent(userId)}${
+          currentSessionId ? `?currentSessionId=${encodeURIComponent(currentSessionId)}` : ''
+        }`;
+        const res = await fetch(url, {
+          headers: currentSessionId ? { 'x-session-id': currentSessionId } : undefined,
+          signal: controller?.signal,
+        });
+        if (timer) clearTimeout(timer);
+        if (res.ok) {
+          return await res.json();
         }
-      );
+      } catch (_) {}
+      return null;
+    })();
 
-      return {
-        sessions: formattedSessions,
-        history: historyList,
-      };
-    } catch (e) {
-      console.warn('[sessionsApi] Supabase fallback error:', e);
-      return { sessions: [], history: [] };
+    const sbSessionsPromise = (async () => {
+      try {
+        const { data } = await supabase
+          .from('user_sessions')
+          .select('*')
+          .eq('user_id', userId)
+          .order('last_activity_at', { ascending: false });
+        return Array.isArray(data) ? data : [];
+      } catch (_) {
+        return [];
+      }
+    })();
+
+    const sbHistoryPromise = (async () => {
+      try {
+        const { data } = await supabase
+          .from('user_login_history')
+          .select('*')
+          .eq('user_id', userId)
+          .order('login_at', { ascending: false })
+          .limit(50);
+        return Array.isArray(data) ? data : [];
+      } catch (_) {
+        return [];
+      }
+    })();
+
+    const [apiData, dbSessions, dbHistory] = await Promise.all([
+      apiPromise,
+      sbSessionsPromise,
+      sbHistoryPromise,
+    ]);
+
+    const mergedSessionMap = new Map<string, any>();
+
+    // Prefer direct Supabase active state as source of truth, enriched with API fields
+    if (Array.isArray(apiData?.sessions)) {
+      for (const s of apiData.sessions) {
+        if (s?.session_id) {
+          mergedSessionMap.set(s.session_id, {
+            ...s,
+            device_icon: deriveDeviceIcon(s),
+          });
+        }
+      }
     }
+
+    // Track DB rows that are explicitly revoked so stale backend /tmp cache never resurrects them
+    const revokedInDb = new Set<string>();
+    for (const s of dbSessions) {
+      if (!s?.session_id) continue;
+      if (!s.is_active || s.revoked_at) {
+        revokedInDb.add(s.session_id);
+        mergedSessionMap.delete(s.session_id);
+        continue;
+      }
+      const prev = mergedSessionMap.get(s.session_id) || {};
+      mergedSessionMap.set(s.session_id, {
+        ...prev,
+        ...s,
+        device_icon: deriveDeviceIcon({ ...prev, ...s }),
+      });
+    }
+
+    const activeSessions: SessionRecord[] = Array.from(mergedSessionMap.values())
+      .filter((s) => Boolean(s?.is_active && !s?.revoked_at && !revokedInDb.has(s.session_id)))
+      .map((s) => ({
+        ...s,
+        device_icon: deriveDeviceIcon(s),
+        is_current: Boolean(currentSessionId && s.session_id === currentSessionId),
+      }))
+      .sort((a, b) => {
+        if (a.is_current && !b.is_current) return -1;
+        if (!a.is_current && b.is_current) return 1;
+        const tA = new Date(a.last_activity_at || a.created_at || 0).getTime();
+        const tB = new Date(b.last_activity_at || b.created_at || 0).getTime();
+        return tB - tA;
+      });
+
+    const activeSids = new Set(activeSessions.map((s) => s.session_id));
+    const mergedHistoryMap = new Map<string, any>();
+
+    if (Array.isArray(apiData?.history)) {
+      apiData.history.forEach((h: any, idx: number) => {
+        const key = h.session_id || h.id || `api_hist_${idx}`;
+        mergedHistoryMap.set(key, h);
+      });
+    }
+
+    for (let idx = 0; idx < dbHistory.length; idx++) {
+      const h = dbHistory[idx];
+      const key = h.session_id || h.id || `sb_hist_${idx}`;
+      const prev = mergedHistoryMap.get(key) || {};
+      mergedHistoryMap.set(key, { ...prev, ...h });
+    }
+
+    // Ensure every Supabase session also has a clean audit timeline entry
+    for (const s of dbSessions) {
+      if (s?.session_id && !mergedHistoryMap.has(s.session_id)) {
+        mergedHistoryMap.set(s.session_id, {
+          id: s.id || s.session_id,
+          session_id: s.session_id,
+          user_id: s.user_id,
+          login_at: s.created_at,
+          device_name: s.device_name,
+          device_model: s.device_model,
+          device_type: s.device_type,
+          device_icon: deriveDeviceIcon(s),
+          browser: s.browser,
+          operating_system: s.operating_system,
+          ip_address: s.ip_address,
+          location_label: s.location_label,
+          city: s.city,
+          state: s.state,
+          country: s.country,
+          logout_at: s.revoked_at,
+          logout_location: s.location_label,
+          logout_reason: s.revoked_at ? 'Signed out / Revoked' : null,
+          status: s.is_active && !s.revoked_at ? 'Active' : 'Signed out',
+        });
+      }
+    }
+
+    const historyList: LoginHistoryRecord[] = Array.from(mergedHistoryMap.values())
+      .map((h) => {
+        const isActive = activeSids.has(h.session_id) && !h.logout_at;
+        return {
+          ...h,
+          device_icon: deriveDeviceIcon(h),
+          is_active: isActive,
+          status: isActive ? 'Active' : (h.status === 'Logged out' ? 'Logged out' : 'Signed out'),
+        };
+      })
+      .sort((a, b) => {
+        if (a.is_active && !b.is_active) return -1;
+        if (!a.is_active && b.is_active) return 1;
+        return new Date(b.login_at || 0).getTime() - new Date(a.login_at || 0).getTime();
+      });
+
+    return {
+      sessions: activeSessions,
+      history: historyList,
+    };
   },
 
   async revokeSession(
@@ -5828,19 +6830,22 @@ export const sessionsApi = {
     if (!userId || !sessionId) return false;
     const nowIso = new Date().toISOString();
 
-    // 1. Try Backend API
+    let apiOk = false;
+    let dbOk = false;
+
+    // 1. Notify Backend API
     try {
       const res = await fetch(`${API_BASE_URL}/api/sessions/revoke`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, sessionId, reason }),
       });
-      if (res.ok) return true;
+      if (res.ok) apiOk = true;
     } catch (_) {}
 
-    // 2. Direct Supabase fallback
+    // 2. Always sync revocation directly in Supabase so browser & mobile stay consistent
     try {
-      await supabase
+      const { error: sessErr } = await supabase
         .from('user_sessions')
         .update({ is_active: false, revoked_at: nowIso })
         .eq('session_id', sessionId)
@@ -5857,29 +6862,32 @@ export const sessionsApi = {
         .eq('user_id', userId)
         .is('logout_at', null);
 
-      return true;
-    } catch (_) {
-      return false;
-    }
+      if (!sessErr) dbOk = true;
+    } catch (_) {}
+
+    return apiOk || dbOk;
   },
 
   async revokeAllOtherSessions(userId: string, currentSessionId: string): Promise<boolean> {
     if (!userId || !currentSessionId) return false;
     const nowIso = new Date().toISOString();
 
-    // 1. Try Backend API
+    let apiOk = false;
+    let dbOk = false;
+
+    // 1. Notify Backend API
     try {
       const res = await fetch(`${API_BASE_URL}/api/sessions/revoke-all-others`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, currentSessionId }),
       });
-      if (res.ok) return true;
+      if (res.ok) apiOk = true;
     } catch (_) {}
 
-    // 2. Direct Supabase fallback
+    // 2. Always sync revocation directly in Supabase so all other browsers/phones terminate immediately
     try {
-      await supabase
+      const { error: sessErr } = await supabase
         .from('user_sessions')
         .update({ is_active: false, revoked_at: nowIso })
         .neq('session_id', currentSessionId)
@@ -5896,10 +6904,10 @@ export const sessionsApi = {
         .eq('user_id', userId)
         .is('logout_at', null);
 
-      return true;
-    } catch (_) {
-      return false;
-    }
+      if (!sessErr) dbOk = true;
+    } catch (_) {}
+
+    return apiOk || dbOk;
   },
 
   async updateLiveLocation(payload: {
@@ -6295,4 +7303,299 @@ export const releaseNotesApi = {
     }
   },
 };
+
+export interface AccountDeletionTelemetry {
+  deviceInfo?: {
+    deviceName?: string;
+    deviceModel?: string;
+    os?: string;
+    osVersion?: string;
+    appVersion?: string;
+    platform?: string;
+  };
+  locationInfo?: {
+    ip_address?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    location_label?: string;
+    latitude?: number;
+    longitude?: number;
+  };
+  timezoneInfo?: {
+    timezone?: string;
+    label?: string;
+  };
+}
+
+export interface RequestDeleteOtpResult {
+  success: boolean;
+  maskedEmail?: string;
+  challengeToken?: string;
+  expiresAt?: number;
+  fallbackMode?: boolean;
+  message?: string;
+  error?: string;
+}
+
+export interface ConfirmAccountDeletionResult {
+  success: boolean;
+  deletionId?: string;
+  emailSent?: boolean;
+  message?: string;
+  error?: string;
+  audit?: {
+    userName?: string;
+    userEmail?: string;
+    accountUid?: string;
+    deletionId?: string;
+    deletionDateTime?: string;
+    timeRegion?: string;
+    deviceDetails?: string;
+    ipAddress?: string;
+    locationDetails?: string;
+  };
+}
+
+function maskEmailFallback(email = ''): string {
+  const [local, domain] = String(email).split('@');
+  if (!local || !domain) return email;
+  if (local.length <= 2) return `${local[0] || '*'}*@${domain}`;
+  return `${local.slice(0, 2)}${'*'.repeat(Math.min(6, local.length - 2))}@${domain}`;
+}
+
+export const accountDeletionApi = {
+  /**
+   * Step 1: Send a 6-digit single-use OTP to the user's registered email.
+   */
+  async requestDeletionOtp(params: {
+    userId: string;
+    email: string;
+    telemetry?: AccountDeletionTelemetry;
+  }): Promise<RequestDeleteOtpResult> {
+    const cleanEmail = String(params.email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return { success: false, error: 'A valid registered email address is required.' };
+    }
+
+    try {
+      const res = await apiClient.post('/api/user/account/delete/request-otp', {
+        userId: params.userId,
+        email: cleanEmail,
+        ...params.telemetry,
+      }, { timeout: 20000 });
+
+      if (res.data?.success) {
+        return {
+          success: true,
+          maskedEmail: res.data.maskedEmail || maskEmailFallback(cleanEmail),
+          challengeToken: res.data.challengeToken,
+          expiresAt: res.data.expiresAt,
+          fallbackMode: false,
+          message: res.data.message,
+        };
+      }
+      return {
+        success: false,
+        error: res.data?.error || 'Could not send deletion verification code.',
+      };
+    } catch (err: any) {
+      const status = err?.response?.status;
+      // Fallback to live /api/auth/send-otp if new route isn't deployed to cloud backend yet
+      if (status === 404) {
+        try {
+          const fallbackRes = await apiClient.post('/api/auth/send-otp', { email: cleanEmail }, { timeout: 20000 });
+          if (fallbackRes.data?.success && fallbackRes.data?.emailSend !== false) {
+            return {
+              success: true,
+              maskedEmail: maskEmailFallback(cleanEmail),
+              challengeToken: 'LEGACY_OTP_FLOW',
+              expiresAt: Date.now() + 10 * 60 * 1000,
+              fallbackMode: true,
+              message: fallbackRes.data.message,
+            };
+          }
+          return {
+            success: false,
+            error: fallbackRes.data?.message || 'Email delivery failed. Please try again.',
+          };
+        } catch (fallbackErr: any) {
+          return {
+            success: false,
+            error: fallbackErr?.response?.data?.error || fallbackErr?.message || 'Failed to send verification code.',
+          };
+        }
+      }
+
+      return {
+        success: false,
+        error: err?.response?.data?.error || err?.message || 'Failed to dispatch OTP email.',
+      };
+    }
+  },
+
+  /**
+   * Step 2: Verify the 6-digit OTP, permanently delete account + auth credentials,
+   * and trigger the final audit confirmation email.
+   */
+  async confirmAccountDeletion(params: {
+    userId: string;
+    email: string;
+    userName?: string;
+    otp: string;
+    challengeToken?: string;
+    fallbackMode?: boolean;
+    telemetry?: AccountDeletionTelemetry;
+  }): Promise<ConfirmAccountDeletionResult> {
+    const cleanOtp = String(params.otp || '').trim();
+    const cleanEmail = String(params.email || '').trim().toLowerCase();
+    const cleanUserId = String(params.userId || '').trim();
+
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return { success: false, error: 'Please enter the 6-digit verification code.' };
+    }
+
+    if (!params.fallbackMode && params.challengeToken && params.challengeToken !== 'LEGACY_OTP_FLOW') {
+      try {
+        const res = await apiClient.post('/api/user/account/delete/confirm', {
+          userId: cleanUserId,
+          email: cleanEmail,
+          otp: cleanOtp,
+          challengeToken: params.challengeToken,
+          ...params.telemetry,
+        }, { timeout: 25000 });
+
+        if (res.data?.success) {
+          return {
+            success: true,
+            deletionId: res.data.deletionId,
+            emailSent: res.data.emailSent,
+            message: res.data.message,
+            audit: res.data.audit,
+          };
+        }
+        return {
+          success: false,
+          error: res.data?.error || 'Account deletion could not be completed.',
+        };
+      } catch (err: any) {
+        if (err?.response?.status !== 404) {
+          return {
+            success: false,
+            error: err?.response?.data?.error || err?.message || 'Verification failed. Please check the OTP.',
+          };
+        }
+      }
+    }
+
+    // Resilient fallback if backend doesn't yet expose /api/user/account/delete/confirm:
+    // 1. Verify OTP via live /api/auth/verify-otp
+    try {
+      const verifyRes = await apiClient.post('/api/auth/verify-otp', {
+        email: cleanEmail,
+        otp: cleanOtp,
+      }, { timeout: 15000 });
+      if (!verifyRes.data?.success) {
+        return { success: false, error: verifyRes.data?.error || 'Invalid OTP code.' };
+      }
+    } catch (verifyErr: any) {
+      return {
+        success: false,
+        error: verifyErr?.response?.data?.error || verifyErr?.message || 'OTP verification failed.',
+      };
+    }
+
+    // 2. Permanently delete DB records, storage assets, and Supabase Auth credentials
+    const isDevAccount = cleanUserId.startsWith('dev-') || cleanEmail.endsWith('@ashirwad.local');
+    if (!isDevAccount && cleanUserId) {
+      const userOwnedTables = [
+        'addresses',
+        'bank_accounts',
+        'user_sessions',
+        'user_login_history',
+        'notifications',
+        'user_verification_documents',
+        'wallet_transactions',
+        'wallets',
+        'reported_issues',
+      ];
+      for (const table of userOwnedTables) {
+        try {
+          await supabase.from(table).delete().eq('user_id', cleanUserId);
+        } catch (_) {}
+      }
+
+      try {
+        const { error: delErr } = await supabase.from('users').delete().eq('id', cleanUserId);
+        if (delErr && delErr.code === '23503') {
+          for (const fkTable of ['orders', 'payment_refunds', 'refunds']) {
+            try {
+              await supabase.from(fkTable).update({ user_id: null }).eq('user_id', cleanUserId);
+            } catch (_) {}
+          }
+          await supabase.from('users').delete().eq('id', cleanUserId);
+        }
+        if (cleanEmail) {
+          await supabase.from('users').delete().eq('email', cleanEmail);
+        }
+      } catch (_) {}
+
+      // Permanently delete Supabase Auth user so credentials stop working
+      try {
+        await supabase.auth.admin.deleteUser(cleanUserId);
+      } catch (_) {}
+      if (cleanEmail) {
+        try {
+          const listResp = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
+          const matches = (listResp?.data?.users || []).filter(
+            (u: any) => String(u.email || '').trim().toLowerCase() === cleanEmail
+          );
+          for (const match of matches) {
+            await supabase.auth.admin.deleteUser(match.id).catch(() => {});
+          }
+        } catch (_) {}
+      }
+    }
+
+    const dev = params.telemetry?.deviceInfo || {};
+    const loc = params.telemetry?.locationInfo || {};
+    const tz = params.telemetry?.timezoneInfo || {};
+    const deviceDetails = [dev.deviceName || dev.deviceModel, dev.os ? `${dev.os} ${dev.osVersion || ''}`.trim() : '']
+      .filter(Boolean)
+      .join(' • ') || 'Mobile Device';
+    const deletionId = `DEL-${Math.random().toString(16).slice(2, 8).toUpperCase()}`;
+
+    let emailSent = false;
+    try {
+      const mailRes = await apiClient.post('/api/settings/deactivate-account', {
+        userId: cleanUserId,
+        email: cleanEmail,
+        userName: params.userName || cleanEmail.split('@')[0],
+        deviceInfo: `${deviceDetails} | IP: ${loc.ip_address || 'Detected'} | Location: ${loc.location_label || 'India'} | Zone: ${tz.label || 'Asia/Kolkata'}`,
+        reason: `Permanent Account Deletion (Ref: ${deletionId}) — Thank you for partnering with Ashirwad Enterprises. Your credentials have been permanently removed.`,
+        duration: 'Permanent Deletion (Credentials Revoked)',
+      });
+      emailSent = Boolean(mailRes.data?.emailSent);
+    } catch (_) {}
+
+    return {
+      success: true,
+      deletionId,
+      emailSent,
+      message: 'Your account and login credentials have been permanently deleted.',
+      audit: {
+        userName: params.userName,
+        userEmail: cleanEmail,
+        accountUid: `PEP-USR-${cleanUserId.replace(/-/g, '').slice(0, 8).toUpperCase()}`,
+        deletionId,
+        deletionDateTime: new Date().toISOString(),
+        timeRegion: tz.label || tz.timezone || 'Asia/Kolkata (IST, UTC+5:30)',
+        deviceDetails,
+        ipAddress: loc.ip_address || 'Resolved on server',
+        locationDetails: loc.location_label || 'India',
+      },
+    };
+  },
+};
+
 

@@ -626,6 +626,33 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
     }
   }, [isOpen, isMinimized])
 
+  const [festivalTick, setFestivalTick] = useState(() => getFestivalContext()?.currentDateStr || '')
+
+  useEffect(() => {
+    const syncFestival = () => {
+      try {
+        const nextKey = getFestivalContext()?.currentDateStr || ''
+        setFestivalTick((prev) => (prev === nextKey ? prev : nextKey))
+      } catch (_) {}
+    }
+    syncFestival()
+    const interval = setInterval(syncFestival, 60000)
+    const onVisibility = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncFestival()
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
+    return () => {
+      clearInterval(interval)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
+    }
+  }, [isOpen])
+
   const headerFestival = useMemo(() => {
     try {
       const ctx = getFestivalContext()
@@ -633,7 +660,7 @@ export default function AshirwadChatbot({ user, canOrder = true }) {
     } catch (_) {
       return null
     }
-  }, [])
+  }, [festivalTick])
 
   // Resolve authenticated user from prop or localStorage
   const [currentUser, setCurrentUser] = useState(() => {
@@ -4456,6 +4483,7 @@ Instructions:
                       const displayName = msg.cleanName || userName
                       const baseGreeting = getGreeting()
                       const cleanTimeGreeting = String(baseGreeting).replace(/^[\p{Emoji}\s]+/u, '')
+                      const activeWelcomeFestival = headerFestival
 
                       return (
                         <div
@@ -4511,7 +4539,7 @@ Instructions:
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const speechText = `${msg.festival ? msg.festival.wish + ' ' : ''}Welcome ${displayName} to Ashirwad Enterprises wholesale portal. I'm your Ashirwad Enterprises Assistant. I am here to provide you with complete solutions regarding our company, wholesale catalog, and website operations. How can I help you today?`
+                                    const speechText = `${activeWelcomeFestival ? activeWelcomeFestival.wish + ' ' : ''}Welcome ${displayName} to Ashirwad Enterprises wholesale portal. I'm your Ashirwad Enterprises Assistant. I am here to provide you with complete solutions regarding our company, wholesale catalog, and website operations. How can I help you today?`
                                     handleSpeakText(speechText, msg.id || 'welcome', 'solution')
                                   }}
                                   title={isSpeaking && speakingMsgId === (msg.id || 'welcome') ? "Stop audio speech" : "Read greeting with real human AI voice"}
@@ -4597,8 +4625,8 @@ Instructions:
                                   </span>
                                 )}
 
-                                {/* Embedded Festive Indicator */}
-                                {msg.festival && (
+                                {/* Embedded Festive Indicator (strictly disappears once festival ends) */}
+                                {activeWelcomeFestival && (
                                   <span
                                     style={{
                                       background: 'rgba(254, 243, 199, 0.85)',
@@ -4614,8 +4642,8 @@ Instructions:
                                       gap: 3.5
                                     }}
                                   >
-                                    <span>{msg.festival.icon || '✨'}</span>
-                                    <span>{String(msg.festival.name).replace(/^[\p{Emoji}\s]+/u, '')}</span>
+                                    <span>{activeWelcomeFestival.icon || '✨'}</span>
+                                    <span>{String(activeWelcomeFestival.name).replace(/^[\p{Emoji}\s]+/u, '')}</span>
                                   </span>
                                 )}
                               </div>
@@ -4627,7 +4655,7 @@ Instructions:
                                 </div>
 
                                 {/* Embedded Festival Greeting Wish directly inside this card */}
-                                {msg.festival && (
+                                {activeWelcomeFestival && (
                                   <div
                                     style={{
                                       padding: '6px 9px',
@@ -4640,7 +4668,7 @@ Instructions:
                                       fontWeight: 650
                                     }}
                                   >
-                                    ✨ {String(msg.festival.wish || '').replace(/^[\p{Emoji}\s]+/u, '')}
+                                    ✨ {String(activeWelcomeFestival.wish || '').replace(/^[\p{Emoji}\s]+/u, '')}
                                   </div>
                                 )}
 

@@ -505,7 +505,7 @@ const FIXED_ANNUAL_FESTIVALS = [
     startMonth: 12,
     startDay: 24,
     endMonth: 12,
-    endDay: 26,
+    endDay: 25,
     leadDays: 4,
     theme: {
       gradient: 'linear-gradient(135deg, #dc2626 0%, #15803d 50%, #166534 100%)',
@@ -834,5 +834,266 @@ export function checkFestivalQueryStatus(queryText, targetDate = new Date()) {
   }
 
   return null;
+}
+
+const DEAL_CARD_FESTIVAL_PALETTES = {
+  new_year: {
+    badgeLabel: '✨ NEW YEAR 2027',
+    animationStyle: 'fireworks',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #312e81 100%)',
+    borderColor: '#fbbf24',
+    titleColor: '#ffffff',
+    subtitleColor: '#e2e8f0',
+    specBg: 'rgba(15, 23, 42, 0.55)',
+    specBorder: 'rgba(251, 191, 36, 0.35)',
+    specLabelColor: '#fde68a',
+    specValueColor: '#ffffff',
+    badgeBg: '#fbbf24',
+    badgeText: '#0f172a',
+    particleColors: ['#fbbf24', '#f472b6', '#38bdf8', '#fde047']
+  },
+  diwali: {
+    badgeLabel: '🪔 SHUBH DEEPAWALI',
+    animationStyle: 'diyas',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #451a03 0%, #7c2d12 55%, #9a3412 100%)',
+    borderColor: '#f59e0b',
+    titleColor: '#fffbeb',
+    subtitleColor: '#fed7aa',
+    specBg: 'rgba(69, 26, 3, 0.55)',
+    specBorder: 'rgba(251, 191, 36, 0.38)',
+    specLabelColor: '#fde68a',
+    specValueColor: '#ffffff',
+    badgeBg: '#fbbf24',
+    badgeText: '#451a03',
+    particleColors: ['#fbbf24', '#fb923c', '#fde047', '#f97316']
+  },
+  chhath_puja: {
+    badgeLabel: '🌅 CHHATH MAHAPARV',
+    animationStyle: 'surya',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #7c2d12 0%, #c2410c 55%, #d97706 100%)',
+    borderColor: '#fb923c',
+    titleColor: '#ffffff',
+    subtitleColor: '#ffedd5',
+    specBg: 'rgba(124, 45, 18, 0.55)',
+    specBorder: 'rgba(253, 186, 116, 0.4)',
+    specLabelColor: '#fde68a',
+    specValueColor: '#ffffff',
+    badgeBg: '#fbbf24',
+    badgeText: '#7c2d12',
+    particleColors: ['#fde047', '#fb923c', '#f59e0b', '#ffffff']
+  },
+  holi: {
+    badgeLabel: '🎨 HAPPY HOLI',
+    animationStyle: 'holi',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #3b0764 0%, #701a75 55%, #831843 100%)',
+    borderColor: '#f472b6',
+    titleColor: '#ffffff',
+    subtitleColor: '#fae8ff',
+    specBg: 'rgba(59, 7, 100, 0.55)',
+    specBorder: 'rgba(244, 114, 182, 0.4)',
+    specLabelColor: '#f9a8d4',
+    specValueColor: '#ffffff',
+    badgeBg: '#ec4899',
+    badgeText: '#ffffff',
+    particleColors: ['#ec4899', '#22d3ee', '#facc15', '#a3e635']
+  },
+  christmas: {
+    badgeLabel: '🎄 MERRY CHRISTMAS',
+    animationStyle: 'snow',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #064e3b 0%, #14532d 60%, #7f1d1d 100%)',
+    borderColor: '#fca5a5',
+    titleColor: '#ffffff',
+    subtitleColor: '#dcfce7',
+    specBg: 'rgba(6, 78, 59, 0.58)',
+    specBorder: 'rgba(254, 202, 202, 0.35)',
+    specLabelColor: '#fef08a',
+    specValueColor: '#ffffff',
+    badgeBg: '#dc2626',
+    badgeText: '#ffffff',
+    particleColors: ['#ffffff', '#fca5a5', '#fde047', '#86efac']
+  },
+  republic_day: {
+    badgeLabel: '🇮🇳 REPUBLIC DAY',
+    animationStyle: 'tricolor',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #0a1d53 0%, #172554 55%, #064e3b 100%)',
+    borderColor: '#fb923c',
+    titleColor: '#ffffff',
+    subtitleColor: '#e2e8f0',
+    specBg: 'rgba(10, 29, 83, 0.55)',
+    specBorder: 'rgba(253, 186, 116, 0.4)',
+    specLabelColor: '#fed7aa',
+    specValueColor: '#ffffff',
+    badgeBg: '#ff671f',
+    badgeText: '#ffffff',
+    particleColors: ['#ff9933', '#ffffff', '#138808', '#fbbf24']
+  },
+  independence_day: {
+    badgeLabel: '🇮🇳 INDEPENDENCE DAY',
+    animationStyle: 'tricolor',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #0a1d53 0%, #172554 55%, #064e3b 100%)',
+    borderColor: '#fb923c',
+    titleColor: '#ffffff',
+    subtitleColor: '#e2e8f0',
+    specBg: 'rgba(10, 29, 83, 0.55)',
+    specBorder: 'rgba(253, 186, 116, 0.4)',
+    specLabelColor: '#fed7aa',
+    specValueColor: '#ffffff',
+    badgeBg: '#ff671f',
+    badgeText: '#ffffff',
+    particleColors: ['#ff9933', '#ffffff', '#138808', '#fbbf24']
+  },
+  eid_ul_fitr: {
+    badgeLabel: '🌙 EID MUBARAK',
+    animationStyle: 'crescent',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #022c22 0%, #064e3b 60%, #047857 100%)',
+    borderColor: '#34d399',
+    titleColor: '#ffffff',
+    subtitleColor: '#d1fae5',
+    specBg: 'rgba(2, 44, 34, 0.58)',
+    specBorder: 'rgba(110, 231, 183, 0.4)',
+    specLabelColor: '#fde68a',
+    specValueColor: '#ffffff',
+    badgeBg: '#10b981',
+    badgeText: '#022c22',
+    particleColors: ['#fde047', '#34d399', '#a7f3d0', '#ffffff']
+  },
+  dussehra: {
+    badgeLabel: '🏹 VIJAYADASHAMI',
+    animationStyle: 'lanterns',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #450a0a 0%, #991b1b 60%, #b45309 100%)',
+    borderColor: '#fca5a5',
+    titleColor: '#ffffff',
+    subtitleColor: '#fee2e2',
+    specBg: 'rgba(69, 10, 10, 0.55)',
+    specBorder: 'rgba(252, 165, 165, 0.4)',
+    specLabelColor: '#fde68a',
+    specValueColor: '#ffffff',
+    badgeBg: '#fbbf24',
+    badgeText: '#450a0a',
+    particleColors: ['#fbbf24', '#f87171', '#fb923c', '#ffffff']
+  },
+  makar_sankranti: {
+    badgeLabel: '🪁 MAKAR SANKRANTI',
+    animationStyle: 'kites',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #7c2d12 0%, #b45309 60%, #0284c7 100%)',
+    borderColor: '#fcd34d',
+    titleColor: '#ffffff',
+    subtitleColor: '#fef3c7',
+    specBg: 'rgba(124, 45, 18, 0.55)',
+    specBorder: 'rgba(252, 211, 77, 0.45)',
+    specLabelColor: '#fde68a',
+    specValueColor: '#ffffff',
+    badgeBg: '#fbbf24',
+    badgeText: '#451a03',
+    particleColors: ['#fde047', '#38bdf8', '#fb7185', '#ffffff']
+  },
+  bihar_diwas: {
+    badgeLabel: '🏛️ BIHAR DIWAS',
+    animationStyle: 'heritage',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #0a1d53 0%, #1e3a8a 60%, #7c2d12 100%)',
+    borderColor: '#38bdf8',
+    titleColor: '#ffffff',
+    subtitleColor: '#dbeafe',
+    specBg: 'rgba(10, 29, 83, 0.55)',
+    specBorder: 'rgba(125, 211, 252, 0.4)',
+    specLabelColor: '#fde68a',
+    specValueColor: '#ffffff',
+    badgeBg: '#f97316',
+    badgeText: '#ffffff',
+    particleColors: ['#38bdf8', '#fb923c', '#fde047', '#ffffff']
+  },
+  gandhi_jayanti: {
+    badgeLabel: '🕊️ GANDHI JAYANTI',
+    animationStyle: 'tricolor',
+    isDarkSurface: true,
+    bgGradient: 'linear-gradient(135deg, #1e293b 0%, #334155 60%, #475569 100%)',
+    borderColor: '#cbd5e1',
+    titleColor: '#ffffff',
+    subtitleColor: '#e2e8f0',
+    specBg: 'rgba(30, 41, 59, 0.58)',
+    specBorder: 'rgba(203, 213, 225, 0.4)',
+    specLabelColor: '#fed7aa',
+    specValueColor: '#ffffff',
+    badgeBg: '#ea580c',
+    badgeText: '#ffffff',
+    particleColors: ['#fb923c', '#ffffff', '#22c55e']
+  }
+};
+
+const EXACT_LUNISOLAR_PEAK_MAP = {
+  guru_nanak_jayanti: { 2024: '2024-11-15', 2025: '2025-11-05', 2026: '2026-11-24', 2027: '2027-11-14', 2028: '2028-11-02' },
+  chhath_puja: { 2024: '2024-11-07', 2025: '2025-10-27', 2026: '2026-11-15', 2027: '2027-11-04', 2028: '2028-10-23', 2029: '2029-11-11', 2030: '2030-11-01' },
+  diwali: { 2024: '2024-11-01', 2025: '2025-10-20', 2026: '2026-11-08', 2027: '2027-10-29', 2028: '2028-10-17' },
+  dussehra: { 2024: '2024-10-12', 2025: '2025-10-02', 2026: '2026-10-20', 2027: '2027-10-09', 2028: '2028-09-28' },
+  holi: { 2024: '2024-03-25', 2025: '2025-03-14', 2026: '2026-03-04', 2027: '2027-03-22', 2028: '2028-03-11' },
+  eid_ul_fitr: { 2024: '2024-04-11', 2025: '2025-03-31', 2026: '2026-03-21', 2027: '2027-03-10', 2028: '2028-02-27' }
+};
+
+/**
+ * Resolves the animated festival theme for Dashboard Offer cards.
+ * Active strictly from 4 days before the festival through the festival day.
+ */
+export function getDealCardFestivalTheme(targetDate = new Date(), windowDaysBefore = 4) {
+  const currentStr = toKolkataDateStr(targetDate);
+  const currentYear = getKolkataYear(targetDate);
+  const years = [currentYear - 1, currentYear, currentYear + 1];
+  const candidates = [];
+
+  for (const [festKey, festDef] of Object.entries(LUNISOLAR_FESTIVAL_CALENDAR)) {
+    const palette = DEAL_CARD_FESTIVAL_PALETTES[festKey] || DEAL_CARD_FESTIVAL_PALETTES.diwali;
+    for (const yr of years) {
+      const yearDates = festDef.dates?.[yr];
+      if (!yearDates) continue;
+      const exactDate = EXACT_LUNISOLAR_PEAK_MAP[festKey]?.[yr] || yearDates.end || yearDates.start;
+      const daysUntil = diffKolkataDays(currentStr, exactDate);
+      if (daysUntil >= 0 && daysUntil <= windowDaysBefore) {
+        candidates.push({
+          ...palette,
+          id: festKey,
+          name: festDef.name,
+          icon: festDef.icon,
+          daysUntil,
+          isFestivalDay: daysUntil === 0,
+          exactDate
+        });
+      }
+    }
+  }
+
+  for (const festDef of FIXED_ANNUAL_FESTIVALS) {
+    const palette = DEAL_CARD_FESTIVAL_PALETTES[festDef.id] || DEAL_CARD_FESTIVAL_PALETTES.new_year;
+    const mm = String(festDef.month).padStart(2, '0');
+    const dd = String(festDef.day).padStart(2, '0');
+    for (const yr of years) {
+      const exactDate = `${yr}-${mm}-${dd}`;
+      const daysUntil = diffKolkataDays(currentStr, exactDate);
+      if (daysUntil >= 0 && daysUntil <= windowDaysBefore) {
+        candidates.push({
+          ...palette,
+          id: festDef.id,
+          name: festDef.name,
+          icon: festDef.icon,
+          daysUntil,
+          isFestivalDay: daysUntil === 0,
+          exactDate
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.daysUntil - b.daysUntil);
+  return candidates[0];
 }
 

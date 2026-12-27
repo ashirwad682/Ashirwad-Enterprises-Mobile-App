@@ -1,5 +1,5 @@
 import { Platform, Dimensions } from 'react-native';
-import { supabase, API_BASE_URL } from '@ashirwad/api';
+import { supabase, supabaseAuth, API_BASE_URL } from '@ashirwad/api';
 import { UserProfile, UserRole } from '@ashirwad/types';
 import { BiometricType } from './biometric';
 
@@ -28,12 +28,14 @@ try {
 // SecureStore / Persistent Storage Keys
 // -------------------------------------------------------------
 export const SECURE_KEY_SESSION_TOKEN = 'ashirwad_sec_session_token';
+export const SECURE_KEY_REFRESH_TOKEN = 'ashirwad_sec_refresh_token';
 export const SECURE_KEY_SESSION_ID = 'ashirwad_sec_session_id';
 export const SECURE_KEY_USER_ID = 'ashirwad_sec_user_id';
 export const SECURE_KEY_DEVICE_ID = 'ashirwad_sec_device_id';
 export const SECURE_KEY_USER_PROFILE = 'ashirwad_sec_user_profile';
 export const SECURE_KEY_USER_ROLE = 'ashirwad_sec_user_role';
 export const SECURE_KEY_EXPLICIT_LOGOUT = 'ashirwad_sec_explicit_logout';
+export const SECURE_KEY_REVOKED_NOTICE = 'ashirwad_sec_revoked_notice';
 
 export type AuthMethod = 'password_biometric' | 'password_only' | 'google_oauth';
 
@@ -152,6 +154,7 @@ export const safeStore = {
     memoryStore.clear();
     const allKeys = [
       SECURE_KEY_SESSION_TOKEN,
+      SECURE_KEY_REFRESH_TOKEN,
       SECURE_KEY_SESSION_ID,
       SECURE_KEY_USER_ID,
       SECURE_KEY_USER_PROFILE,
@@ -233,11 +236,12 @@ export class SessionService {
   static async createSession(params: {
     user: UserProfile;
     token: string;
+    refreshToken?: string;
     authMethod: AuthMethod;
     biometricType?: BiometricType;
     locationData?: any;
   }): Promise<{ sessionId: string }> {
-    const { user, token, authMethod, biometricType = 'none', locationData } = params;
+    const { user, token, refreshToken, authMethod, biometricType = 'none', locationData } = params;
     const sid = this.generateSessionId();
     const nowIso = new Date().toISOString();
 
@@ -251,12 +255,27 @@ export class SessionService {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
     const appVersion = Application?.nativeApplicationVersion || '1.0.0';
 
-    const locationLabel = locationData?.label || locationData?.location_label || user.shop_address || 'Patna, Bihar, India';
-    const lat = locationData?.latitude ?? 25.5941;
-    const lon = locationData?.longitude ?? 85.1376;
-    const city = locationData?.city || 'Patna';
-    const state = locationData?.state || 'Bihar';
-    const country = locationData?.country || 'India';
+    const hasExactGpsCoords =
+      locationData?.latitude != null &&
+      locationData?.longitude != null &&
+      Number.isFinite(Number(locationData.latitude)) &&
+      Number.isFinite(Number(locationData.longitude));
+
+    const locationLabel =
+      (locationData?.location_label && locationData.location_label !== 'Unavailable'
+        ? locationData.location_label
+        : null) ||
+      (locationData?.label && locationData.label !== 'Unavailable' ? locationData.label : null) ||
+      user.shop_address ||
+      'Unavailable';
+    const lat = hasExactGpsCoords ? Number(locationData.latitude) : null;
+    const lon = hasExactGpsCoords ? Number(locationData.longitude) : null;
+    const city =
+      locationData?.city && locationData.city !== 'Unavailable' ? locationData.city : 'Unavailable';
+    const state =
+      locationData?.state && locationData.state !== 'Unavailable' ? locationData.state : 'Unavailable';
+    const country =
+      locationData?.country && locationData.country !== 'Unavailable' ? locationData.country : 'India';
 
     const browserStr =
       authMethod === 'google_oauth'
@@ -273,6 +292,11 @@ export class SessionService {
       await safeStore.deleteItemAsync(SECURE_KEY_EXPLICIT_LOGOUT);
       await safeStore.setItemAsync(SECURE_KEY_SESSION_ID, sid);
       await safeStore.setItemAsync(SECURE_KEY_SESSION_TOKEN, token);
+      if (refreshToken) {
+        await safeStore.setItemAsync(SECURE_KEY_REFRESH_TOKEN, refreshToken);
+      } else {
+        await safeStore.deleteItemAsync(SECURE_KEY_REFRESH_TOKEN);
+      }
       await safeStore.setItemAsync(SECURE_KEY_USER_ID, user.id);
       await safeStore.setItemAsync(SECURE_KEY_USER_PROFILE, JSON.stringify(user));
       await safeStore.setItemAsync(SECURE_KEY_USER_ROLE, user.role || 'user');
@@ -317,15 +341,16 @@ export class SessionService {
     }
 
     // 5. Existing Database Flow: Upsert active session in public.user_sessions
+    let clientSessionUpserted = false;
     try {
-      await supabase.from('user_sessions').upsert([{
+      const { error: sessErr } = await supabase.from('user_sessions').upsert([{
         session_id: sid,
         user_id: user.id,
         created_at: nowIso,
         last_activity_at: nowIso,
         is_active: true,
         revoked_at: null,
-        ip_address: '127.0.0.1',
+        ip_address: '0.0.0.0',
         is_local: false,
         location_label: locationLabel,
         country,
@@ -351,13 +376,15 @@ export class SessionService {
         language: 'en-IN',
         user_agent: `AshirwadMobile/${osName}/${appVersion}`,
       }], { onConflict: 'session_id' });
+      clientSessionUpserted = !sessErr;
     } catch (e: any) {
       console.warn('[SessionService] Notice upserting user_sessions:', e?.message || e);
     }
 
     // 6. Existing Database Flow: Insert into public.user_login_history
+    let clientHistoryInserted = false;
     try {
-      await supabase.from('user_login_history').insert([{
+      const { error: histErr } = await supabase.from('user_login_history').insert([{
         user_id: user.id,
         session_id: sid,
         login_at: nowIso,
@@ -366,42 +393,58 @@ export class SessionService {
         device_icon: deviceIcon,
         browser: browserStr,
         operating_system: osName,
-        ip_address: '127.0.0.1',
+        ip_address: '0.0.0.0',
         is_local: false,
         location_label: locationLabel,
         status: 'Successful',
       }]);
+      clientHistoryInserted = !histErr;
     } catch (e: any) {
       console.warn('[SessionService] Notice inserting user_login_history:', e?.message || e);
     }
 
-    // 7. Notify backend telemetry endpoint if reachable
+    // 7. Notify backend telemetry endpoint so real IP, ISP, & exact GPS location persist reliably
     try {
       const backendBase = API_BASE_URL;
-      fetch(`${backendBase}/api/sessions/record`, {
+      const telemetryController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const telemetryTimer = telemetryController ? setTimeout(() => telemetryController.abort(), 3500) : null;
+      await fetch(`${backendBase}/api/sessions/record`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-session-id': sid,
         },
+        signal: telemetryController?.signal,
         body: JSON.stringify({
           userId: user.id,
           sessionId: sid,
-          isNewLogin: true,
+          isNewLogin: !clientSessionUpserted || !clientHistoryInserted,
           deviceName,
+          device_name: deviceName,
           operating_system: osName,
           os: osName,
           device_type: 'Mobile Phone',
           device_model: deviceModel,
           browser: browserStr,
+          screenWidth: screenW,
+          screenHeight: screenH,
+          viewportWidth: screenW,
+          viewportHeight: screenH,
+          timezone: tz,
+          language: 'en-IN',
           location_label: locationLabel,
           latitude: lat,
           longitude: lon,
+          accuracy: locationData?.accuracy ?? null,
           city,
           state,
           country,
         }),
-      }).catch(() => {});
+      })
+        .catch(() => {})
+        .finally(() => {
+          if (telemetryTimer) clearTimeout(telemetryTimer);
+        });
     } catch (_) {}
 
     console.log(`[SessionService] Active session recorded & persisted: ${sid} (${authMethod}, ${biometricType})`);
@@ -419,11 +462,13 @@ export class SessionService {
       // 1. If user explicitly logged out previously, do not restore
       const explicitLogout = await safeStore.getItemAsync(SECURE_KEY_EXPLICIT_LOGOUT);
       if (explicitLogout === 'true') {
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
         return null;
       }
 
       let sessionId = await safeStore.getItemAsync(SECURE_KEY_SESSION_ID);
       let token = await safeStore.getItemAsync(SECURE_KEY_SESSION_TOKEN);
+      let refreshToken = await safeStore.getItemAsync(SECURE_KEY_REFRESH_TOKEN);
       let userId = await safeStore.getItemAsync(SECURE_KEY_USER_ID);
       let profileJson = await safeStore.getItemAsync(SECURE_KEY_USER_PROFILE);
       let roleStr = (await safeStore.getItemAsync(SECURE_KEY_USER_ROLE)) as UserRole | null;
@@ -440,6 +485,36 @@ export class SessionService {
         return null;
       }
 
+      // 1b. Keep Supabase Auth persisted session synchronized & refreshed across restarts
+      try {
+        const { data: currentAuth } = await supabaseAuth.auth.getSession();
+        if (currentAuth?.session?.access_token) {
+          token = currentAuth.session.access_token;
+          await safeStore.setItemAsync(SECURE_KEY_SESSION_TOKEN, token).catch(() => {});
+          if (currentAuth.session.refresh_token) {
+            await safeStore
+              .setItemAsync(SECURE_KEY_REFRESH_TOKEN, currentAuth.session.refresh_token)
+              .catch(() => {});
+          }
+        } else if (token && refreshToken && !token.startsWith('local_dev_token_')) {
+          const { data: restoredAuth } = await supabaseAuth.auth
+            .setSession({
+              access_token: token,
+              refresh_token: refreshToken,
+            })
+            .catch(() => ({ data: { session: null } }));
+          if (restoredAuth?.session?.access_token) {
+            token = restoredAuth.session.access_token;
+            await safeStore.setItemAsync(SECURE_KEY_SESSION_TOKEN, token).catch(() => {});
+            if (restoredAuth.session.refresh_token) {
+              await safeStore
+                .setItemAsync(SECURE_KEY_REFRESH_TOKEN, restoredAuth.session.refresh_token)
+                .catch(() => {});
+            }
+          }
+        }
+      } catch (_) {}
+
       // 2. Database Session Synchronization:
       // Verify with Supabase if the session is still active (unless offline)
       try {
@@ -452,11 +527,19 @@ export class SessionService {
         if (!error && dbSess) {
           if (dbSess.is_active === false || dbSess.revoked_at) {
             console.log(`[SessionService] Persisted session ${sessionId} was revoked remotely on backend.`);
+            await safeStore
+              .setItemAsync(
+                SECURE_KEY_REVOKED_NOTICE,
+                'Your session was signed out because this account logged in on another device or was revoked.'
+              )
+              .catch(() => {});
             await safeStore.deleteItemAsync(SECURE_KEY_SESSION_TOKEN);
+            await safeStore.deleteItemAsync(SECURE_KEY_REFRESH_TOKEN);
             await safeStore.deleteItemAsync(SECURE_KEY_SESSION_ID);
             await safeStore.deleteItemAsync(SECURE_KEY_USER_ID);
             await safeStore.deleteItemAsync(SECURE_KEY_USER_PROFILE);
             await safeStore.deleteItemAsync(SECURE_KEY_USER_ROLE);
+            await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
             return null;
           }
         }
@@ -491,10 +574,12 @@ export class SessionService {
     try {
       await safeStore.setItemAsync(SECURE_KEY_EXPLICIT_LOGOUT, 'true');
       await safeStore.deleteItemAsync(SECURE_KEY_SESSION_TOKEN);
+      await safeStore.deleteItemAsync(SECURE_KEY_REFRESH_TOKEN);
       await safeStore.deleteItemAsync(SECURE_KEY_SESSION_ID);
       await safeStore.deleteItemAsync(SECURE_KEY_USER_ID);
       await safeStore.deleteItemAsync(SECURE_KEY_USER_PROFILE);
       await safeStore.deleteItemAsync(SECURE_KEY_USER_ROLE);
+      await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
     } catch (err) {
       console.warn('[SessionService] Error wiping SecureStore on logout:', err);
     }
@@ -582,6 +667,184 @@ export class SessionService {
   }
 
   /**
+   * Website-parity non-revoking telemetry heartbeat for Settings -> Active Sessions.
+   * Ensures THIS mobile device has an active session record without revoking other
+   * active browsers or phones, and returns a normalized SessionRecord for UI display.
+   */
+  static async ensureCurrentSessionTelemetry(
+    user: UserProfile,
+    overrideUserId?: string,
+    locationData?: any
+  ): Promise<any | null> {
+    const uid = overrideUserId || user?.id;
+    if (!uid) return null;
+
+    let sid = await this.getActiveSessionId();
+    if (!sid) {
+      sid = this.generateSessionId();
+      await safeStore.deleteItemAsync(SECURE_KEY_EXPLICIT_LOGOUT).catch(() => {});
+      await safeStore.setItemAsync(SECURE_KEY_SESSION_ID, sid).catch(() => {});
+    }
+
+    const nowIso = new Date().toISOString();
+    const { width, height } = Dimensions.get('window');
+    const screenW = Math.round(width) || 390;
+    const screenH = Math.round(height) || 844;
+    const osName = Platform.OS === 'android' ? 'Android' : Platform.OS === 'ios' ? 'iOS' : 'Mobile';
+    const osVersion = String(Platform.Version || '17');
+    const deviceName =
+      Device?.deviceName || (Platform.OS === 'android' ? 'Android Smartphone' : 'iPhone');
+    const deviceModel = Device?.modelName || 'Mobile Application';
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+    const appVersion = Application?.nativeApplicationVersion || '1.0.0';
+    const browserStr = 'Ashirwad Mobile App';
+
+    const hasExactGpsCoords =
+      locationData?.latitude != null &&
+      locationData?.longitude != null &&
+      Number.isFinite(Number(locationData.latitude)) &&
+      Number.isFinite(Number(locationData.longitude));
+
+    let existingRow: any = null;
+    try {
+      const { data } = await supabase
+        .from('user_sessions')
+        .select('*')
+        .eq('session_id', sid)
+        .eq('user_id', uid)
+        .maybeSingle();
+      if (data) existingRow = data;
+    } catch (_) {}
+
+    const lat = hasExactGpsCoords
+      ? Number(locationData.latitude)
+      : (existingRow?.latitude ?? null);
+    const lon = hasExactGpsCoords
+      ? Number(locationData.longitude)
+      : (existingRow?.longitude ?? null);
+    const locationLabel =
+      (locationData?.location_label && locationData.location_label !== 'Unavailable'
+        ? locationData.location_label
+        : null) ||
+      (existingRow?.location_label && existingRow.location_label !== 'Unavailable'
+        ? existingRow.location_label
+        : null) ||
+      user?.shop_address ||
+      'Location unavailable';
+
+    const city =
+      (locationData?.city && locationData.city !== 'Unavailable' ? locationData.city : null) ||
+      existingRow?.city ||
+      'Unavailable';
+    const state =
+      (locationData?.state && locationData.state !== 'Unavailable' ? locationData.state : null) ||
+      existingRow?.state ||
+      'Unavailable';
+    const country =
+      (locationData?.country && locationData.country !== 'Unavailable' ? locationData.country : null) ||
+      existingRow?.country ||
+      'India';
+
+    const sessionPayload = {
+      session_id: sid,
+      user_id: uid,
+      created_at: existingRow?.created_at || nowIso,
+      last_activity_at: nowIso,
+      is_active: true,
+      revoked_at: null,
+      ip_address: existingRow?.ip_address && existingRow.ip_address !== '0.0.0.0' ? existingRow.ip_address : '0.0.0.0',
+      is_local: false,
+      location_label: locationLabel,
+      country,
+      state,
+      city,
+      latitude: lat,
+      longitude: lon,
+      timezone: existingRow?.timezone || tz,
+      isp: existingRow?.isp || 'Mobile / Cellular',
+      browser: existingRow?.browser || browserStr,
+      browser_version: existingRow?.browser_version || appVersion,
+      operating_system: existingRow?.operating_system || osName,
+      os_version: existingRow?.os_version || osVersion,
+      device_type: existingRow?.device_type || 'Mobile Phone',
+      device_name: existingRow?.device_name || deviceName,
+      device_model: existingRow?.device_model || deviceModel,
+      screen_width: existingRow?.screen_width || screenW,
+      screen_height: existingRow?.screen_height || screenH,
+      viewport_width: existingRow?.viewport_width || screenW,
+      viewport_height: existingRow?.viewport_height || screenH,
+      screen_resolution: existingRow?.screen_resolution || `${screenW} × ${screenH}`,
+      viewport_resolution: existingRow?.viewport_resolution || `${screenW} × ${screenH}`,
+      device_pixel_ratio: existingRow?.device_pixel_ratio || 2,
+      language: 'en-IN',
+      user_agent: existingRow?.user_agent || `AshirwadMobile/${osName}/${appVersion}`,
+    };
+
+    let upsertedToDb = false;
+    try {
+      const { error: upsertErr } = await supabase
+        .from('user_sessions')
+        .upsert([sessionPayload], { onConflict: 'session_id' });
+      upsertedToDb = !upsertErr;
+    } catch (_) {}
+
+    // Fire-and-forget non-revoking heartbeat only when DB row is confirmed present
+    // (prevents backend !existingSession from treating heartbeat as a new login & revoking other devices)
+    if (upsertedToDb) {
+      try {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+        fetch(`${API_BASE_URL}/api/sessions/record`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-session-id': sid,
+          },
+          signal: controller?.signal,
+          body: JSON.stringify({
+            userId: uid,
+            sessionId: sid,
+            isNewLogin: false,
+            deviceName: sessionPayload.device_name,
+            device_name: sessionPayload.device_name,
+            operating_system: sessionPayload.operating_system,
+            os: sessionPayload.operating_system,
+            device_type: sessionPayload.device_type,
+            device_model: sessionPayload.device_model,
+            browser: sessionPayload.browser,
+            screenWidth: screenW,
+            screenHeight: screenH,
+            viewportWidth: screenW,
+            viewportHeight: screenH,
+            timezone: sessionPayload.timezone,
+            language: 'en-IN',
+            location_label: sessionPayload.location_label,
+            latitude: lat,
+            longitude: lon,
+            city,
+            state,
+            country,
+          }),
+        })
+          .catch(() => {})
+          .finally(() => {
+            if (timer) clearTimeout(timer);
+          });
+      } catch (_) {}
+    }
+
+    return {
+      ...sessionPayload,
+      device_icon: existingRow?.browser?.includes('Google')
+        ? '🌐'
+        : existingRow?.browser?.includes('Face ID') || existingRow?.browser?.includes('Biometrics')
+        ? '🔐'
+        : '📱',
+      is_current: true,
+    };
+  }
+
+  /**
    * Update live location for an active session in existing DB and backend telemetry.
    */
   static async updateSessionLocation(params: {
@@ -590,6 +853,7 @@ export class SessionService {
     locationData: {
       latitude: number;
       longitude: number;
+      accuracy?: number;
       city?: string;
       state?: string;
       country?: string;
@@ -599,14 +863,23 @@ export class SessionService {
   }): Promise<void> {
     const { sessionId, userId, locationData } = params;
     if (!sessionId || !userId || !locationData) return;
+    if (locationData.latitude == null || locationData.longitude == null) return;
 
     const nowIso = new Date().toISOString();
-    const lat = locationData.latitude;
-    const lon = locationData.longitude;
-    const city = locationData.city || 'Patna';
-    const state = locationData.state || 'Bihar';
-    const country = locationData.country || 'India';
-    const locationLabel = locationData.label || locationData.location_label || `${city}, ${state}, ${country}`;
+    const lat = Number(locationData.latitude);
+    const lon = Number(locationData.longitude);
+    const city =
+      locationData.city && locationData.city !== 'Unavailable' ? locationData.city : 'Unavailable';
+    const state =
+      locationData.state && locationData.state !== 'Unavailable' ? locationData.state : 'Unavailable';
+    const country =
+      locationData.country && locationData.country !== 'Unavailable' ? locationData.country : 'India';
+    const locationLabel =
+      (locationData.location_label && locationData.location_label !== 'Unavailable'
+        ? locationData.location_label
+        : null) ||
+      (locationData.label && locationData.label !== 'Unavailable' ? locationData.label : null) ||
+      `${lat.toFixed(4)}°, ${lon.toFixed(4)}°`;
 
     // 1. Update in public.user_sessions
     try {
@@ -643,7 +916,7 @@ export class SessionService {
     // 3. Sync with backend update-location endpoint
     try {
       const backendBase = API_BASE_URL;
-      fetch(`${backendBase}/api/sessions/update-location`, {
+      await fetch(`${backendBase}/api/sessions/update-location`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -654,6 +927,7 @@ export class SessionService {
           sessionId,
           latitude: lat,
           longitude: lon,
+          accuracy: locationData.accuracy ?? null,
           city,
           state,
           country,
@@ -661,5 +935,54 @@ export class SessionService {
         }),
       }).catch(() => {});
     } catch (_) {}
+  }
+
+  /**
+   * Continuous Active-Session Validation (Mirrors Website ProtectedRoute 25s poll).
+   * Returns { valid: false, reason } ONLY when explicitly revoked in Supabase or backend.
+   */
+  static async validateCurrentSession(
+    userId: string,
+    sessionId: string
+  ): Promise<{ valid: boolean; reason?: string }> {
+    if (!userId || !sessionId) return { valid: true };
+    if (sessionId.startsWith('local_dev_')) return { valid: true };
+
+    try {
+      const { data: dbSess, error } = await supabase
+        .from('user_sessions')
+        .select('is_active, revoked_at')
+        .eq('user_id', userId)
+        .eq('session_id', sessionId)
+        .maybeSingle();
+
+      if (!error && dbSess && (dbSess.is_active === false || dbSess.revoked_at)) {
+        return { valid: false, reason: 'Logged out due to new login on another device.' };
+      }
+    } catch (_) {}
+
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 3000) : null;
+      const res = await fetch(
+        `${API_BASE_URL}/api/sessions/validate/${encodeURIComponent(userId)}?sessionId=${encodeURIComponent(sessionId)}`,
+        {
+          headers: { 'x-session-id': sessionId },
+          signal: controller?.signal,
+        }
+      );
+      if (timer) clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        if (json && json.valid === false) {
+          return {
+            valid: false,
+            reason: json.reason || 'Logged out due to new login on another device.',
+          };
+        }
+      }
+    } catch (_) {}
+
+    return { valid: true };
   }
 }

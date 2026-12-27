@@ -3,6 +3,7 @@ import { registerRootComponent } from 'expo';
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   StyleSheet,
   SafeAreaView,
@@ -15,6 +16,7 @@ import {
   Platform,
   BackHandler,
   Alert,
+  AppState,
 } from 'react-native';
 
 const ToastAndroid = (require('react-native') as any).ToastAndroid;
@@ -22,6 +24,13 @@ import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import { releaseNotesApi } from '@ashirwad/api';
 import { SwipeBackContainer } from './src/components/SwipeBackContainer';
+import { useResponsiveLayout } from './src/utils/responsive';
+
+// Auto-fit font scaling guard so extreme OS Display/Font settings never overlap cards across screens
+if (!(Text as any).defaultProps) (Text as any).defaultProps = {};
+(Text as any).defaultProps.maxFontSizeMultiplier = 1.2;
+if (!(TextInput as any).defaultProps) (TextInput as any).defaultProps = {};
+(TextInput as any).defaultProps.maxFontSizeMultiplier = 1.2;
 
 const RNLogBox = (require('react-native') as any).LogBox;
 if (RNLogBox && RNLogBox.ignoreLogs) {
@@ -35,7 +44,8 @@ if (RNLogBox && RNLogBox.ignoreLogs) {
   ]);
 }
 import { ThemeProvider, useTheme, BrandColors } from '@ashirwad/theme';
-import { AuthProvider, useAuth } from '@ashirwad/auth';
+import { AuthProvider, useAuth, SessionService } from '@ashirwad/auth';
+import { getLocationPermissionState, requestStrictDeviceGpsLocation } from './src/services/liveLocationService';
 import { OrderItem, Product, ProductSlab } from '@ashirwad/types';
 import { cleanCustomerName, isCustomerPremium, isSlabActive } from '@ashirwad/utils';
 
@@ -57,10 +67,19 @@ import { PremiumDashboardScreen } from './src/screens/PremiumDashboardScreen';
 import { SupportTicketScreen } from './src/screens/SupportTicketScreen';
 import { ChatAssistanceScreen } from './src/screens/ChatAssistanceScreen';
 import { LegalPolicyScreen } from './src/screens/LegalPolicyScreen';
+import { TermsConditionsScreen } from './src/screens/TermsConditionsScreen';
+import { PrivacyPolicyScreen } from './src/screens/PrivacyPolicyScreen';
+import { ShippingPolicyScreen } from './src/screens/ShippingPolicyScreen';
+import { ReturnRefundPolicyScreen } from './src/screens/ReturnRefundPolicyScreen';
 import { VersionDetailsScreen } from './src/screens/VersionDetailsScreen';
 import { RefundsScreen } from './src/screens/RefundsScreen';
 import { MobilePushBanner } from './src/components/MobilePushBanner';
 import { pushNotificationService } from './src/services/PushNotificationService';
+import {
+  GitReleaseUpdateService,
+  compareSemver,
+  GITHUB_RELEASES_HTML_URL,
+} from './src/services/GitReleaseUpdateService';
 import { Ashirwad3DLoader } from './src/components/Ashirwad3DLoader';
 import { AshirwadChatbotModal } from './src/components/AshirwadChatbotModal';
 import { AshirwadChatbotLauncher } from './src/components/AshirwadChatbotLauncher';
@@ -68,9 +87,11 @@ import { OutlineBellIcon } from './src/components/OutlineBellIcon';
 import { GlassmorphicBottomNav } from './src/components/GlassmorphicBottomNav';
 import { AshirwadGlobalHeader } from './src/components/AshirwadGlobalHeader';
 import { BlurredAmbientBackground } from './src/components/BlurredAmbientBackground';
+import { AshirwadFestiveLogo } from './src/components/AshirwadFestiveLogo';
 import { AshirwadEmailSupportModal } from './src/components/AshirwadEmailSupportModal';
 import { AshirwadIssueReporterModal } from './src/components/AshirwadIssueReporterModal';
 import { AshirwadAppUpdateModal } from './src/components/AshirwadAppUpdateModal';
+import { AshirwadAppLockScreen } from './src/components/AshirwadAppLockScreen';
 import {
   DrawerCrownIcon,
   DrawerTruckIcon,
@@ -96,8 +117,8 @@ type Tab = 'Home' | 'Products' | 'Cart' | 'Orders' | 'Wallet' | 'Profile';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const DRAWER_WIDTH = Math.min(340, Math.floor(SCREEN_WIDTH * 0.84));
 
-const CURRENT_APP_VERSION = '2.8.0';
-const CURRENT_APP_BUILD = '29';
+const CURRENT_APP_VERSION = '3.0.0';
+const CURRENT_APP_BUILD = '30';
 
 const getEffectiveAppVersion = (): string => {
   const nativeVer = Application.nativeApplicationVersion;
@@ -117,17 +138,21 @@ const getEffectiveAppBuild = (): string => {
 
 function MainApp() {
   const { theme, isDark } = useTheme();
-  const { isAuthenticated, user, logout, loading } = useAuth();
+  const responsive = useResponsiveLayout();
+  const { isAuthenticated, user, logout, loading, isAppLocked, isPrivacyShielded } = useAuth();
 
   const effectiveVersion = useMemo(() => getEffectiveAppVersion(), []);
   const effectiveBuild = useMemo(() => getEffectiveAppBuild(), []);
 
-  // Update availability state from backend / Supabase
+  // Update availability state from GitHub Releases & backend / Supabase
   const [availableUpdate, setAvailableUpdate] = useState<{
     version: string;
     buildNumber: number;
     summary?: string;
+    highlights?: string[];
     downloadUrl?: string;
+    releaseHtmlUrl?: string;
+    source?: 'github_release' | 'backend_api';
     mandatory?: boolean;
   } | null>(null);
 
@@ -136,52 +161,64 @@ function MainApp() {
   useEffect(() => {
     let isMounted = true;
 
-    // Check local build / version difference first (e.g. running 2.4.0 Build 24 vs target 2.8.0 Build 29)
     const currentBuildNum = parseInt(effectiveBuild, 10) || 0;
-    const targetBuildNum = parseInt(CURRENT_APP_BUILD, 10) || 29;
-    const isVersionBehind = effectiveVersion !== CURRENT_APP_VERSION || currentBuildNum < targetBuildNum;
+    const targetBuildNum = parseInt(CURRENT_APP_BUILD, 10) || 30;
+    const isVersionBehind =
+      compareSemver(CURRENT_APP_VERSION, effectiveVersion) > 0 || currentBuildNum < targetBuildNum;
 
     if (isVersionBehind) {
       setAvailableUpdate({
         version: CURRENT_APP_VERSION,
         buildNumber: targetBuildNum,
-        summary: 'Major feature release with executive Commercial Wallet, dedicated Support & Help Desk, and payment stability enhancements.',
-        downloadUrl: `${API_BASE_URL}/api/app-version/download`,
+        summary:
+          'Milestone v3.0.0 release with GitHub Releases Auto-Update Engine, frosted liquid-glass UI redesign across every screen, and multi-device active session sync.',
+        downloadUrl: GITHUB_RELEASES_HTML_URL,
+        releaseHtmlUrl: GITHUB_RELEASES_HTML_URL,
+        source: 'github_release',
       });
     }
 
-    releaseNotesApi
-      .getReleaseNotes({ page: 1, limit: 1 })
-      .then((data) => {
-        if (!isMounted || !data || !data.latest) return;
-        const latest = data.latest;
-        const cBuildNum = parseInt(effectiveBuild, 10) || 29;
-        const latestBuildNum = latest.build_number || latest.android_build_number || latest.ios_build_number || targetBuildNum;
+    const runGitAutoUpdateCheck = async (force = false) => {
+      try {
+        const res = await GitReleaseUpdateService.checkForUpdates({
+          currentVersion: effectiveVersion,
+          currentBuild: currentBuildNum || targetBuildNum,
+          force,
+          notifyIfNew: true,
+        });
+        if (!isMounted || !res.hasUpdate || !res.latestRelease) return;
 
-        const hasHigherBuild = latestBuildNum > cBuildNum;
-        const hasHigherVersion = latest.version > effectiveVersion;
+        const rel = res.latestRelease;
+        setAvailableUpdate({
+          version: rel.version,
+          buildNumber: rel.buildNumber,
+          summary: rel.summary,
+          highlights: rel.highlights,
+          downloadUrl: rel.downloadUrl,
+          releaseHtmlUrl: rel.releaseHtmlUrl,
+          source: rel.source,
+          mandatory: rel.mandatory,
+        });
 
-        if (hasHigherBuild || hasHigherVersion || isVersionBehind) {
-          const rawDownload = (latest as any).download_url;
-          const download = rawDownload
-            ? (rawDownload.startsWith('http') ? rawDownload : `${API_BASE_URL}${rawDownload}`)
-            : `${API_BASE_URL}/api/app-version/download`;
-
-          setAvailableUpdate({
-            version: latest.version || CURRENT_APP_VERSION,
-            buildNumber: latestBuildNum,
-            summary: latest.summary,
-            downloadUrl: download,
-            mandatory: (latest as any).is_mandatory,
-          });
+        if (res.shouldAutoPrompt && isAuthenticated && !isAppLocked) {
+          setShowUpdateModal(true);
         }
-      })
-      .catch(() => { });
+      } catch (_) {}
+    };
+
+    runGitAutoUpdateCheck(true);
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        runGitAutoUpdateCheck(false);
+      }
+    });
 
     return () => {
       isMounted = false;
+      sub.remove();
     };
-  }, [effectiveVersion, effectiveBuild]);
+  }, [effectiveVersion, effectiveBuild, isAuthenticated, isAppLocked]);
   interface StackEntry {
     screen: string;
     params?: any;
@@ -195,6 +232,37 @@ function MainApp() {
   // ✦ Unauthenticated State: 'welcome' (Full-screen brand video) or 'auth' (Login / Register forms)
   const [unauthScreen, setUnauthScreen] = useState<'welcome' | 'auth'>('welcome');
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
+  const [pendingOAuthUrl, setPendingOAuthUrl] = useState<string | null>(null);
+  const consumedOAuthUrlsRef = useRef<Set<string>>(new Set());
+
+  // Route incoming Google OAuth callback deep links into LoginScreen even if unauthScreen === 'welcome'
+  useEffect(() => {
+    if (isAuthenticated) return;
+    const handleOAuthUrl = (url?: string | null) => {
+      if (!url) return;
+      if (consumedOAuthUrlsRef.current.has(url)) return;
+      const isResetOnly = url.startsWith('ashirwad://reset-password') && !url.includes('access_token=') && !url.includes('code=');
+      if (isResetOnly) return;
+
+      const isOAuth =
+        url.startsWith('ashirwad://auth/callback') ||
+        url.startsWith('com.ashirwadenterprises.user://') ||
+        url.includes('auth/callback') ||
+        url.includes('code=') ||
+        url.includes('access_token=') ||
+        (url.startsWith('ashirwad://') && url.includes('error='));
+      if (isOAuth) {
+        consumedOAuthUrlsRef.current.add(url);
+        setPendingOAuthUrl(url);
+        setAuthInitialMode('login');
+        setUnauthScreen('auth');
+      }
+    };
+
+    Linking.getInitialURL().then(handleOAuthUrl).catch(() => {});
+    const sub = Linking.addEventListener('url', (ev) => handleOAuthUrl(ev?.url));
+    return () => sub.remove();
+  }, [isAuthenticated]);
 
   // Screen-level custom back handler registry (e.g. active checkout payment / modal)
   const screenBackHandlersRef = useRef<Array<() => boolean>>([]);
@@ -278,6 +346,10 @@ function MainApp() {
         if (top && top.screen === screen && JSON.stringify(top.params) === JSON.stringify(params)) {
           return prev;
         }
+        // When hopping between dedicated Settings sub-pages via Sidebar, update active Settings params cleanly
+        if (top && top.screen === 'Settings' && screen === 'Settings') {
+          return [...prev.slice(0, prev.length - 1), { screen, params }];
+        }
         return [...prev, { screen, params }];
       });
     }
@@ -298,6 +370,38 @@ function MainApp() {
   }, [user?.id]);
 
   // Persist cart changes locally with user-isolation
+  // Also synchronize exact device GPS coordinates into active session when permitted
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) return;
+    let isMounted = true;
+
+    const syncExactSessionLocation = async () => {
+      try {
+        const perm = await getLocationPermissionState();
+        if (!isMounted || perm.status !== 'granted') return;
+        const res = await requestStrictDeviceGpsLocation(false);
+        if (!isMounted || !res.ok || !res.location) return;
+        const sid = await SessionService.getActiveSessionId();
+        if (!isMounted || !sid) return;
+        await SessionService.updateSessionLocation({
+          sessionId: sid,
+          userId: user.id,
+          locationData: res.location,
+        });
+      } catch (_) {}
+    };
+
+    syncExactSessionLocation();
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        syncExactSessionLocation();
+      }
+    });
+    return () => {
+      isMounted = false;
+      appStateSub.remove();
+    };
+  }, [isAuthenticated, user?.id]);
   useEffect(() => {
     const key = user?.id ? persistentCache.getUserKey(user.id, 'cart_items') : 'anonymous:cart_items';
     persistentCache.set(key, cartItems, 7 * 24 * 60 * 60 * 1000);
@@ -330,6 +434,26 @@ function MainApp() {
   const [orderSearchQuery, setOrderSearchQuery] = useState('');
   const [orderActiveFilterCount, setOrderActiveFilterCount] = useState(0);
   const openOrderFilterRef = useRef<(() => void) | null>(null);
+  const openWalletStatementRef = useRef<(() => void) | null>(null);
+  const [productHeaderVisible, setProductHeaderVisible] = useState(true);
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(72);
+  const productHeaderAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    setProductHeaderVisible(true);
+  }, [currentTab, activeStack]);
+
+  const isGlobalHeaderExpanded =
+    !activeStack &&
+    (currentTab !== 'Products' || productHeaderVisible || productSearchQuery.trim().length > 0);
+
+  useEffect(() => {
+    Animated.timing(productHeaderAnim, {
+      toValue: isGlobalHeaderExpanded ? 1 : 0,
+      duration: 210,
+      useNativeDriver: false,
+    }).start();
+  }, [isGlobalHeaderExpanded, productHeaderAnim]);
 
   const [drawerWalletBalance, setDrawerWalletBalance] = useState<number>(() => {
     const cached = persistentCache.getSync<any>(persistentCache.getUserKey(user?.id, 'wallet_metrics'));
@@ -391,10 +515,34 @@ function MainApp() {
     }
   }, [activeStack]);
 
-  // Push Notification Realtime & Database Sync
+  // Push Notification Realtime, Mobile Notification Tap Handling & Foreground Catch-Up Sync
   useEffect(() => {
+    let unsubNotifs: (() => void) | null = null;
+    let unsubTaps: (() => void) | null = null;
+    let appStateSub: any = null;
+
     if (isAuthenticated) {
       pushNotificationService.startRealtimeSubscription(user?.id);
+
+      unsubTaps = pushNotificationService.subscribeNotificationTaps((data) => {
+        const targetScreen = data?.screen || 'Notifications';
+        if (targetScreen === 'TrackOrder' && data?.orderId) {
+          navigation.navigate('TrackOrder', { orderId: data.orderId });
+        } else if (targetScreen === 'Orders') {
+          navigation.navigate('Orders');
+        } else if (targetScreen === 'Wallet') {
+          navigation.navigate('Wallet');
+        } else {
+          navigation.navigate('Notifications');
+        }
+      });
+
+      const { AppState } = require('react-native');
+      appStateSub = AppState.addEventListener('change', (nextState: string) => {
+        if (nextState === 'active' && user?.id) {
+          pushNotificationService.syncWithDatabase(user.id);
+        }
+      });
 
       settingsApi.getBranding().then((b) => {
         if (b) setBranding(b);
@@ -407,11 +555,22 @@ function MainApp() {
             setUnreadNotificationsCount(unread);
           }
         }).catch(() => null);
+
+        unsubNotifs = notificationsApi.subscribeChanges((changedUid, list) => {
+          if (changedUid === user.id && Array.isArray(list)) {
+            const unread = list.filter((n) => !n.is_read).length;
+            setUnreadNotificationsCount(unread);
+          }
+        });
       }
     } else {
+      setUnreadNotificationsCount(0);
       pushNotificationService.stopSubscription();
     }
     return () => {
+      if (unsubNotifs) unsubNotifs();
+      if (unsubTaps) unsubTaps();
+      if (appStateSub?.remove) appStateSub.remove();
       pushNotificationService.stopSubscription();
     };
   }, [isAuthenticated, user?.id]);
@@ -533,16 +692,16 @@ function MainApp() {
 
   if (loading) {
     return (
-      <View style={{ flex: 1, backgroundColor: isDark ? '#0b1120' : '#f0ebe1' }}>
+      <View style={{ flex: 1, backgroundColor: isDark ? '#0b1120' : '#ffffff' }}>
         <StatusBar
           barStyle={isDark ? 'light-content' : 'dark-content'}
-          backgroundColor={isDark ? '#0b1120' : '#f0ebe1'}
-          translucent={Platform.OS === 'android'}
+          backgroundColor="transparent"
+          translucent={true}
         />
         {Platform.OS === 'ios' ? (
-          <SafeAreaView style={{ flex: 0, backgroundColor: isDark ? '#0b1120' : '#f0ebe1' }} />
+          <SafeAreaView style={{ flex: 0, backgroundColor: 'transparent' }} />
         ) : (
-          <View style={{ height: StatusBar.currentHeight || 28, backgroundColor: isDark ? '#0b1120' : '#f0ebe1' }} />
+          <View style={{ height: StatusBar.currentHeight || 28, backgroundColor: 'transparent' }} />
         )}
         <Ashirwad3DLoader
           fullscreen
@@ -573,31 +732,47 @@ function MainApp() {
           />
         </View>
 
-        {/* ── Dynamic Auth Screen (Login / Register) ── */}
+        {/* ── Dynamic Auth Screen (Login / Register) with Edge Swipe-Back to Welcome ── */}
         {unauthScreen === 'auth' && (
-          <View style={{ flex: 1, backgroundColor: isDark ? '#0b1120' : '#f0ebe1' }}>
-            <StatusBar
-              barStyle={isDark ? 'light-content' : 'dark-content'}
-              backgroundColor={isDark ? '#0b1120' : '#f0ebe1'}
-              translucent={Platform.OS === 'android'}
-            />
-            {Platform.OS === 'ios' ? (
-              <SafeAreaView style={{ flex: 0, backgroundColor: isDark ? '#0b1120' : '#f0ebe1' }} />
-            ) : (
-              <View style={{ height: StatusBar.currentHeight || 28, backgroundColor: isDark ? '#0b1120' : '#f0ebe1' }} />
-            )}
-            <LoginScreen
-              navigation={{ navigate: () => { } }}
-              initialMode={authInitialMode}
-              onBackToWelcome={() => setUnauthScreen('welcome')}
-              onLoginSuccess={() => {
-                setCurrentTab('Home');
-                setTabHistory(['Home']);
-                setNavigationStack([]);
-                setSidebarOpen(false);
-              }}
-            />
-          </View>
+          <SwipeBackContainer
+            screenKey={`unauth:${authInitialMode}`}
+            enabled={true}
+            onBack={() => {
+              const handled = goBack();
+              if (!handled) setUnauthScreen('welcome');
+            }}
+          >
+            <View style={{ flex: 1, backgroundColor: isDark ? '#0b1120' : '#f8f4ed' }}>
+              <StatusBar
+                barStyle={isDark ? 'light-content' : 'dark-content'}
+                backgroundColor="transparent"
+                translucent={true}
+              />
+              <LoginScreen
+                navigation={{
+                  navigate: () => {},
+                  goBack: () => setUnauthScreen('welcome'),
+                  canGoBack: () => true,
+                  registerBackHandler,
+                }}
+                initialMode={authInitialMode}
+                initialOAuthUrl={pendingOAuthUrl}
+                onConsumeOAuthUrl={() => {
+                  if (pendingOAuthUrl) {
+                    consumedOAuthUrlsRef.current.add(pendingOAuthUrl);
+                  }
+                  setPendingOAuthUrl(null);
+                }}
+                onBackToWelcome={() => setUnauthScreen('welcome')}
+                onLoginSuccess={() => {
+                  setCurrentTab('Home');
+                  setTabHistory(['Home']);
+                  setNavigationStack([]);
+                  setSidebarOpen(false);
+                }}
+              />
+            </View>
+          </SwipeBackContainer>
         )}
 
         {isInitialLoading && (
@@ -913,20 +1088,50 @@ function MainApp() {
             />
           );
         case 'TrackOrder':
-          return <TrackOrderScreen navigation={navigation} route={{ params: activeStack.params }} />;
+          return (
+            <TrackOrderScreen
+              navigation={navigation}
+              route={{ params: activeStack.params }}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+            />
+          );
         case 'Notifications':
-          return <NotificationsScreen navigation={navigation} />;
+          return (
+            <NotificationsScreen
+              navigation={navigation}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+              territory="Notifications Center"
+            />
+          );
         case 'Analytics':
-          return <AnalyticsScreen navigation={navigation} />;
+          return (
+            <AnalyticsScreen
+              navigation={navigation}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+            />
+          );
         case 'Settings':
           return (
             <SettingsScreen
               navigation={navigation}
               route={{ params: activeStack.params }}
               onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
             />
           );
         case 'PremiumDashboard':
+          if (!isPremium) {
+            return <ProfileScreen navigation={navigation} />;
+          }
           return (
             <PremiumDashboardScreen
               navigation={navigation}
@@ -951,11 +1156,68 @@ function MainApp() {
         case 'SupportHelpDesk':
           return <SupportTicketScreen navigation={navigation} route={{ params: activeStack.params }} />;
         case 'LegalPolicy':
-          return <LegalPolicyScreen navigation={navigation} route={{ params: activeStack.params }} />;
+          return (
+            <LegalPolicyScreen
+              navigation={navigation}
+              route={{ params: activeStack.params }}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+            />
+          );
+        case 'TermsConditions':
+          return (
+            <TermsConditionsScreen
+              navigation={navigation}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+            />
+          );
+        case 'PrivacyPolicy':
+          return (
+            <PrivacyPolicyScreen
+              navigation={navigation}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+            />
+          );
+        case 'ShippingPolicy':
+          return (
+            <ShippingPolicyScreen
+              navigation={navigation}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+            />
+          );
+        case 'ReturnRefundPolicy':
+          return (
+            <ReturnRefundPolicyScreen
+              navigation={navigation}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+            />
+          );
         case 'VersionDetails':
           return <VersionDetailsScreen navigation={navigation} />;
         case 'Refunds':
-          return <RefundsScreen navigation={navigation} />;
+          return (
+            <RefundsScreen
+              navigation={navigation}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenNotifications={() => navigation.navigate('Notifications')}
+              unreadNotificationsCount={unreadNotificationsCount}
+              companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
+            />
+          );
         default:
           break;
       }
@@ -967,7 +1229,11 @@ function MainApp() {
           <HomeScreen
             navigation={navigation}
             onOpenSidebar={() => setSidebarOpen(true)}
+            cartItems={cartItems}
             onAddToCart={handleAddToCart}
+            onUpdateQuantity={handleUpdateQuantity}
+            onRemoveItem={handleRemoveItem}
+            onSetSlabQuantity={handleSetSlabQuantity}
           />
         );
       case 'Products':
@@ -985,6 +1251,7 @@ function MainApp() {
               openProductFilterRef.current = trigger;
             }}
             onActiveFilterCountChange={setProductActiveFilterCount}
+            onHeaderVisibilityChange={setProductHeaderVisible}
           />
         );
       case 'Cart':
@@ -1011,7 +1278,14 @@ function MainApp() {
           />
         );
       case 'Wallet':
-        return <WalletScreen navigation={navigation} />;
+        return (
+          <WalletScreen
+            navigation={navigation}
+            onRegisterStatementTrigger={(trigger) => {
+              openWalletStatementRef.current = trigger;
+            }}
+          />
+        );
       case 'Profile':
         return <ProfileScreen navigation={navigation} />;
     }
@@ -1020,44 +1294,71 @@ function MainApp() {
   const isHome = currentTab === 'Home' && !activeStack;
 
   return (
-    <View style={[styles.container, { backgroundColor: isDark ? '#0b1120' : '#f0ebe1' }]}>
+    <View style={[styles.container, { backgroundColor: isDark ? '#0b1120' : '#ffffff', position: 'relative', overflow: 'hidden' }]}>
       <StatusBar
         barStyle={isDark ? 'light-content' : 'dark-content'}
-        backgroundColor={isDark ? '#0b1120' : '#f0ebe1'}
-        translucent={Platform.OS === 'android'}
+        backgroundColor="transparent"
+        translucent={true}
       />
 
-      {/* Top Safe Area for status bar */}
+      {/* ✦ Unified Atmospheric Ambient Liquid Glass Background (Edge-to-Edge behind Status Bar & All Pages) */}
+      <BlurredAmbientBackground />
+
+      {/* Top Safe Area for status bar (Transparent so no solid strip appears at top of screen) */}
       {Platform.OS === 'ios' ? (
         <SafeAreaView
           style={{
             flex: 0,
-            backgroundColor: isDark ? '#0b1120' : '#f0ebe1',
+            backgroundColor: 'transparent',
           }}
         />
       ) : (
         <View
           style={{
             height: StatusBar.currentHeight || 28,
-            backgroundColor: isDark ? '#0b1120' : '#f0ebe1',
+            backgroundColor: 'transparent',
           }}
         />
       )}
 
       {/* Main App Container */}
-      <View style={{ flex: 1, backgroundColor: isDark ? '#0b1120' : '#f0ebe1', position: 'relative', overflow: 'hidden' }}>
-        {/* ✦ Unified Atmospheric Ambient Liquid Glass Background across all pages */}
-        <BlurredAmbientBackground />
+      <View style={{ flex: 1, backgroundColor: 'transparent', position: 'relative', overflow: 'hidden' }}>
 
-        {/* Global Brand Header - Shown across all primary screens with high aesthetics */}
+        {/* Global Brand Header - Collapses smoothly on downward scroll in Product Page and reappears on upward scroll */}
         {!activeStack && (
-          <AshirwadGlobalHeader
-            onOpenSidebar={() => setSidebarOpen(true)}
+          <Animated.View
+            pointerEvents={isGlobalHeaderExpanded ? 'auto' : 'none'}
+            style={{
+              overflow: 'hidden',
+              maxHeight: productHeaderAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, measuredHeaderHeight + 14],
+              }),
+              opacity: productHeaderAnim,
+              transform: [
+                {
+                  translateY: productHeaderAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-12, 0],
+                  }),
+                },
+              ],
+            }}
+          >
+            <View
+              onLayout={(e) => {
+                const h = e.nativeEvent.layout.height;
+                if (isGlobalHeaderExpanded && h > 40 && Math.abs(h - measuredHeaderHeight) > 2) {
+                  setMeasuredHeaderHeight(h);
+                }
+              }}
+            >
+              <AshirwadGlobalHeader
+                onOpenSidebar={() => setSidebarOpen(true)}
             onOpenNotifications={() => {
               navigation.navigate('Notifications');
-              setUnreadNotificationsCount(0);
             }}
-            unreadNotificationsCount={unreadNotificationsCount || 5}
+            unreadNotificationsCount={unreadNotificationsCount}
             companyName={branding?.company_name || 'ASHIRWAD ENTERPRISES'}
             territory={branding?.operating_territory || 'Bihar & Eastern Region'}
             title={
@@ -1066,10 +1367,12 @@ function MainApp() {
                 : currentTab === 'Cart'
                   ? 'Cart'
                   : currentTab === 'Products'
-                    ? 'Product Page'
-                    : currentTab === 'Profile'
-                      ? 'Profile & Business'
-                      : undefined
+                    ? 'Products'
+                    : currentTab === 'Wallet'
+                      ? 'Commercial Wallet'
+                      : currentTab === 'Profile'
+                        ? 'Profile & Business'
+                        : undefined
             }
             subtitle={
               currentTab === 'Cart'
@@ -1132,12 +1435,32 @@ function MainApp() {
               }
             }}
             homeSearchPlaceholder="Search products, cartons, and brands..."
+            showStatementAction={!activeStack && currentTab === 'Wallet'}
+            onOpenStatement={() => openWalletStatementRef.current?.()}
           />
+            </View>
+          </Animated.View>
         )}
 
-        {/* Top Bar if in sub-screen (Exclude Checkout, Notifications, TrackOrder, PremiumDashboard, SupportTicket, and SupportHelpDesk which have their own rich header) */}
-        {activeStack && activeStack.screen !== 'Checkout' && activeStack.screen !== 'Notifications' && activeStack.screen !== 'TrackOrder' && activeStack.screen !== 'PremiumDashboard' && activeStack.screen !== 'SupportTicket' && activeStack.screen !== 'SupportHelpDesk' && (
-          <View style={[styles.subHeader, { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.85)' : 'rgba(253, 251, 247, 0.92)', borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 218, 204, 0.78)' }]}>
+        {/* Top Bar if in sub-screen (Exclude screens with their own header bar) */}
+        {activeStack &&
+          activeStack.screen !== 'Checkout' &&
+          activeStack.screen !== 'Notifications' &&
+          activeStack.screen !== 'TrackOrder' &&
+          activeStack.screen !== 'PremiumDashboard' &&
+          activeStack.screen !== 'SupportTicket' &&
+          activeStack.screen !== 'SupportHelpDesk' &&
+          activeStack.screen !== 'Analytics' &&
+          activeStack.screen !== 'Refunds' &&
+          activeStack.screen !== 'Settings' &&
+          activeStack.screen !== 'ChatAssistance' &&
+          activeStack.screen !== 'LegalPolicy' &&
+          activeStack.screen !== 'TermsConditions' &&
+          activeStack.screen !== 'PrivacyPolicy' &&
+          activeStack.screen !== 'ShippingPolicy' &&
+          activeStack.screen !== 'ReturnRefundPolicy' &&
+          activeStack.screen !== 'VersionDetails' && (
+          <View style={[styles.subHeader, { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.94)', borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.85)' }]}>
             <TouchableOpacity onPress={navigation.goBack} style={styles.backBtn} activeOpacity={0.7} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
               <Text style={[styles.backChevron, { color: theme.primary }]}>‹</Text>
               <Text style={[styles.backText, { color: theme.primary }]}>Back</Text>
@@ -1181,20 +1504,29 @@ function MainApp() {
           </View>
         )}
 
-        {/* Screen Body with Native Edge Swipe-to-Go-Back Gesture */}
-        <View style={styles.body}>
-          {activeStack ? (
-            <SwipeBackContainer onBack={navigation.goBack} enabled={true}>
-              {renderScreen()}
-            </SwipeBackContainer>
-          ) : (
-            renderScreen()
-          )}
+        {/* Screen Body with Unified Native Edge Swipe-to-Go-Back Gesture across Tabs & Stack Pages */}
+        <View
+          style={[
+            styles.body,
+            responsive.isTablet && {
+              width: '100%',
+              maxWidth: responsive.contentMaxWidth,
+              alignSelf: 'center',
+            },
+          ]}
+        >
+          <SwipeBackContainer
+            screenKey={activeStack ? `stack:${activeStack.screen}` : `tab:${currentTab}`}
+            onBack={navigation.goBack}
+            enabled={Boolean(activeStack) || currentTab !== 'Home'}
+          >
+            {renderScreen()}
+          </SwipeBackContainer>
         </View>
 
         {/* Android System 3-Button Navigation Bar Inset / Clearance for Sub-Screens */}
         {Platform.OS === 'android' && Boolean(activeStack) && activeStack?.screen !== 'PremiumDashboard' && (
-          <View style={{ height: 28, backgroundColor: isDark ? '#0b1120' : '#f0ebe1' }} />
+          <View style={{ height: 28, backgroundColor: isDark ? '#0b1120' : '#ffffff' }} />
         )}
 
         {/* Bottom Navigation Tabs - Ultra-Premium Glassmorphic Pod */}
@@ -1242,7 +1574,7 @@ function MainApp() {
           style={[
             styles.drawerPanel,
             {
-              backgroundColor: isDark ? '#0b1120' : '#f0ebe1',
+              backgroundColor: isDark ? '#0b1120' : '#ffffff',
               borderRightColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)',
               transform: [{ translateX: drawerAnim }],
             },
@@ -1270,10 +1602,10 @@ function MainApp() {
                     },
                   ]}
                 >
-                  <Image
-                    source={require('./assets/ashirwad_logo_icon.png')}
-                    style={styles.drawerLogoImage}
-                    resizeMode="contain"
+                  <AshirwadFestiveLogo
+                    size={40}
+                    shape="rounded"
+                    backgroundColor={isDark ? '#0f172a' : '#ffffff'}
                   />
                 </View>
                 <View style={{ marginLeft: 12, flex: 1, justifyContent: 'center' }}>
@@ -1319,34 +1651,36 @@ function MainApp() {
               </TouchableOpacity>
             </View>
 
-            {/* VIP Premium Dashboard - Highlighted Top Card */}
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => {
-                setSidebarOpen(false);
-                navigation.navigate('PremiumDashboard');
-              }}
-              style={[
-                styles.drawerVipCard,
-                {
-                  backgroundColor: isDark ? 'rgba(245, 158, 11, 0.14)' : '#fff8ed',
-                  borderColor: isDark ? 'rgba(245, 158, 11, 0.28)' : '#fed7aa',
-                },
-              ]}
-            >
-              <View style={[styles.drawerIconBox, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.25)' : '#fef3c7', borderColor: '#fde68a' }]}>
-                <DrawerCrownIcon size={20} />
-              </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={[styles.drawerItemTitle, { color: isDark ? '#fde047' : '#451a03', fontWeight: '800' }]}>
-                  VIP Premium Dashboard
-                </Text>
-                <Text style={[styles.drawerItemDesc, { color: isDark ? '#cbd5e1' : '#92400e' }]}>
-                  Exclusive perks & priority dispatch
-                </Text>
-              </View>
-              <Text style={{ color: isDark ? '#fde047' : '#92400e', fontSize: 17, fontWeight: '700' }}>→</Text>
-            </TouchableOpacity>
+            {/* VIP Premium Dashboard - Strictly shown for active VIP Premium accounts */}
+            {isPremium && (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  setSidebarOpen(false);
+                  navigation.navigate('PremiumDashboard');
+                }}
+                style={[
+                  styles.drawerVipCard,
+                  {
+                    backgroundColor: isDark ? 'rgba(245, 158, 11, 0.14)' : '#fff8ed',
+                    borderColor: isDark ? 'rgba(245, 158, 11, 0.28)' : '#fed7aa',
+                  },
+                ]}
+              >
+                <View style={[styles.drawerIconBox, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.25)' : '#fef3c7', borderColor: '#fde68a' }]}>
+                  <DrawerCrownIcon size={20} />
+                </View>
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text style={[styles.drawerItemTitle, { color: isDark ? '#fde047' : '#451a03', fontWeight: '800' }]}>
+                    VIP Premium Dashboard
+                  </Text>
+                  <Text style={[styles.drawerItemDesc, { color: isDark ? '#cbd5e1' : '#92400e' }]}>
+                    Exclusive perks & priority dispatch
+                  </Text>
+                </View>
+                <Text style={{ color: isDark ? '#fde047' : '#92400e', fontSize: 17, fontWeight: '700' }}>→</Text>
+              </TouchableOpacity>
+            )}
 
             {/* Top Commerce Items (Track Order, Wholesale Wallet, Wholesale Analytics, Refund Status & Tracking) */}
             <View style={styles.drawerItemsList}>
@@ -1409,51 +1743,83 @@ function MainApp() {
               ))}
             </View>
 
-            {/* Section 2: Settings & Preferences */}
+            {/* Section 2: Settings & Preferences (All Sections) */}
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.drawerSectionHeader}>SETTINGS & PREFERENCES</Text>
             </View>
             <View style={styles.drawerItemsList}>
               {[
                 {
+                  sectionKey: 'all' as const,
+                  title: 'Settings Overview Hub',
+                  icon: <DrawerAnalyticsIcon color="#0284c7" />,
+                  iconBg: isDark ? 'rgba(2, 132, 199, 0.14)' : '#f0f9ff',
+                  iconBorder: isDark ? 'rgba(56, 189, 248, 0.3)' : '#bae6fd',
+                  desc: 'All account, security & app pages',
+                },
+                {
                   sectionKey: 'personal' as const,
-                  title: 'Professional Information',
+                  title: 'Commercial Profile',
                   icon: <DrawerUserIcon color={isDark ? '#cbd5e1' : '#1e293b'} />,
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
-                  desc: 'Commercial identity, manager phone',
+                  desc: 'Identity, authorized name & mobile',
+                },
+                {
+                  sectionKey: 'applock' as const,
+                  title: 'App Lock & Biometrics',
+                  icon: <DrawerShieldCheckIcon color="#059669" />,
+                  iconBg: isDark ? 'rgba(16, 185, 129, 0.12)' : '#ecfdf5',
+                  iconBorder: isDark ? 'rgba(16, 185, 129, 0.28)' : '#bbf7d0',
+                  desc: 'Face ID, Fingerprint & 4-Digit PIN',
                 },
                 {
                   sectionKey: 'sessions' as const,
-                  title: 'Active Sessions',
+                  title: 'Active Sessions & Audit Log',
                   icon: <DrawerLockIcon color={isDark ? '#cbd5e1' : '#1e293b'} />,
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
-                  desc: 'Connected devices & telemetry',
+                  desc: 'Devices, GPS telemetry & sign-in log',
                 },
                 {
                   sectionKey: 'addresses' as const,
-                  title: 'Delivery Address',
+                  title: 'Delivery Hubs & Addresses',
                   icon: <DrawerLocationIcon color={isDark ? '#cbd5e1' : '#1e293b'} />,
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
-                  desc: 'Primary delivery hub & depot',
+                  desc: 'Saved delivery hubs & default gate',
                 },
                 {
                   sectionKey: 'notifications' as const,
-                  title: 'Notifications',
+                  title: 'Notifications & Channels',
                   icon: <DrawerBellIcon color={isDark ? '#cbd5e1' : '#1e293b'} />,
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
-                  desc: 'Alerts & slab announcements',
+                  desc: 'Push, SMS, WhatsApp & sound alerts',
                 },
                 {
                   sectionKey: 'appearance' as const,
-                  title: 'Appearance',
+                  title: 'Appearance & Display',
                   icon: <DrawerAppearanceIcon color={isDark ? '#cbd5e1' : '#1e293b'} />,
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
-                  desc: 'Light glass theme & contrast',
+                  desc: 'Theme mode, contrast & compact UI',
+                },
+                {
+                  sectionKey: 'support' as const,
+                  title: 'Support, Legal & Version',
+                  icon: <DrawerDocumentIcon color={isDark ? '#cbd5e1' : '#1e293b'} />,
+                  iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
+                  iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
+                  desc: 'Hotline, issue reporter & app version',
+                },
+                {
+                  sectionKey: 'danger' as const,
+                  title: 'Account Deletion (Danger Zone)',
+                  icon: <DrawerLogoutIcon color="#dc2626" />,
+                  iconBg: isDark ? 'rgba(239, 68, 68, 0.14)' : '#fff1f2',
+                  iconBorder: isDark ? 'rgba(239, 68, 68, 0.30)' : '#fecaca',
+                  desc: 'Permanent account removal via OTP',
                 },
               ].map((item, idx) => (
                 <TouchableOpacity
@@ -1587,7 +1953,7 @@ function MainApp() {
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
                   desc: 'Commercial wholesale agreement',
-                  onPress: () => navigation.navigate('LegalPolicy', { policy: 'terms' }),
+                  onPress: () => navigation.navigate('TermsConditions'),
                 },
                 {
                   title: 'Privacy Policy',
@@ -1595,7 +1961,7 @@ function MainApp() {
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
                   desc: 'Data protection & security',
-                  onPress: () => navigation.navigate('LegalPolicy', { policy: 'privacy' }),
+                  onPress: () => navigation.navigate('PrivacyPolicy'),
                 },
                 {
                   title: 'Shipping & Delivery Policy',
@@ -1603,7 +1969,7 @@ function MainApp() {
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
                   desc: 'Territory dispatch & logistics',
-                  onPress: () => navigation.navigate('LegalPolicy', { policy: 'shipping' }),
+                  onPress: () => navigation.navigate('ShippingPolicy'),
                 },
                 {
                   title: 'Return & Refund Policy',
@@ -1611,7 +1977,7 @@ function MainApp() {
                   iconBg: isDark ? 'rgba(241, 245, 249, 0.08)' : '#ffffff',
                   iconBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9',
                   desc: 'Claims, replacement & return rules',
-                  onPress: () => navigation.navigate('LegalPolicy', { policy: 'refund' }),
+                  onPress: () => navigation.navigate('ReturnRefundPolicy'),
                 },
               ].map((item, idx) => (
                 <TouchableOpacity
@@ -1754,24 +2120,72 @@ function MainApp() {
         {/* Ashirwad Direct App Update Modal */}
         <AshirwadAppUpdateModal
           visible={showUpdateModal}
-          onClose={() => setShowUpdateModal(false)}
+          onClose={() => {
+            setShowUpdateModal(false);
+            if (availableUpdate?.version) {
+              GitReleaseUpdateService.markPromptDismissed(
+                availableUpdate.version,
+                availableUpdate.buildNumber
+              ).catch(() => {});
+            }
+          }}
           currentVersion={effectiveVersion}
           currentBuild={effectiveBuild}
           latestVersion={availableUpdate?.version || CURRENT_APP_VERSION}
           latestBuild={String(availableUpdate?.buildNumber || CURRENT_APP_BUILD)}
           summary={availableUpdate?.summary}
+          highlights={availableUpdate?.highlights}
           downloadUrl={availableUpdate?.downloadUrl}
+          releaseHtmlUrl={availableUpdate?.releaseHtmlUrl}
+          source={availableUpdate?.source}
           mandatory={availableUpdate?.mandatory}
         />
-
 
         {/* Heads-up Mobile Push Notification Banner (System Style) */}
         <MobilePushBanner
           onNavigate={(screen, params) => {
+            if (params?.openUpdateModal) {
+              setShowUpdateModal(true);
+              return;
+            }
             navigation.navigate(screen, params);
           }}
         />
       </View>
+
+      {/* Built-in Biometric & PIN App Lock Overlay (Enforced on App Close/Reopen & Background Resume) */}
+      <AshirwadAppLockScreen visible={isAppLocked} isSplashActive={isInitialLoading} />
+
+      {/* App Switcher Privacy Curtain */}
+      {isPrivacyShielded && !isAppLocked && (
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 99980,
+            backgroundColor: isDark ? '#070c17' : '#f5f1ea',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <AshirwadFestiveLogo
+            size={84}
+            shape="rounded"
+            backgroundColor="#ffffff"
+            imageStyle={{ marginBottom: 0 }}
+          />
+          <View style={{ height: 14 }} />
+          <Text style={{ fontSize: 18, fontWeight: '900', color: isDark ? '#f8fafc' : '#0f172a' }}>
+            Ashirwad Connect
+          </Text>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: '#ea580c', marginTop: 4 }}>
+            🔒 Protected Workspace
+          </Text>
+        </View>
+      )}
 
       {isInitialLoading && (
         <Animated.View

@@ -69,7 +69,7 @@ export const AshirwadIssueReporterModal: React.FC<IssueReporterModalProps> = ({
   const osInfo = `${Platform.OS === 'ios' ? 'Apple iOS' : 'Android'} ${Platform.Version}`;
   const deviceType = width >= 768 ? 'Tablet' : 'Mobile Phone';
   const screenResolution = `${Math.round(width)} × ${Math.round(height)} pt`;
-  const appVersion = 'v2.8.0 (Build 29)';
+  const appVersion = 'v3.0.0 (Build 30)';
 
   const resetForm = () => {
     setTitle('');

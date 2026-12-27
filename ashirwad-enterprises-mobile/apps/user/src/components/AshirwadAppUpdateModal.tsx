@@ -15,6 +15,10 @@ import {
 import * as FileSystem from 'expo-file-system';
 import { useTheme } from '@ashirwad/theme';
 import { API_BASE_URL } from '@ashirwad/api';
+import {
+  compareSemver,
+  GITHUB_RELEASES_HTML_URL,
+} from '../services/GitReleaseUpdateService';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -28,14 +32,16 @@ export interface AshirwadAppUpdateModalProps {
   summary?: string;
   highlights?: string[];
   downloadUrl?: string;
+  releaseHtmlUrl?: string;
+  source?: 'github_release' | 'backend_api';
   mandatory?: boolean;
 }
 
 const DEFAULT_HIGHLIGHTS = [
-  '⚡ Ultra-Modern Commercial Wallet interface & 1-click checkout',
-  '🎧 Dedicated Support & Help Desk with live telemetry & FAQs',
-  '🎬 High-Definition full-screen brand welcome experience',
-  '🛡️ Critical database synchronization & payment stability fixes',
+  '🚀 GitHub Auto-Update Engine with real-time release notifications & direct APK/IPA delivery',
+  '✨ Frosted Liquid-Glass UI across Home, Blinkit-style Catalog, Checkout, Wallet & Settings',
+  '🛡️ Multi-Device Active Sessions Sync + Interactive Leaflet Map & Face ID Auto-Unlock',
+  '⚖️ Scroll-to-Unlock Compliance Policies, 18+ Registration Guidelines & Voice AI Assistant',
 ];
 
 export const AshirwadAppUpdateModal: React.FC<AshirwadAppUpdateModalProps> = ({
@@ -43,11 +49,13 @@ export const AshirwadAppUpdateModal: React.FC<AshirwadAppUpdateModalProps> = ({
   onClose,
   currentVersion,
   currentBuild,
-  latestVersion = '2.8.0',
-  latestBuild = '29',
-  summary = 'Major feature release with executive Commercial Wallet, dedicated Support & Help Desk, and payment stability enhancements.',
+  latestVersion = '3.0.0',
+  latestBuild = '30',
+  summary = 'Milestone v3.0.0 release introducing the automated GitHub Releases update engine, frosted liquid-glass redesign across every module, and cross-platform Android & iOS parity.',
   highlights = DEFAULT_HIGHLIGHTS,
   downloadUrl,
+  releaseHtmlUrl = GITHUB_RELEASES_HTML_URL,
+  source = 'github_release',
   mandatory = false,
 }) => {
   const { theme, isDark } = useTheme();
@@ -58,17 +66,23 @@ export const AshirwadAppUpdateModal: React.FC<AshirwadAppUpdateModalProps> = ({
   const downloadTaskRef = useRef<FileSystem.DownloadResumable | null>(null);
 
   const currentBuildNum = parseInt(currentBuild, 10) || 0;
-  const latestBuildNum = parseInt(latestBuild || '29', 10) || 29;
+  const latestBuildNum = parseInt(latestBuild || '30', 10) || 30;
+  const semverCmp = compareSemver(currentVersion, latestVersion);
   const isAlreadyUpToDate =
-    currentVersion === latestVersion && currentBuildNum >= latestBuildNum;
+    semverCmp > 0 || (semverCmp === 0 && currentBuildNum >= latestBuildNum);
 
   const targetDownloadUrl = useMemo(() => {
-    let url = (downloadUrl || '/api/app-version/download').trim();
+    let url = (downloadUrl || releaseHtmlUrl || `${API_BASE_URL}/api/app-version/download`).trim();
     if (!url.startsWith('http')) {
       url = `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
     }
     return url;
-  }, [downloadUrl]);
+  }, [downloadUrl, releaseHtmlUrl]);
+
+  const targetGitHubUrl = useMemo(() => {
+    const raw = (releaseHtmlUrl || GITHUB_RELEASES_HTML_URL).trim();
+    return raw.startsWith('http') ? raw : GITHUB_RELEASES_HTML_URL;
+  }, [releaseHtmlUrl]);
 
   useEffect(() => {
     if (!visible) {
@@ -91,10 +105,23 @@ export const AshirwadAppUpdateModal: React.FC<AshirwadAppUpdateModalProps> = ({
     progressAnim.setValue(0.1);
 
     try {
-      const sanitizedVer = (latestVersion || '2.8.0').replace(/[^0-9.]/g, '');
+      const sanitizedVer = (latestVersion || '3.0.0').replace(/[^0-9.]/g, '');
+
+      // On iOS or when the download target is a GitHub release page rather than a direct Android APK binary,
+      // open the official GitHub Release distribution directly so Safari/iOS can handle IPA/release install.
+      if (Platform.OS === 'ios' || !/\.apk(\?|$)/i.test(targetDownloadUrl)) {
+        setDownloadProgress(100);
+        progressAnim.setValue(1);
+        setDownloadStatusLabel('Opening Official GitHub Release...');
+        await Linking.openURL(
+          targetDownloadUrl.startsWith('http') ? targetDownloadUrl : targetGitHubUrl
+        );
+        return;
+      }
+
       const localApkPath = `${FileSystem.cacheDirectory}ashirwad-connect-v${sanitizedVer}.apk`;
 
-      setDownloadStatusLabel(`Downloading Ashirwad Connect v${latestVersion}...`);
+      setDownloadStatusLabel(`Downloading Ashirwad Connect v${latestVersion} from GitHub...`);
 
       const downloadResumable = FileSystem.createDownloadResumable(
         targetDownloadUrl,
@@ -362,8 +389,18 @@ export const AshirwadAppUpdateModal: React.FC<AshirwadAppUpdateModalProps> = ({
           </View>
 
           <Text style={styles.footerNote}>
-            Direct official package from Ashirwad Enterprises Distribution Network.
+            {source === 'github_release'
+              ? 'Verified Release Package • github.com/ashirwad682/Ashirwad-Enterprises-Mobile-App'
+              : 'Direct official package from Ashirwad Enterprises Distribution Network.'}
           </Text>
+
+          <TouchableOpacity
+            onPress={() => Linking.openURL(targetGitHubUrl).catch(() => {})}
+            activeOpacity={0.75}
+            style={styles.githubLinkBtn}
+          >
+            <Text style={styles.githubLinkText}>🐙 View Official Release on GitHub ↗</Text>
+          </TouchableOpacity>
         </View>
       </View>
     </Modal>
@@ -564,5 +601,15 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     textAlign: 'center',
     marginTop: 12,
+  },
+  githubLinkBtn: {
+    marginTop: 8,
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  githubLinkText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#2563eb',
   },
 });

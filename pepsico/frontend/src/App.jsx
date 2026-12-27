@@ -27,6 +27,7 @@ import GlobalLoadingOverlay from './components/GlobalLoadingOverlay'
 import BrandVideoLogo from './components/BrandVideoLogo'
 import GlobalIssueReporter from './components/GlobalIssueReporter'
 import HomePageBackground from './components/HomePageBackground'
+import MobileAuthBridge from './components/MobileAuthBridge'
 
 // Landing is the most critical page — eagerly loaded for instant FCP
 import Landing from './pages/Landing'
@@ -162,6 +163,7 @@ export default function App() {
                             <GlobalLoadingOverlay />
                             <PatrioticGlow />
                             <ScrollToTop />
+                            <MobileAuthBridge />
                             <DevAuthHelper />
                             <Navbar />
                             <main id="main-content" role="main" style={{ flex: '1 0 auto', width: '100%', minHeight: '100vh', display: 'flex', flexDirection: 'column', position: 'relative' }}>
@@ -194,6 +196,8 @@ export default function App() {
                                 <Route path="/login" element={<Login />} />
                                 <Route path="/register" element={<Register />} />
                                 <Route path="/reset-password" element={<ResetPassword />} />
+                                <Route path="/mobile-auth" element={<MobileAuthBridge />} />
+                                <Route path="/auth/callback" element={<MobileAuthBridge />} />
 
                                 {/* Direct cart & checkout route shortcuts */}
                                 <Route path="/cart" element={<Navigate to="/dashboard/cart" replace />} />
