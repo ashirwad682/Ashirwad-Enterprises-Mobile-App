@@ -1,13 +1,31 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { UserProfile, UserRole } from '@ashirwad/types';
-import { setAuthTokens, clearAuthTokens, settingsApi, supabase, userApi, persistentCache } from '@ashirwad/api';
+import { setAuthTokens, clearAuthTokens, settingsApi, supabase, supabaseAuth, userApi, persistentCache } from '@ashirwad/api';
 import { cleanCustomerName, isCustomerPremium } from '@ashirwad/utils';
 import { BiometricService, BiometricType, BiometricCapabilities, BiometricAuthResult } from './biometric';
-import { SessionService, AuthMethod, RestoredSession } from './session';
+import {
+  SessionService,
+  AuthMethod,
+  RestoredSession,
+  safeStore,
+  SECURE_KEY_SESSION_TOKEN,
+  SECURE_KEY_REFRESH_TOKEN,
+  SECURE_KEY_REVOKED_NOTICE,
+} from './session';
+import { AppLockService, AppLockConfig, AppLockTimeoutSeconds, PinVerificationResult } from './appLock';
 
-export { BiometricService, SessionService };
-export type { BiometricType, BiometricCapabilities, BiometricAuthResult, AuthMethod, RestoredSession };
+export { BiometricService, SessionService, AppLockService, safeStore, SECURE_KEY_REVOKED_NOTICE };
+export type {
+  BiometricType,
+  BiometricCapabilities,
+  BiometricAuthResult,
+  AuthMethod,
+  RestoredSession,
+  AppLockConfig,
+  AppLockTimeoutSeconds,
+  PinVerificationResult,
+};
 
 export interface DevTestAccount {
   role: 'user' | 'admin' | 'manager' | 'delivery_partner' | 'warehouse';
@@ -101,6 +119,7 @@ export interface VerifyCredentialsResult {
   success: boolean;
   user?: UserProfile;
   token?: string;
+  refreshToken?: string;
   error?: string;
 }
 
@@ -109,12 +128,13 @@ interface AuthContextType extends AuthState {
   completeAuthenticatedLogin: (params: {
     user: UserProfile;
     token: string;
+    refreshToken?: string;
     authMethod: AuthMethod;
     biometricType?: BiometricType;
     locationData?: any;
   }) => Promise<void>;
   loginWithSupabase: (email: string, password: string, locationData?: any) => Promise<{ success: boolean; error?: string }>;
-  loginUser: (token: string, user: UserProfile, deviceId?: string, authMethod?: AuthMethod) => Promise<boolean>;
+  loginUser: (token: string, user: UserProfile, deviceId?: string, authMethod?: AuthMethod, locationData?: any, refreshToken?: string) => Promise<boolean>;
   loginAdmin: (adminKey: string) => void;
   loginManager: (managerToken: string, managerData: any) => void;
   loginDeliveryPartner: (partnerId: string, token: string, partnerData: any) => void;
@@ -123,6 +143,13 @@ interface AuthContextType extends AuthState {
   refreshUser: () => Promise<void>;
   logout: (reason?: string) => void;
   activeSessionId?: string | null;
+  isAppLocked: boolean;
+  isPrivacyShielded: boolean;
+  appLockConfig: AppLockConfig | null;
+  unlockApp: () => void;
+  lockApp: () => void;
+  refreshAppLockConfig: () => Promise<AppLockConfig | null>;
+  setBiometricPromptActive: (active: boolean) => void;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -144,6 +171,13 @@ const AuthContext = createContext<AuthContextType>({
   refreshUser: async () => {},
   logout: () => {},
   activeSessionId: null,
+  isAppLocked: false,
+  isPrivacyShielded: false,
+  appLockConfig: null,
+  unlockApp: () => {},
+  lockApp: () => {},
+  refreshAppLockConfig: async () => null,
+  setBiometricPromptActive: () => {},
 });
 
 export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: UserRole }> = ({
@@ -159,9 +193,56 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
     error: null,
   });
 
-  const activeSessionIdRef = useRef<string | null>(null);
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(false);
+  const [isPrivacyShielded, setIsPrivacyShielded] = useState<boolean>(false);
+  const [appLockConfig, setAppLockConfig] = useState<AppLockConfig | null>(null);
 
-  // Restore persistent authenticated session on app launch
+  const activeSessionIdRef = useRef<string | null>(null);
+  const appLockConfigRef = useRef<AppLockConfig | null>(null);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState || 'active');
+  const backgroundedAtRef = useRef<number | null>(null);
+  const biometricPromptActiveRef = useRef<boolean>(false);
+  const isAuthenticatedRef = useRef<boolean>(false);
+  const userIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    appLockConfigRef.current = appLockConfig;
+  }, [appLockConfig]);
+
+  useEffect(() => {
+    isAuthenticatedRef.current = state.isAuthenticated;
+    userIdRef.current = state.user?.id || null;
+  }, [state.isAuthenticated, state.user?.id]);
+
+  const setBiometricPromptActive = useCallback((active: boolean) => {
+    biometricPromptActiveRef.current = active;
+  }, []);
+
+  const refreshAppLockConfig = useCallback(async (overrideUserId?: string): Promise<AppLockConfig | null> => {
+    const uid = overrideUserId || userIdRef.current;
+    if (!uid) {
+      appLockConfigRef.current = null;
+      setAppLockConfig(null);
+      return null;
+    }
+    const cfg = await AppLockService.getConfig(uid);
+    appLockConfigRef.current = cfg;
+    setAppLockConfig(cfg);
+    return cfg;
+  }, []);
+
+  const unlockApp = useCallback(() => {
+    backgroundedAtRef.current = null;
+    setIsPrivacyShielded(false);
+    setIsAppLocked(false);
+  }, []);
+
+  const lockApp = useCallback(() => {
+    if (!isAuthenticatedRef.current) return;
+    setIsAppLocked(true);
+  }, []);
+
+  // Restore persistent authenticated session on app launch (and enforce App Lock when reopened after closing)
   useEffect(() => {
     let isMounted = true;
 
@@ -171,6 +252,14 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
         if (!isMounted) return;
 
         if (restored) {
+          const cfg = await AppLockService.getConfig(restored.user.id);
+          const shouldLock = await AppLockService.shouldLockOnLaunch(restored.user.id);
+          if (!isMounted) return;
+
+          appLockConfigRef.current = cfg;
+          setAppLockConfig(cfg);
+          setIsAppLocked(shouldLock);
+
           activeSessionIdRef.current = restored.sessionId;
           setAuthTokens({ userToken: restored.token });
           setState({
@@ -181,9 +270,12 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
             loading: false,
             error: null,
           });
-          console.log(`[AuthProvider] Restored persistent session: ${restored.sessionId} (${restored.user.email})`);
+          console.log(`[AuthProvider] Restored persistent session: ${restored.sessionId} (${restored.user.email}) | AppLocked=${shouldLock}`);
         } else {
           activeSessionIdRef.current = null;
+          appLockConfigRef.current = null;
+          setAppLockConfig(null);
+          setIsAppLocked(false);
           setAuthTokens({ userToken: undefined });
           setState({
             isAuthenticated: false,
@@ -196,6 +288,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
         }
       } catch (err: any) {
         if (!isMounted) return;
+        setIsAppLocked(false);
         setState({
           isAuthenticated: false,
           role: null,
@@ -209,8 +302,20 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
 
     initSession();
 
+    const { data: authListener } = supabaseAuth.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'TOKEN_REFRESHED' && session?.access_token && isAuthenticatedRef.current) {
+        setAuthTokens({ userToken: session.access_token });
+        await safeStore.setItemAsync(SECURE_KEY_SESSION_TOKEN, session.access_token).catch(() => {});
+        if (session.refresh_token) {
+          await safeStore.setItemAsync(SECURE_KEY_REFRESH_TOKEN, session.refresh_token).catch(() => {});
+        }
+        setState((prev) => (prev.isAuthenticated ? { ...prev, token: session.access_token } : prev));
+      }
+    });
+
     return () => {
       isMounted = false;
+      authListener?.subscription?.unsubscribe();
     };
   }, []);
 
@@ -225,6 +330,11 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
     }
 
     activeSessionIdRef.current = null;
+    backgroundedAtRef.current = null;
+    appLockConfigRef.current = null;
+    setAppLockConfig(null);
+    setIsAppLocked(false);
+    setIsPrivacyShielded(false);
     clearAuthTokens();
     if (uid) {
       persistentCache.clearUserCache(uid).catch(() => {});
@@ -241,12 +351,64 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
     console.log(`[AuthProvider] User logged out explicitly (${validReason}). Session terminated and user cache cleared.`);
   }, [state.user?.id]);
 
-  // Keep session synchronized: when app comes to foreground, update activity in database
-  // Note: DO NOT log out on background, minimize, restart, or date rollover!
+  // AppState lifecycle handler:
+  // 1. Update session activity when active
+  // 2. Apply privacy shield when app enters background/inactive (unless biometric prompt is open)
+  // 3. Enforce App Lock cleanly when closed/backgrounded & reopened according to timeout
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
-      if (nextAppState === 'active' && activeSessionIdRef.current) {
-        SessionService.updateActivity(activeSessionIdRef.current).catch(() => {});
+    const subscription = AppState.addEventListener('change', async (nextAppState: AppStateStatus) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextAppState;
+
+      if (!isAuthenticatedRef.current) {
+        setIsPrivacyShielded(false);
+        return;
+      }
+
+      if (nextAppState === 'background') {
+        if (!biometricPromptActiveRef.current) {
+          backgroundedAtRef.current = Date.now();
+          const cfg = appLockConfigRef.current;
+          if (cfg?.enabled) {
+            setIsPrivacyShielded(true);
+            if ((cfg.lockTimeoutSeconds ?? 0) === 0 && (cfg.hasPin || cfg.useBiometrics)) {
+              setIsAppLocked(true);
+            }
+          }
+        }
+        return;
+      }
+
+      if (nextAppState === 'inactive') {
+        if (!biometricPromptActiveRef.current && appLockConfigRef.current?.enabled) {
+          setIsPrivacyShielded(true);
+        }
+        return;
+      }
+
+      if (nextAppState === 'active') {
+        setIsPrivacyShielded(false);
+        if (activeSessionIdRef.current) {
+          SessionService.updateActivity(activeSessionIdRef.current).catch(() => {});
+        }
+
+        const uid = userIdRef.current;
+        if (!biometricPromptActiveRef.current && uid && prevState !== 'active') {
+          const cfg = await AppLockService.getConfig(uid);
+          appLockConfigRef.current = cfg;
+          setAppLockConfig(cfg);
+
+          if (cfg.enabled && (cfg.hasPin || cfg.useBiometrics)) {
+            const timeoutMs = (cfg.lockTimeoutSeconds ?? 0) * 1000;
+            if (backgroundedAtRef.current !== null) {
+              const elapsed = Date.now() - backgroundedAtRef.current;
+              if (elapsed >= timeoutMs) {
+                setIsAppLocked(true);
+              }
+            }
+          }
+        }
+        backgroundedAtRef.current = null;
       }
     });
 
@@ -254,6 +416,31 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       subscription.remove();
     };
   }, []);
+
+  // Continuous Active-Session Validation every 25 seconds (Website ProtectedRoute parity)
+  useEffect(() => {
+    if (!state.isAuthenticated || !state.user?.id) return;
+    const uid = state.user.id;
+    if (uid.startsWith('dev-')) return;
+
+    let cancelled = false;
+    const checkSession = async () => {
+      const sid = activeSessionIdRef.current;
+      if (!sid || cancelled) return;
+      const validation = await SessionService.validateCurrentSession(uid, sid);
+      if (!cancelled && validation && validation.valid === false) {
+        const reason = validation.reason || 'Logged out due to new login on another device.';
+        await safeStore.setItemAsync(SECURE_KEY_REVOKED_NOTICE, reason).catch(() => {});
+        logout(reason);
+      }
+    };
+
+    const interval = setInterval(checkSession, 25000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [state.isAuthenticated, state.user?.id, logout]);
 
   /**
    * Verify user credentials against Supabase Auth and database WITHOUT immediately establishing a session.
@@ -311,7 +498,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       }
 
       // 1. Verify credentials directly with Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+      const { data: authData, error: authError } = await supabaseAuth.auth.signInWithPassword({
         email: trimmedEmail,
         password: trimmedPassword,
       });
@@ -345,7 +532,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       }
 
       if (!dbUser) {
-        await supabase.auth.signOut().catch(() => {});
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
         return {
           success: false,
           error: 'Account not found in partner registry. Please register first or contact customer support.',
@@ -354,7 +541,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
 
       // 3. Check if user is blocked/deactivated
       if (dbUser.is_blocked) {
-        await supabase.auth.signOut().catch(() => {});
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
         return {
           success: false,
           error: 'Your account has been deactivated or blocked. Please contact Ashirwad Enterprises support.',
@@ -364,7 +551,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       // 4. Role authorization: strictly role 'user' for retail app
       const userRole = (dbUser.role || '').toLowerCase().trim();
       if (userRole !== 'user') {
-        await supabase.auth.signOut().catch(() => {});
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
         return {
           success: false,
           error: 'Access denied. This application is exclusively for retail & wholesale customers.',
@@ -393,11 +580,13 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       };
 
       const token = authData.session?.access_token || 'supabase_token_' + Date.now();
+      const refreshToken = authData.session?.refresh_token;
 
       return {
         success: true,
         user: profile,
         token,
+        refreshToken,
       };
     } catch (err: any) {
       return {
@@ -414,16 +603,25 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
   const completeAuthenticatedLogin = useCallback(async (params: {
     user: UserProfile;
     token: string;
+    refreshToken?: string;
     authMethod: AuthMethod;
     biometricType?: BiometricType;
     locationData?: any;
   }): Promise<void> => {
-    const { user, token, authMethod, biometricType = 'none', locationData } = params;
+    const { user, token, refreshToken, authMethod, biometricType = 'none', locationData } = params;
+
+    // Single-Session Token Cleanup: invalidate other Supabase refresh tokens for this account (Website parity)
+    if (token && !token.startsWith('local_dev_token_')) {
+      try {
+        await supabaseAuth.auth.signOut({ scope: 'others' });
+      } catch (_) {}
+    }
 
     // Create session in DB and Keychain/Keystore
     const { sessionId } = await SessionService.createSession({
       user,
       token,
+      refreshToken,
       authMethod,
       biometricType,
       locationData,
@@ -431,6 +629,10 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
 
     activeSessionIdRef.current = sessionId;
     setAuthTokens({ userToken: token });
+    setIsAppLocked(false);
+    setIsPrivacyShielded(false);
+    backgroundedAtRef.current = null;
+    await refreshAppLockConfig(user.id);
 
     setState({
       isAuthenticated: true,
@@ -442,7 +644,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
     });
 
     console.log(`[Auth] User authenticated successfully: ${user.email} (Method: ${authMethod}, Session: ${sessionId})`);
-  }, []);
+  }, [refreshAppLockConfig]);
 
   /**
    * Complete login flow with Supabase. Checks credentials, checks biometric enrollment,
@@ -488,6 +690,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       await completeAuthenticatedLogin({
         user,
         token,
+        refreshToken: verifyResult.refreshToken,
         authMethod,
         biometricType,
         locationData,
@@ -499,7 +702,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
     }
   }, [verifyCredentials, completeAuthenticatedLogin]);
 
-  const loginUser = useCallback(async (token: string, user: UserProfile, deviceId?: string, authMethod: AuthMethod = 'password_only'): Promise<boolean> => {
+  const loginUser = useCallback(async (token: string, user: UserProfile, deviceId?: string, authMethod: AuthMethod = 'password_only', locationData?: any, refreshToken?: string): Promise<boolean> => {
     try {
       const rawName = user.full_name || '';
       const isPremium = isCustomerPremium(user);
@@ -514,8 +717,10 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       await completeAuthenticatedLogin({
         user: cleanUser,
         token,
+        refreshToken,
         authMethod,
         biometricType: 'none',
+        locationData,
       });
 
       if (deviceId) {
@@ -636,6 +841,13 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
         refreshUser,
         logout,
         activeSessionId: activeSessionIdRef.current,
+        isAppLocked,
+        isPrivacyShielded,
+        appLockConfig,
+        unlockApp,
+        lockApp,
+        refreshAppLockConfig: () => refreshAppLockConfig(),
+        setBiometricPromptActive,
       }}
     >
       {children}

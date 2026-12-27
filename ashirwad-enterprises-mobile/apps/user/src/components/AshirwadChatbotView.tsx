@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -13,12 +13,31 @@ import {
   Linking,
   Alert,
   SafeAreaView,
+  AppState,
+  Modal,
+  ActivityIndicator,
+  NativeModules,
+  NativeEventEmitter,
+  PermissionsAndroid,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
-import { chatbotApi } from '@ashirwad/api';
-import { isCustomerPremium } from '@ashirwad/utils';
+import { chatbotApi, premiumApi } from '@ashirwad/api';
+import {
+  isCustomerPremium,
+  cleanCustomerName,
+  getExactFestivalContext,
+  toKolkataDateStr,
+} from '@ashirwad/utils';
 import * as FileSystem from 'expo-file-system';
+import { AshirwadFestiveLogo } from './AshirwadFestiveLogo';
+import { BlurredAmbientBackground } from './BlurredAmbientBackground';
+import {
+  AshirwadRazorpayModal,
+  RazorpayModalOptions,
+  RazorpayPaymentSuccessData,
+  RazorpayPaymentErrorData,
+} from './AshirwadRazorpayModal';
 
 // Global in-memory cache of messages by user ID to guarantee instant, 0-ms preservation across modal open/close
 const globalChatMemoryStore: Record<string, ChatMessage[]> = {};
@@ -142,6 +161,20 @@ export interface PremiumDataItem {
   walletBalance?: number;
 }
 
+export interface ProfileDataItem {
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  accountUid?: string;
+  memberSince?: string;
+  kycStatus?: string;
+  tierLabel?: string;
+  isPremium?: boolean;
+  walletBalance?: number;
+  totalOrders?: number;
+  totalSpent?: number;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'bot';
@@ -157,6 +190,7 @@ export interface ChatMessage {
   followUps?: string[];
   navRoutes?: Array<{ url: string; label: string }>;
   premiumData?: PremiumDataItem | null;
+  profileData?: ProfileDataItem | null;
   isPremiumQuery?: boolean;
   isPremiumCancellationQuery?: boolean;
   isExplainCancelPolicyQuery?: boolean;
@@ -213,18 +247,87 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
   isModal = true,
 }) => {
   const { theme, isDark } = useTheme();
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const isVip = isCustomerPremium(user);
 
   const userKey = user?.id || 'guest';
 
-  // Helper to build default initial welcome message
-  const createDefaultWelcomeMsg = (): ChatMessage => ({
-    id: 'welcome_card',
-    sender: 'bot',
-    text: `Welcome to **Ashirwad Enterprises** wholesale portal.\nI'm your **AI Wholesale Concierge**.\n\nI am here to provide you with complete solutions regarding our wholesale inventory, volume pricing, order tracking, and support.\n\n**How can I help you today?**`,
-    time: 'Just now',
-    followUps: isVip
+  // Live reactive festival detection in IST (`Asia/Kolkata`) — strictly ON the exact festival day(s) ONLY
+  const [festivalDateKey, setFestivalDateKey] = useState(() => toKolkataDateStr(new Date()));
+  const [isReadingGreeting, setIsReadingGreeting] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [isListeningComposer, setIsListeningComposer] = useState(false);
+  const [isListeningVoiceModal, setIsListeningVoiceModal] = useState(false);
+  const [isVoiceMuted, setIsVoiceMuted] = useState(false);
+  const [isHandsFreeLoop, setIsHandsFreeLoop] = useState(true);
+  const [micAudioLevel, setMicAudioLevel] = useState(0);
+  const [voiceTurns, setVoiceTurns] = useState<Array<{ id: string; question: string; replyMsg: ChatMessage }>>([]);
+  const [voiceSpokenQuestion, setVoiceSpokenQuestion] = useState('');
+  const [voiceBotMsg, setVoiceBotMsg] = useState<ChatMessage | null>(null);
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+  const [voicePromptInput, setVoicePromptInput] = useState('');
+  const [voiceReplyText, setVoiceReplyText] = useState('');
+  const [voiceLoading, setVoiceLoading] = useState(false);
+  const [isSummarizing, setIsSummarizing] = useState(false);
+  const [upgradingPremium, setUpgradingPremium] = useState(false);
+  const [showRazorpayModal, setShowRazorpayModal] = useState(false);
+  const [razorpayOptions, setRazorpayOptions] = useState<RazorpayModalOptions | null>(null);
+  const readingTimerRef = useRef<any>(null);
+  const silenceAutoTimerRef = useRef<any>(null);
+  const handsFreeResumeTimerRef = useRef<any>(null);
+  const listenTargetRef = useRef<'composer' | 'voice_modal' | null>(null);
+  const liveTranscriptRef = useRef<string>('');
+  const autoSubmittedForSessionRef = useRef<boolean>(false);
+  const voiceModalOpenRef = useRef<boolean>(false);
+  const handsFreeLoopRef = useRef<boolean>(true);
+  const speakingOriginRef = useRef<'voice_modal' | 'text_chat' | null>(null);
+  const handleSendRef = useRef<any>(null);
+  const handleVoiceSubmitRef = useRef<any>(null);
+  const startVoiceCaptureRef = useRef<any>(null);
+
+  useEffect(() => {
+    voiceModalOpenRef.current = isVoiceModalOpen;
+  }, [isVoiceModalOpen]);
+
+  useEffect(() => {
+    handsFreeLoopRef.current = isHandsFreeLoop;
+  }, [isHandsFreeLoop]);
+
+  const syncFestivalContext = useCallback(() => {
+    const nextDateKey = toKolkataDateStr(new Date());
+    setFestivalDateKey((prev) => (prev === nextDateKey ? prev : nextDateKey));
+  }, []);
+
+  useEffect(() => {
+    syncFestivalContext();
+    const timer = setInterval(syncFestivalContext, 60000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncFestivalContext();
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [syncFestivalContext]);
+
+  // Strict exact-day festival resolver: never returns active before or after the festival day
+  const activeFestival = useMemo(() => {
+    try {
+      const ctx = getExactFestivalContext(new Date());
+      return ctx.isFestivalToday && ctx.festival ? ctx.festival : null;
+    } catch {
+      return null;
+    }
+  }, [festivalDateKey]);
+
+  const cleanUserFullName = useMemo(() => {
+    const cleaned = cleanCustomerName(user?.full_name);
+    if (cleaned) return cleaned.toUpperCase();
+    return user?.email ? String(user.email).split('@')[0].toUpperCase() : 'PARTNER';
+  }, [user?.full_name, user?.email]);
+
+  const getWelcomeQuickActions = useCallback(() => {
+    const baseFollowUps = isVip
       ? [
           'What slab discounts are available for wholesale bulk orders?',
           'Where is my latest order and who is delivering?',
@@ -236,8 +339,119 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
           'Where is my latest order and who is delivering?',
           'What are the VIP Partner membership perks?',
           'How do I change my password in Settings?',
-        ],
+        ];
+    if (activeFestival && Array.isArray(activeFestival.quickActions) && activeFestival.quickActions.length > 0) {
+      return [...activeFestival.quickActions.slice(0, 2), ...baseFollowUps.slice(0, 2)];
+    }
+    return baseFollowUps;
+  }, [isVip, activeFestival]);
+
+  // Helper to build default initial welcome message
+  const createDefaultWelcomeMsg = (): ChatMessage => ({
+    id: 'welcome_card',
+    sender: 'bot',
+    text: `Welcome to **Ashirwad Enterprises** wholesale portal.\nI'm your **Ashirwad Enterprises Assistant**.\n\nI am here to provide you with complete solutions regarding our company, wholesale catalog, and website operations. I am always ready to assist you with any query.\n\n**How can I help you today?**`,
+    time: 'Just now',
+    followUps: getWelcomeQuickActions(),
   });
+
+  const prepareTextForSpeech = useCallback((rawText: string): string => {
+    if (!rawText) return '';
+    return rawText
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/#{1,6}\s*/g, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/[`*_~]/g, '')
+      .replace(/₹\s*([\d,]+(?:\.\d+)?)/g, '$1 rupees')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+      .replace(/[•\-]{1,}\s*/g, '. ')
+      .replace(/\n+/g, '. ')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+      .slice(0, 1400);
+  }, []);
+
+  const stopSpeechPlayback = useCallback(() => {
+    if (readingTimerRef.current) clearTimeout(readingTimerRef.current);
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      } else {
+        NativeModules?.AshirwadVoiceModule?.stopSpeaking?.();
+      }
+    } catch (_) {}
+    setIsReadingGreeting(false);
+    setSpeakingMsgId(null);
+  }, []);
+
+  const speakTextAloud = useCallback(
+    (rawText: string, msgId: string) => {
+      const cleanSpeech = prepareTextForSpeech(rawText);
+      if (!cleanSpeech) return;
+
+      if (speakingMsgId === msgId) {
+        stopSpeechPlayback();
+        return;
+      }
+
+      stopSpeechPlayback();
+      setSpeakingMsgId(msgId);
+      speakingOriginRef.current = msgId.startsWith('voice_') ? 'voice_modal' : 'text_chat';
+      if (msgId === 'welcome') setIsReadingGreeting(true);
+
+      let spokenByNative = false;
+      try {
+        if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          const utter = new SpeechSynthesisUtterance(cleanSpeech);
+          utter.lang = 'en-IN';
+          utter.onend = () => {
+            setSpeakingMsgId(null);
+            setIsReadingGreeting(false);
+          };
+          utter.onerror = () => {
+            setSpeakingMsgId(null);
+            setIsReadingGreeting(false);
+          };
+          window.speechSynthesis.speak(utter);
+          spokenByNative = true;
+        } else if (NativeModules?.AshirwadVoiceModule?.speak) {
+          NativeModules.AshirwadVoiceModule.speak(cleanSpeech, 'en-IN');
+          spokenByNative = true;
+        }
+      } catch (_) {}
+
+      if (!spokenByNative) {
+        if (readingTimerRef.current) clearTimeout(readingTimerRef.current);
+        readingTimerRef.current = setTimeout(() => {
+          setSpeakingMsgId(null);
+          setIsReadingGreeting(false);
+        }, 3500);
+      }
+    },
+    [prepareTextForSpeech, speakingMsgId, stopSpeechPlayback]
+  );
+
+  const handleToggleReadGreeting = () => {
+    if (isReadingGreeting || speakingMsgId === 'welcome') {
+      stopSpeechPlayback();
+      return;
+    }
+    const festivalLine = activeFestival?.wish
+      ? `${String(activeFestival.wish).replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+/u, '')} `
+      : '';
+    const speechText = `${getTimeOfDayGreeting(cleanUserFullName).replace('👋 ', '')} ${festivalLine}Welcome to Ashirwad Enterprises wholesale portal. I am your Ashirwad Enterprises Assistant. How can I help you today?`;
+    speakTextAloud(speechText, 'welcome');
+  };
+
+  useEffect(() => {
+    return () => {
+      if (readingTimerRef.current) clearTimeout(readingTimerRef.current);
+      try {
+        NativeModules?.AshirwadVoiceModule?.stopSpeaking?.();
+        NativeModules?.AshirwadVoiceModule?.stopListening?.();
+      } catch (_) {}
+    };
+  }, []);
 
   // Initialize messages from in-memory cache if available (instant restore on modal re-open)
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
@@ -360,6 +574,8 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
       navigation.navigate('Wallet');
     } else if (clean.includes('premium')) {
       navigation.navigate('PremiumDashboard');
+    } else if (clean.includes('profile')) {
+      navigation.navigate('Profile');
     } else if (clean.includes('settings')) {
       let sec: any = 'all';
       if (clean.includes('security') || clean.includes('password') || clean.includes('session')) sec = 'sessions';
@@ -382,6 +598,169 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
       navigation.navigate('LegalPolicy', { policy: 'privacy' });
     } else {
       navigation.navigate('Home');
+    }
+  };
+
+  // Official Razorpay Gateway VIP Partner Upgrade directly inside Chatbot
+  const handleBuyPremiumWithRazorpay = async () => {
+    const activeUserId = user?.id;
+    if (!activeUserId) {
+      Alert.alert('Sign In Required', 'Please log in with your distributor account to upgrade to B2B VIP Premium.');
+      return;
+    }
+    if (isVip) {
+      Alert.alert('Already Active', 'Your account already holds an active VIP Premium Partnership.');
+      return;
+    }
+    setIsVoiceModalOpen(false);
+    setUpgradingPremium(true);
+    try {
+      const order = await premiumApi.createOrder(activeUserId);
+      if (!order?.order_id) {
+        throw new Error('Could not initialize Razorpay upgrade order.');
+      }
+      setRazorpayOptions({
+        key: order.key_id || 'rzp_test_TRIda2NzWkRfH0',
+        amount: order.amount || 99900,
+        currency: order.currency || 'INR',
+        name: 'Ashirwad Enterprises',
+        description: 'B2B VIP Annual Partner Membership (1 Year)',
+        image: 'https://pepsico-frontend.vercel.app/ashirwad_logo_icon.png',
+        order_id: order.order_id,
+        prefill: {
+          name: cleanCustomerName(user?.full_name) || cleanUserFullName,
+          email: user?.email || '',
+          contact: user?.phone || '',
+        },
+        theme: {
+          color: '#ea580c',
+        },
+      });
+      setShowRazorpayModal(true);
+    } catch (err: any) {
+      Alert.alert('Razorpay Gateway Error', err?.message || 'Unable to launch Razorpay payment gateway.');
+    } finally {
+      setUpgradingPremium(false);
+    }
+  };
+
+  const handleRazorpaySuccess = async (payData: RazorpayPaymentSuccessData) => {
+    setShowRazorpayModal(false);
+    const activeUserId = user?.id;
+    if (!activeUserId) return;
+    setSending(true);
+    try {
+      const result = await premiumApi.verifyAndUpgrade({
+        userId: activeUserId,
+        razorpay_payment_id: payData.razorpay_payment_id,
+        razorpay_order_id: payData.razorpay_order_id,
+        razorpay_signature: payData.razorpay_signature,
+      });
+
+      if (result?.success) {
+        const cleanBase = cleanCustomerName(user?.full_name) || cleanUserFullName;
+        if (updateUser) {
+          updateUser({
+            is_premium: true,
+            full_name: result.user?.full_name || `${cleanBase} [PREMIUM]`,
+          });
+        }
+        const livePrem = await premiumApi.getPremiumDetails(activeUserId);
+        const qrPayload = `https://pepsico-frontend.vercel.app/verify/membership?id=${livePrem.membershipId}&invoice=${livePrem.invoiceNo}&name=${encodeURIComponent(cleanBase)}&uid=${encodeURIComponent(activeUserId)}`;
+        const confirmMsg: ChatMessage = {
+          id: (Date.now() + 2).toString(),
+          sender: 'bot',
+          text:
+            `🎉 **Welcome to Ashirwad B2B VIP Premium!**\n\n` +
+            `Your annual VIP Partner membership has been verified via **Razorpay**.\n\n` +
+            `• **Payment ID:** \`${payData.razorpay_payment_id}\`\n` +
+            `• **Membership ID:** \`${livePrem.membershipId}\`\n` +
+            `• **Express Shipments:** **${livePrem.remainingExpressDeliveries ?? 5} of 5 Free** ready now\n` +
+            `• **AI Voice Assistant:** 🟢 **Unlocked 24/7**`,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          isPremiumQuery: true,
+          isCurrentlyPremium: true,
+          showQrCard: true,
+          premiumData: {
+            isPremium: true,
+            membershipId: livePrem.membershipId,
+            invoiceNum: livePrem.invoiceNo,
+            cleanName: cleanBase,
+            renewalDate: livePrem.annualRenewalDate || livePrem.renewalDate,
+            cycleRenewalDate: livePrem.renewalDate,
+            remainingDeliveries: livePrem.remainingExpressDeliveries ?? 5,
+            estimatedSavings: livePrem.estimatedWholesaleSavings ?? 0,
+            qrImageSrc: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&ecc=M&margin=4&data=${encodeURIComponent(qrPayload)}`,
+            verifyUrl: qrPayload,
+            price: 999,
+          },
+          navRoutes: [{ url: '/dashboard/premium', label: 'Open VIP Portal' }],
+        };
+        setMessages((prev) => [...prev, confirmMsg]);
+      } else if (result?.refunded) {
+        Alert.alert(
+          'Auto-Refund Initiated',
+          `Payment was received, but activation encountered a server error. Automatic refund of ₹${result.amount || 999} has been triggered.`
+        );
+      } else {
+        Alert.alert('Verification Failed', result?.error || 'Could not verify Razorpay signature on server.');
+      }
+    } catch (err: any) {
+      Alert.alert('Upgrade Error', err?.message || 'Verification failed after payment.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleRazorpayError = (err: RazorpayPaymentErrorData) => {
+    setShowRazorpayModal(false);
+    if (err?.description) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now().toString(),
+          sender: 'bot',
+          text: `❌ **VIP Upgrade Payment Not Completed.**\nYour account remains on Standard Tier without any charges. (${err.description})`,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    }
+  };
+
+  const handleSummarizeConversation = async () => {
+    if (messages.length <= 1 || isSummarizing) return;
+    setIsSummarizing(true);
+    try {
+      const historyPayload = messages.map((m) => ({
+        role: m.sender === 'user' ? 'user' : 'assistant',
+        content: m.text,
+      }));
+      const res = await chatbotApi.summarizeConversation({
+        history: historyPayload,
+        userId: user?.id,
+      });
+      const userQueries = messages
+        .filter((m) => m.sender === 'user')
+        .map((m) => m.text)
+        .slice(-4);
+      const summaryText =
+        res?.summary ||
+        `### 📝 Conversation Summary (${messages.length} messages)\n\n` +
+          `• **Topics Discussed:** ${userQueries.length > 0 ? userQueries.join(' • ') : 'Wholesale portal assistance'}\n` +
+          `• **Account Standing:** ${isVip ? '👑 VIP Premium Partner' : '🏢 Standard Account'}\n` +
+          `• **Next Recommended Steps:** Review matched orders, apply cart slab tiers, or open **[Orders](/orders)** for GST PDFs.`;
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now().toString(),
+          sender: 'bot',
+          text: summaryText,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    } finally {
+      setIsSummarizing(false);
     }
   };
 
@@ -449,11 +828,12 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
         },
         cart: { itemsCount: cartItems.length, total: cartTotal },
         history: historyContext,
+        exactFestival: activeFestival,
       });
 
       // Extract raw link routes from bot text
       const extractedNav: Array<{ url: string; label: string }> = [];
-      const linkRegex = /\[([^\]]+)\]\((\/(?:support|dashboard|verify|products|contact|profile|settings|cart|track|terms|shipping|refund|privacy)[^)\s`]*)\)/g;
+      const linkRegex = /\[([^\]]+)\]\((\/(?:support|dashboard|verify|products|contact|profile|settings|cart|track|terms|shipping|refund|privacy|orders)[^)\s`]*)\)/g;
       let match;
       while ((match = linkRegex.exec(response.reply || '')) !== null) {
         const label = match[1].trim();
@@ -487,6 +867,7 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
         followUps: response.followUps && response.followUps.length > 0 ? response.followUps.slice(0, 3) : undefined,
         navRoutes: extractedNav.length > 0 ? extractedNav : undefined,
         premiumData: response.premiumData || null,
+        profileData: response.profileData || null,
         isPremiumQuery: response.isPremiumQuery,
         isPremiumCancellationQuery: response.isPremiumCancellationQuery,
         isExplainCancelPolicyQuery: response.isExplainCancelPolicyQuery,
@@ -501,6 +882,7 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
       };
 
       setMessages((prev) => [...prev, botMsg]);
+      return botMsg;
     } catch {
       const errorMsg: ChatMessage = {
         id: (Date.now() + 1).toString(),
@@ -509,10 +891,282 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, errorMsg]);
+      return errorMsg;
     } finally {
       setSending(false);
     }
   };
+
+  const handleVoicePromptSubmit = async (spokenText?: string) => {
+    const query = (spokenText ?? voicePromptInput).trim();
+    if (!query || voiceLoading) return;
+    setVoicePromptInput('');
+    setVoiceSpokenQuestion(query);
+    setVoiceLoading(true);
+    stopSpeechPlayback();
+    try {
+      const botRes = await handleSend(query);
+      if (botRes?.text) {
+        setVoiceBotMsg(botRes);
+        setVoiceTurns((prev) => [{ id: botRes.id, question: query, replyMsg: botRes }, ...prev].slice(0, 8));
+        const cleanVoice = prepareTextForSpeech(botRes.text);
+        setVoiceReplyText(cleanVoice);
+        if (!isVoiceMuted) {
+          speakTextAloud(botRes.text, `voice_${botRes.id}`);
+        }
+      }
+    } finally {
+      setVoiceLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    handleSendRef.current = handleSend;
+    handleVoiceSubmitRef.current = handleVoicePromptSubmit;
+  });
+
+  const stopVoiceCapture = useCallback(() => {
+    if (silenceAutoTimerRef.current) {
+      clearTimeout(silenceAutoTimerRef.current);
+      silenceAutoTimerRef.current = null;
+    }
+    if (handsFreeResumeTimerRef.current) {
+      clearTimeout(handsFreeResumeTimerRef.current);
+      handsFreeResumeTimerRef.current = null;
+    }
+    try {
+      NativeModules?.AshirwadVoiceModule?.stopListening?.();
+    } catch (_) {}
+    setIsListeningComposer(false);
+    setIsListeningVoiceModal(false);
+    setMicAudioLevel(0);
+  }, []);
+
+  const startVoiceCapture = useCallback(
+    async (target: 'composer' | 'voice_modal') => {
+      const mod = NativeModules?.AshirwadVoiceModule;
+      if (!mod || typeof mod.startListening !== 'function') {
+        Alert.alert(
+          'Voice Dictation Ready',
+          'Microphone recognition requires the latest native build. Tap any suggested chip or type your question.'
+        );
+        return;
+      }
+
+      if (Platform.OS === 'android') {
+        try {
+          const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
+            title: 'Microphone Permission',
+            message: 'Allow Ashirwad Enterprises Assistant to listen to your wholesale voice queries.',
+            buttonPositive: 'Allow',
+            buttonNegative: 'Cancel',
+          });
+          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+            Alert.alert('Permission Needed', 'Microphone permission is required to speak your question.');
+            return;
+          }
+        } catch (_) {}
+      }
+
+      if (silenceAutoTimerRef.current) {
+        clearTimeout(silenceAutoTimerRef.current);
+        silenceAutoTimerRef.current = null;
+      }
+      if (handsFreeResumeTimerRef.current) {
+        clearTimeout(handsFreeResumeTimerRef.current);
+        handsFreeResumeTimerRef.current = null;
+      }
+      stopSpeechPlayback();
+      liveTranscriptRef.current = '';
+      autoSubmittedForSessionRef.current = false;
+      listenTargetRef.current = target;
+      setMicAudioLevel(0.15);
+      if (target === 'composer') {
+        setIsListeningComposer(true);
+        setIsListeningVoiceModal(false);
+      } else {
+        setIsListeningVoiceModal(true);
+        setIsListeningComposer(false);
+        setVoiceSpokenQuestion('');
+      }
+      mod.startListening('en-IN');
+    },
+    [stopSpeechPlayback]
+  );
+
+  useEffect(() => {
+    startVoiceCaptureRef.current = startVoiceCapture;
+  }, [startVoiceCapture]);
+
+  // Auto-start listening when VIP Voice Console opens in Hands-Free mode
+  useEffect(() => {
+    if (isVoiceModalOpen && isVip && isHandsFreeLoop) {
+      const t = setTimeout(() => {
+        if (voiceModalOpenRef.current && !speakingMsgId && !voiceLoading) {
+          startVoiceCaptureRef.current?.('voice_modal');
+        }
+      }, 420);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [isVoiceModalOpen, isVip]);
+
+  const handleToggleComposerMic = () => {
+    if (isListeningComposer) {
+      stopVoiceCapture();
+      const spoken = liveTranscriptRef.current.trim();
+      if (spoken && !autoSubmittedForSessionRef.current) {
+        autoSubmittedForSessionRef.current = true;
+        setInputText('');
+        handleSendRef.current?.(spoken);
+      }
+      return;
+    }
+    startVoiceCapture('composer');
+  };
+
+  const handleToggleVoiceModalMic = () => {
+    if (!isVip) {
+      handleBuyPremiumWithRazorpay();
+      return;
+    }
+    if (speakingMsgId) {
+      stopSpeechPlayback();
+      startVoiceCapture('voice_modal');
+      return;
+    }
+    if (isListeningVoiceModal) {
+      stopVoiceCapture();
+      const spoken = (liveTranscriptRef.current || voicePromptInput).trim();
+      if (spoken && !autoSubmittedForSessionRef.current) {
+        autoSubmittedForSessionRef.current = true;
+        handleVoiceSubmitRef.current?.(spoken);
+      }
+      return;
+    }
+    startVoiceCapture('voice_modal');
+  };
+
+  // Subscribe to native iOS/Android Speech Recognition, Mic RMS & TTS events
+  useEffect(() => {
+    const mod = NativeModules?.AshirwadVoiceModule;
+    if (!mod) return;
+    const emitter = new NativeEventEmitter(mod);
+
+    const commitAutoSearch = (transcriptText: string, target: 'composer' | 'voice_modal' | null) => {
+      const clean = transcriptText.trim();
+      if (!clean || autoSubmittedForSessionRef.current) return;
+      autoSubmittedForSessionRef.current = true;
+      listenTargetRef.current = null;
+      if (silenceAutoTimerRef.current) {
+        clearTimeout(silenceAutoTimerRef.current);
+        silenceAutoTimerRef.current = null;
+      }
+      try {
+        NativeModules?.AshirwadVoiceModule?.stopListening?.();
+      } catch (_) {}
+      setIsListeningComposer(false);
+      setIsListeningVoiceModal(false);
+      setMicAudioLevel(0);
+
+      if (target === 'voice_modal' && voiceModalOpenRef.current) {
+        setVoicePromptInput('');
+        handleVoiceSubmitRef.current?.(clean);
+      } else if (target === 'composer') {
+        setInputText('');
+        handleSendRef.current?.(clean);
+      }
+    };
+
+    const subResult = emitter.addListener('onSpeechResult', (ev: { transcript?: string; isFinal?: boolean }) => {
+      const txt = (ev?.transcript || '').trim();
+      if (!txt) return;
+      liveTranscriptRef.current = txt;
+      const target = listenTargetRef.current;
+
+      if (target === 'voice_modal') {
+        setVoicePromptInput(txt);
+        setVoiceSpokenQuestion(txt);
+      } else if (target === 'composer') {
+        setInputText(txt);
+      }
+
+      if (ev?.isFinal) {
+        commitAutoSearch(txt, target);
+      } else if (txt.length >= 2) {
+        // Automatic Silence / Pause Detection (~1.6s after user stops speaking -> auto search!)
+        if (silenceAutoTimerRef.current) clearTimeout(silenceAutoTimerRef.current);
+        silenceAutoTimerRef.current = setTimeout(() => {
+          commitAutoSearch(liveTranscriptRef.current, listenTargetRef.current);
+        }, 1600);
+      }
+    });
+
+    const subEnd = emitter.addListener('onSpeechEnd', (ev: { transcript?: string }) => {
+      const finalTxt = (ev?.transcript || liveTranscriptRef.current || '').trim();
+      const target = listenTargetRef.current;
+      if (finalTxt && !autoSubmittedForSessionRef.current) {
+        commitAutoSearch(finalTxt, target);
+      } else {
+        listenTargetRef.current = null;
+        setIsListeningComposer(false);
+        setIsListeningVoiceModal(false);
+        setMicAudioLevel(0);
+      }
+    });
+
+    const subLevel = emitter.addListener('onAudioLevel', (ev: { level?: number }) => {
+      const lvl = Number(ev?.level ?? 0);
+      if (!isNaN(lvl)) setMicAudioLevel(Math.max(0.08, Math.min(1, lvl)));
+    });
+
+    const subError = emitter.addListener('onSpeechError', (ev: { error?: string }) => {
+      const spokenSoFar = liveTranscriptRef.current.trim();
+      const target = listenTargetRef.current;
+      if (spokenSoFar.length >= 2 && !autoSubmittedForSessionRef.current && /timeout|no match|speech/i.test(ev?.error || '')) {
+        commitAutoSearch(spokenSoFar, target);
+        return;
+      }
+      listenTargetRef.current = null;
+      if (silenceAutoTimerRef.current) {
+        clearTimeout(silenceAutoTimerRef.current);
+        silenceAutoTimerRef.current = null;
+      }
+      setIsListeningComposer(false);
+      setIsListeningVoiceModal(false);
+      setMicAudioLevel(0);
+      if (ev?.error && !/cancel|no speech/i.test(ev.error)) {
+        Alert.alert('Voice Recognition', ev.error);
+      }
+    });
+
+    const subTtsDone = emitter.addListener('onTtsDone', () => {
+      const origin = speakingOriginRef.current;
+      speakingOriginRef.current = null;
+      setSpeakingMsgId(null);
+      setIsReadingGreeting(false);
+
+      // Continuous Hands-Free Conversation Loop inside VIP Voice Console
+      if (origin === 'voice_modal' && voiceModalOpenRef.current && handsFreeLoopRef.current) {
+        if (handsFreeResumeTimerRef.current) clearTimeout(handsFreeResumeTimerRef.current);
+        handsFreeResumeTimerRef.current = setTimeout(() => {
+          if (voiceModalOpenRef.current && handsFreeLoopRef.current) {
+            startVoiceCaptureRef.current?.('voice_modal');
+          }
+        }, 550);
+      }
+    });
+
+    return () => {
+      if (silenceAutoTimerRef.current) clearTimeout(silenceAutoTimerRef.current);
+      if (handsFreeResumeTimerRef.current) clearTimeout(handsFreeResumeTimerRef.current);
+      subResult.remove();
+      subEnd.remove();
+      subLevel.remove();
+      subError.remove();
+      subTtsDone.remove();
+    };
+  }, []);
 
   const handleClearChat = () => {
     Alert.alert(
@@ -533,19 +1187,7 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
               sender: 'bot',
               text: `🧹 **Chat conversation cleared!**\n\nWelcome to **Ashirwad Enterprises** wholesale portal. How can I assist you with inventory, bulk volume slabs, order tracking, or policies today?`,
               time: 'Just now',
-              followUps: isVip
-                ? [
-                    'What slab discounts are available for wholesale bulk orders?',
-                    'Where is my latest order and who is delivering?',
-                    'Show my VIP QR Pass',
-                    'How many free express deliveries do I have left?',
-                  ]
-                : [
-                    'What slab discounts are available for wholesale bulk orders?',
-                    'Where is my latest order and who is delivering?',
-                    'What are the VIP Partner membership perks?',
-                    'How do I change my password in Settings?',
-                  ],
+              followUps: getWelcomeQuickActions(),
             };
             globalChatMemoryStore[userKey] = [freshWelcome];
             setMessages([freshWelcome]);
@@ -732,19 +1374,22 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
     );
   };
 
+  const [inputFocused, setInputFocused] = useState(false);
+
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: isDark ? '#0f172a' : '#ffffff' }]}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: isDark ? '#0b1220' : '#ffffff' }]}>
+      <BlurredAmbientBackground />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[styles.container, { backgroundColor: isDark ? '#0b1120' : '#ffffff' }]}
+        style={[styles.container, { backgroundColor: 'transparent' }]}
       >
-        {/* Top Header */}
+        {/* Top Website-Synced Header */}
         <View
           style={[
             styles.header,
             {
-              backgroundColor: isDark ? '#0f172a' : '#ffffff',
-              borderBottomColor: isDark ? '#1e293b' : '#f1f5f9',
+              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.97)',
+              borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(226, 232, 240, 0.85)',
             },
           ]}
         >
@@ -758,60 +1403,158 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
                     navigation.navigate('Home');
                   }
                 }}
-                style={[styles.headerBackBtn, { backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                style={[
+                  styles.headerBackBtn,
+                  {
+                    backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                    borderColor: isDark ? '#334155' : '#e2e8f0',
+                  },
+                ]}
                 accessibilityLabel="Back"
               >
-                <Text style={[styles.headerBackText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>←</Text>
+                <Text style={[styles.headerBackText, { color: isDark ? '#f8fafc' : '#0a1d53' }]}>‹</Text>
               </TouchableOpacity>
             )}
-            <View style={styles.headerAvatarContainer}>
-            <Image
-              source={require('../../assets/ashirwad_logo_icon.png')}
-              style={styles.headerAvatarLogo}
-              resizeMode="contain"
-            />
-          </View>
-          <View>
-            <View style={styles.headerTitleRow}>
-              <Text style={[styles.headerTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                Ashirwad AI Chatbot 24/7
-              </Text>
-              <View style={styles.aiBadge}>
-                <Text style={styles.aiBadgeText}>AI</Text>
+            <View
+              style={[
+                styles.headerAvatarContainer,
+                {
+                  backgroundColor: isDark ? '#1e293b' : '#ffffff',
+                  borderColor: isDark ? '#ea580c' : '#e2e8f0',
+                },
+              ]}
+            >
+              <AshirwadFestiveLogo size={32} shape="circle" backgroundColor="#ffffff" />
+              <View style={styles.headerAvatarOnlineDot} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={styles.headerTitleRow}>
+                <Text style={[styles.headerTitle, { color: isDark ? '#f8fafc' : '#0a1d53' }]} numberOfLines={1}>
+                  Ashirwad Assistant
+                </Text>
+                <View style={styles.aiBadge}>
+                  <Text style={styles.aiBadgeText}>AI</Text>
+                </View>
+              </View>
+              <View style={styles.headerSubtitleRow}>
+                <View style={styles.liveDot} />
+                <Text
+                  style={[styles.headerSubtitle, { color: isDark ? '#94a3b8' : '#475569' }]}
+                  numberOfLines={1}
+                >
+                  Authorized Distributor
+                </Text>
+                {activeFestival && (
+                  <View
+                    style={[
+                      styles.headerFestivalPill,
+                      {
+                        backgroundColor: isDark ? 'rgba(234, 88, 12, 0.22)' : '#fef3c7',
+                        borderColor: isDark ? 'rgba(251, 146, 60, 0.5)' : '#fdba74',
+                      },
+                    ]}
+                  >
+                    <Text style={styles.headerFestivalIcon}>{activeFestival.icon || '✨'}</Text>
+                    <Text
+                      style={[
+                        styles.headerFestivalText,
+                        { color: isDark ? '#fed7aa' : '#9a3412' },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {activeFestival.name}
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
-            <View style={styles.headerSubtitleRow}>
-              <View style={styles.liveDot} />
-              <Text style={styles.headerSubtitle}>Live • Authorized Concierge</Text>
-            </View>
+          </View>
+
+          <View style={styles.headerRightActions}>
+            {/* 1. Summarize Conversation */}
+            <TouchableOpacity
+              onPress={handleSummarizeConversation}
+              disabled={isSummarizing || messages.length <= 1}
+              style={[
+                styles.headerIconBtn,
+                {
+                  backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                  borderColor: isDark ? '#334155' : '#e2e8f0',
+                  opacity: messages.length <= 1 ? 0.4 : 1,
+                },
+              ]}
+              accessibilityLabel="Summarize Conversation"
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            >
+              {isSummarizing ? (
+                <ActivityIndicator size="small" color="#ea580c" />
+              ) : (
+                <Text style={[styles.headerIconText, { color: isDark ? '#cbd5e1' : '#475569', fontSize: 13 }]}>📄</Text>
+              )}
+            </TouchableOpacity>
+
+            {/* 2. Reset Conversation */}
+            <TouchableOpacity
+              onPress={handleClearChat}
+              style={[
+                styles.headerIconBtn,
+                {
+                  backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                  borderColor: isDark ? '#334155' : '#e2e8f0',
+                },
+              ]}
+              accessibilityLabel="Reset Conversation"
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            >
+              <Text style={[styles.headerIconText, { color: isDark ? '#cbd5e1' : '#475569' }]}>↻</Text>
+            </TouchableOpacity>
+
+            {/* 3. Voice Assistant Mode (with Crown badge for Standard users) */}
+            <TouchableOpacity
+              onPress={() => setIsVoiceModalOpen(true)}
+              style={[
+                styles.headerIconBtn,
+                {
+                  backgroundColor: isVip
+                    ? (isDark ? 'rgba(2, 132, 199, 0.2)' : 'rgba(2, 132, 199, 0.08)')
+                    : (isDark ? 'rgba(245, 158, 11, 0.2)' : 'rgba(245, 158, 11, 0.1)'),
+                  borderColor: isVip ? 'rgba(2, 132, 199, 0.35)' : 'rgba(245, 158, 11, 0.4)',
+                },
+              ]}
+              accessibilityLabel="Voice Assistant Mode"
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            >
+              <Text style={{ fontSize: 13 }}>🎙️</Text>
+              {!isVip && (
+                <View style={styles.voiceCrownMiniBadge}>
+                  <Text style={{ fontSize: 7 }}>👑</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+
+            {isModal && onClose && (
+              <TouchableOpacity
+                onPress={onClose}
+                style={[
+                  styles.headerCloseBtn,
+                  {
+                    backgroundColor: isDark ? '#1e293b' : 'rgba(254, 226, 226, 0.65)',
+                    borderColor: isDark ? '#334155' : 'rgba(252, 165, 165, 0.6)',
+                  },
+                ]}
+                accessibilityLabel="Close Chat"
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              >
+                <Text style={[styles.headerCloseText, { color: isDark ? '#f8fafc' : '#dc2626' }]}>✕</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
-
-        <View style={styles.headerRightActions}>
-          <TouchableOpacity
-            onPress={handleClearChat}
-            style={[styles.headerIconBtn, { backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
-            accessibilityLabel="Clear Conversation"
-          >
-            <Text style={styles.headerIconText}>🔄</Text>
-          </TouchableOpacity>
-
-          {isModal && onClose && (
-            <TouchableOpacity
-              onPress={onClose}
-              style={[styles.headerCloseBtn, { backgroundColor: isDark ? '#334155' : '#fef2f2' }]}
-              accessibilityLabel="Close Chat"
-            >
-              <Text style={[styles.headerCloseText, { color: '#ef4444' }]}>✕</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      </View>
 
       {/* Messages Scroll View */}
       <ScrollView
         ref={scrollRef}
-        style={[styles.messagesList, { backgroundColor: isDark ? '#0b1120' : '#fdfcfa' }]}
+        style={[styles.messagesList, { backgroundColor: isDark ? 'transparent' : 'rgba(248, 250, 252, 0.6)' }]}
         contentContainerStyle={styles.messagesContent}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled={true}
@@ -825,68 +1568,217 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
           const isFirstWelcome = m.id.startsWith('welcome_card');
 
           if (isFirstWelcome) {
+            const cleanWishText = activeFestival?.wish
+              ? String(activeFestival.wish).replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s]+/u, '')
+              : '';
+            const welcomeChips = getWelcomeQuickActions();
+
             return (
               <View key={m.id} style={styles.welcomeCardWrapper}>
-                <View style={styles.welcomeCardAvatar}>
-                  <Image
-                    source={require('../../assets/ashirwad_logo_icon.png')}
-                    style={styles.welcomeCardAvatarImg}
-                    resizeMode="contain"
-                  />
-                </View>
-
-                <View
-                  style={[
-                    styles.welcomeCard,
-                    {
-                      backgroundColor: isDark ? '#1e293b' : '#fffdfa',
-                      borderColor: isDark ? '#334155' : '#fed7aa',
-                    },
-                  ]}
-                >
-                  <View style={styles.welcomeCardHeader}>
-                    <Text style={[styles.welcomeGreeting, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                      {getTimeOfDayGreeting(user?.full_name?.split(' ')[0])}
-                    </Text>
-                    <Text style={{ fontSize: 16 }}>👑</Text>
+                <View style={styles.welcomeRowWithLogo}>
+                  <View
+                    style={[
+                      styles.welcomeLeftAvatar,
+                      {
+                        backgroundColor: '#ffffff',
+                        borderColor: '#fed7aa',
+                      },
+                    ]}
+                  >
+                    <Image
+                      source={require('../../assets/ashirwad_logo_icon.png')}
+                      style={styles.welcomeLeftAvatarImg}
+                      resizeMode="contain"
+                    />
                   </View>
 
-                  <View style={styles.welcomeRoleBadge}>
-                    <Text style={styles.welcomeRoleText}>
-                      {isVip ? '👑 VIP Partner' : '🏢 Wholesale Partner'}
-                    </Text>
-                  </View>
-
-                  <Text style={[styles.welcomeBodyText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
-                    Welcome to <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0f172a' }}>Ashirwad Enterprises</Text> wholesale portal.
-                    {'\n'}I'm your <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0f172a' }}>AI Wholesale Concierge</Text>.
-                    {'\n\n'}I am here to provide you with complete solutions regarding our wholesale inventory, volume pricing, order tracking, and support.
-                    {'\n\n'}
-                    <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0f172a' }}>
-                      How can I help you today?
-                    </Text>
-                  </Text>
-
-                  {Boolean(m.followUps && m.followUps.length > 0) && (
-                    <View style={styles.welcomeChipsContainer}>
-                      {m.followUps!.map((chip, cIdx) => (
-                        <TouchableOpacity
-                          key={cIdx}
-                          activeOpacity={0.8}
-                          onPress={() => handleSend(chip)}
+                  <View
+                    style={[
+                      styles.welcomeCard,
+                      {
+                        flex: 1,
+                        backgroundColor: isDark ? 'rgba(15, 23, 42, 0.90)' : '#ffffff',
+                        borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(254, 215, 170, 0.9)',
+                      },
+                    ]}
+                  >
+                    {/* Top Personalized Greeting & Read Greeting Pill */}
+                    <View style={styles.welcomeCardHeader}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text
                           style={[
-                            styles.welcomeChipBtn,
+                            styles.welcomeGreeting,
+                            { color: isDark ? '#f8fafc' : '#0a1d53' },
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {getTimeOfDayGreeting(cleanUserFullName)}
+                        </Text>
+                      </View>
+
+                      <TouchableOpacity
+                        onPress={handleToggleReadGreeting}
+                        activeOpacity={0.78}
+                        style={[
+                          styles.readGreetingBtn,
+                          isReadingGreeting
+                            ? { backgroundColor: '#fef2f2', borderColor: '#fca5a5' }
+                            : {
+                                backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                                borderColor: isDark ? '#334155' : 'rgba(203, 213, 225, 0.85)',
+                              },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 11, color: '#ea580c' }}>{isReadingGreeting ? '⏹' : '🔊'}</Text>
+                        <Text
+                          style={[
+                            styles.readGreetingText,
+                            { color: isReadingGreeting ? '#dc2626' : isDark ? '#cbd5e1' : '#475569' },
+                          ]}
+                        >
+                          {isReadingGreeting ? 'Stop' : 'Read Greeting'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Partner + Active Festival Badges Row (Matches website screenshot) */}
+                    <View style={styles.welcomeBadgesRow}>
+                      <View
+                        style={[
+                          styles.welcomeRoleBadge,
+                          isVip
+                            ? { backgroundColor: '#d97706', borderColor: '#fbbf24' }
+                            : {
+                                backgroundColor: isDark ? '#0f172a' : '#f1f5f9',
+                                borderColor: isDark ? '#334155' : '#e2e8f0',
+                              },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.welcomeRoleText,
+                            { color: isVip ? '#ffffff' : isDark ? '#cbd5e1' : '#475569' },
+                          ]}
+                        >
+                          {isVip ? '👑 VIP Partner' : '🏢 Wholesale Partner'}
+                        </Text>
+                      </View>
+
+                      {activeFestival && (
+                        <View
+                          style={[
+                            styles.welcomeFestivalBadge,
                             {
-                              backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                              borderColor: isDark ? '#334155' : '#fed7aa',
+                              backgroundColor: isDark ? 'rgba(234, 88, 12, 0.22)' : '#fef3c7',
+                              borderColor: isDark ? 'rgba(251, 146, 60, 0.45)' : '#fdba74',
                             },
                           ]}
                         >
-                          <Text style={styles.welcomeChipText}>{chip}</Text>
-                        </TouchableOpacity>
-                      ))}
+                          <Text style={{ fontSize: 11 }}>{activeFestival.icon || '✨'}</Text>
+                          <Text
+                            style={[
+                              styles.welcomeFestivalBadgeText,
+                              { color: isDark ? '#fed7aa' : '#9a3412' },
+                            ]}
+                          >
+                            {activeFestival.name}
+                          </Text>
+                        </View>
+                      )}
                     </View>
-                  )}
+
+                    {/* Website-Matching Structured Body + Strictly Exact-Day Festival Quote */}
+                    <View style={{ gap: 8 }}>
+                      <Text style={[styles.welcomeBodyText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                        Welcome to{' '}
+                        <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0a1d53' }}>
+                          Ashirwad Enterprises
+                        </Text>{' '}
+                        wholesale portal.
+                      </Text>
+
+                      {activeFestival && Boolean(cleanWishText) && (
+                        <View
+                          style={[
+                            styles.welcomeFestivalQuoteBox,
+                            {
+                              backgroundColor: isDark
+                                ? 'rgba(234, 88, 12, 0.14)'
+                                : 'rgba(255, 247, 237, 0.85)',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.welcomeFestivalQuoteText,
+                              { color: isDark ? '#fed7aa' : '#9a3412' },
+                            ]}
+                          >
+                            ✨ {cleanWishText}
+                          </Text>
+                        </View>
+                      )}
+
+                      <Text style={[styles.welcomeBodyText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                        I'm your{' '}
+                        <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0a1d53' }}>
+                          Ashirwad Enterprises Assistant
+                        </Text>
+                        .
+                      </Text>
+
+                      <Text style={[styles.welcomeBodyText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                        I am here to provide you with complete solutions regarding our company, wholesale catalog, and website operations. I am always ready to assist you with any query.
+                      </Text>
+
+                      <Text
+                        style={[
+                          styles.welcomeQuestionPrompt,
+                          { color: isDark ? '#f8fafc' : '#0a1d53' },
+                        ]}
+                      >
+                        How can I help you today?
+                      </Text>
+                    </View>
+
+                    {Boolean(welcomeChips.length > 0) && (
+                      <View style={styles.welcomeChipsContainer}>
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          onPress={() => handleSend('Show my account details and membership status')}
+                          style={[
+                            styles.welcomeChipBtn,
+                            {
+                              backgroundColor: isVip ? '#fef3c7' : '#fff7ed',
+                              borderColor: isVip ? '#fbbf24' : '#fdba74',
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.welcomeChipText, { color: '#9a3412' }]}>
+                            {isVip ? '👑 My VIP Account' : '👤 Account & VIP Status'}
+                          </Text>
+                        </TouchableOpacity>
+                        {welcomeChips.slice(0, 3).map((chip, cIdx) => (
+                          <TouchableOpacity
+                            key={cIdx}
+                            activeOpacity={0.8}
+                            onPress={() => handleSend(chip)}
+                            style={[
+                              styles.welcomeChipBtn,
+                              {
+                                backgroundColor: isDark ? '#0f172a' : '#f8fafc',
+                                borderColor: isDark ? '#334155' : '#e2e8f0',
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.welcomeChipText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                              💬 {chip}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    )}
+                  </View>
                 </View>
               </View>
             );
@@ -897,41 +1789,112 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
               key={m.id}
               style={[
                 styles.messageRowWrapper,
-                { alignItems: isUser ? 'flex-end' : 'flex-start' },
+                { alignItems: isUser ? 'flex-end' : 'stretch' },
               ]}
             >
-              {!isUser && (
-                <View style={styles.botMiniAvatar}>
-                  <Image
-                    source={require('../../assets/ashirwad_logo_icon.png')}
-                    style={styles.botMiniAvatarImg}
-                    resizeMode="contain"
-                  />
-                </View>
-              )}
+              {isUser ? (
+                <>
+                  <View style={[styles.messageBubble, styles.userBubble]}>
+                    <Text style={[styles.messageText, { color: '#ffffff', fontWeight: '500' }]}>
+                      {m.text}
+                    </Text>
+                  </View>
+                  <Text style={[styles.timeLabel, { color: theme.textMuted }]}>
+                    {m.time} <Text style={{ color: '#ea580c', fontWeight: '800' }}>✓</Text>
+                  </Text>
+                </>
+              ) : (
+                <View style={styles.welcomeRowWithLogo}>
+                  <View
+                    style={[
+                      styles.welcomeLeftAvatar,
+                      {
+                        backgroundColor: '#ffffff',
+                        borderColor: '#fed7aa',
+                      },
+                    ]}
+                  >
+                    <Image
+                      source={require('../../assets/ashirwad_logo_icon.png')}
+                      style={styles.welcomeLeftAvatarImg}
+                      resizeMode="contain"
+                    />
+                  </View>
 
-              <View
-                style={[
-                  styles.messageBubble,
-                  isUser
-                    ? styles.userBubble
-                    : [
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <View
+                      style={[
+                        styles.messageBubble,
                         styles.botBubble,
                         {
-                          backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                          borderColor: isDark ? '#334155' : '#fed7aa',
+                          maxWidth: '100%',
+                          backgroundColor: isDark ? 'rgba(15, 23, 42, 0.92)' : '#ffffff',
+                          borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(254, 215, 170, 0.9)',
                         },
-                      ],
-                ]}
-              >
-                {/* Formatted Message Content */}
-                {isUser ? (
-                  <Text style={[styles.messageText, { color: '#ffffff' }]}>
-                    {m.text}
-                  </Text>
-                ) : (
-                  renderFormattedMessage(m.text)
-                )}
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.botCardTopHeader,
+                          { borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(254, 215, 170, 0.45)' },
+                        ]}
+                      >
+                        <Text
+                          style={[styles.botSenderTitle, { color: isDark ? '#f8fafc' : '#0a1d53' }]}
+                          numberOfLines={1}
+                        >
+                          Ashirwad Assistant
+                        </Text>
+                        <View style={styles.aiBadge}>
+                          <Text style={styles.aiBadgeText}>AI</Text>
+                        </View>
+                        <View style={styles.botVerifiedDot} />
+                        <View style={{ flex: 1 }} />
+                        <TouchableOpacity
+                          onPress={() => speakTextAloud(m.text, m.id)}
+                          activeOpacity={0.75}
+                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
+                            borderRadius: 999,
+                            borderWidth: 1,
+                            marginRight: 6,
+                            backgroundColor:
+                              speakingMsgId === m.id
+                                ? '#fef2f2'
+                                : isDark
+                                  ? '#1e293b'
+                                  : '#f8fafc',
+                            borderColor:
+                              speakingMsgId === m.id
+                                ? '#fca5a5'
+                                : isDark
+                                  ? '#334155'
+                                  : 'rgba(203, 213, 225, 0.85)',
+                          }}
+                        >
+                          <Text style={{ fontSize: 10.5, color: speakingMsgId === m.id ? '#dc2626' : '#ea580c' }}>
+                            {speakingMsgId === m.id ? '⏹' : '🔊'}
+                          </Text>
+                          <Text
+                            style={{
+                              fontSize: 10,
+                              fontWeight: '700',
+                              color: speakingMsgId === m.id ? '#dc2626' : isDark ? '#cbd5e1' : '#475569',
+                            }}
+                          >
+                            {speakingMsgId === m.id ? 'Stop' : 'Speak'}
+                          </Text>
+                        </TouchableOpacity>
+                        <Text style={[styles.botHeaderTime, { color: theme.textMuted }]}>{m.time}</Text>
+                      </View>
+
+                      {/* Formatted Message Content */}
+                      {renderFormattedMessage(m.text)}
 
                 {/* 1. Direct Settings Section Navigation Card */}
                 {Boolean(m.matchedSetting) && (
@@ -976,56 +1939,69 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
                           style={[
                             styles.productCard,
                             {
-                              backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                              borderColor: isComingSoon ? '#fdba74' : '#fed7aa',
+                              backgroundColor: isDark ? '#0f172a' : '#f8fafc',
+                              borderColor: isComingSoon ? '#fdba74' : isDark ? '#334155' : '#e2e8f0',
                             },
                           ]}
                         >
-                          <View style={styles.productBadgeRow}>
-                            <View
-                              style={[
-                                styles.stockBadge,
-                                {
-                                  backgroundColor: isComingSoon
-                                    ? '#fff7ed'
-                                    : isOutOfStock
-                                    ? '#fee2e2'
-                                    : '#dcfce7',
-                                },
-                              ]}
-                            >
+                          <View style={styles.productCardTopRow}>
+                            {Boolean(prod.image_url) && (
+                              <View style={[styles.productThumbBox, { borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
+                                <Image
+                                  source={{ uri: prod.image_url }}
+                                  style={styles.productThumbImg}
+                                  resizeMode="contain"
+                                />
+                              </View>
+                            )}
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <View style={styles.productBadgeRow}>
+                                <View
+                                  style={[
+                                    styles.stockBadge,
+                                    {
+                                      backgroundColor: isComingSoon
+                                        ? '#fff7ed'
+                                        : isOutOfStock
+                                        ? '#fee2e2'
+                                        : '#dcfce7',
+                                    },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.stockBadgeText,
+                                      {
+                                        color: isComingSoon
+                                          ? '#c2410c'
+                                          : isOutOfStock
+                                          ? '#b91c1c'
+                                          : '#15803d',
+                                      },
+                                    ]}
+                                  >
+                                    {isComingSoon ? 'Coming Soon' : (isOutOfStock ? 'Out of Stock' : `✓ ${stockCount} in stock`)}
+                                  </Text>
+                                </View>
+                                {Boolean(prod.pack) && (
+                                  <Text style={styles.skuTag}>{prod.pack}</Text>
+                                )}
+                              </View>
+
                               <Text
-                                style={[
-                                  styles.stockBadgeText,
-                                  {
-                                    color: isComingSoon
-                                      ? '#c2410c'
-                                      : isOutOfStock
-                                      ? '#b91c1c'
-                                      : '#15803d',
-                                  },
-                                ]}
+                                style={[styles.productName, { color: isDark ? '#f8fafc' : '#0f172a' }]}
+                                numberOfLines={2}
                               >
-                                {isComingSoon ? 'Coming Soon' : (isOutOfStock ? 'Out of Stock' : `✓ ${stockCount} in stock`)}
+                                {prod.name}
                               </Text>
+
+                              <View style={styles.priceRow}>
+                                <Text style={styles.wholesalePrice}>₹{prod.price}</Text>
+                                {Boolean(prod.mrp && prod.mrp > prod.price) && (
+                                  <Text style={styles.mrpPrice}>₹{prod.mrp}</Text>
+                                )}
+                              </View>
                             </View>
-                            {Boolean(prod.pack) && (
-                              <Text style={styles.skuTag}>{prod.pack}</Text>
-                            )}
-                          </View>
-
-                          <Text
-                            style={[styles.productName, { color: isDark ? '#f8fafc' : '#0f172a' }]}
-                            numberOfLines={2}
-                          >
-                            {prod.name}
-                          </Text>
-
-                          <View style={styles.priceRow}>
-                            <Text style={styles.wholesalePrice}>₹{prod.price}</Text>
-                            {Boolean(prod.mrp && prod.mrp > prod.price) && (
-                              <Text style={styles.mrpPrice}>₹{prod.mrp}</Text>
-                            )}
                           </View>
 
                           {slabs.length > 0 && (
@@ -1326,7 +2302,7 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
                     </View>
                   )
                 ) : (
-                  // For standard non-premium users, ONLY show upgrade card if they asked about premium / upgrading
+                  // For standard non-premium users, show Razorpay VIP upgrade card when asking about premium/upgrading
                   Boolean(m.isPremiumQuery && !m.isPremiumCancellationQuery) && (
                     <View style={styles.vipUpgradeCard}>
                       <View style={styles.upgradeHeaderRow}>
@@ -1340,29 +2316,134 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
                       </View>
 
                       <Text style={styles.upgradeSubtitle}>
-                        Supercharge your Ashirwad wholesale business with exclusive logistics benefits & volume privileges:
+                        Supercharge your Ashirwad wholesale business with exclusive VIP privileges:
                       </Text>
 
                       <View style={styles.upgradeBenefitsList}>
                         <Text style={styles.upgradeBenefitItem}>✓ <Text style={{ fontWeight: '800' }}>5 Free Express Deliveries</Text> loaded every 4 months (15/yr, saves ₹7,500)</Text>
+                        <Text style={styles.upgradeBenefitItem}>✓ <Text style={{ fontWeight: '800' }}>24/7 AI Voice Chat Assistant</Text> hands-free ordering & tracking</Text>
                         <Text style={styles.upgradeBenefitItem}>✓ <Text style={{ fontWeight: '800' }}>24-Hour Early Access</Text> to promotional allocations</Text>
-                        <Text style={styles.upgradeBenefitItem}>✓ <Text style={{ fontWeight: '800' }}>VIP Priority Logistics</Text> & minimum cancellation</Text>
-                        <Text style={styles.upgradeBenefitItem}>✓ <Text style={{ fontWeight: '800' }}>1-Year Full Validity</Text> across all wholesale orders</Text>
+                        <Text style={styles.upgradeBenefitItem}>✓ <Text style={{ fontWeight: '800' }}>VIP Priority Logistics</Text> & minimum cancellation rates</Text>
                         <Text style={styles.upgradeBenefitItem}>✓ <Text style={{ fontWeight: '800' }}>Official Scannable QR Pass</Text> & Instant GST Invoices</Text>
                       </View>
 
                       <TouchableOpacity
                         activeOpacity={0.85}
-                        onPress={() => {
-                          if (onClose) onClose();
-                          navigation.navigate('PremiumDashboard');
-                        }}
-                        style={styles.upgradeActionBtn}
+                        disabled={upgradingPremium}
+                        onPress={handleBuyPremiumWithRazorpay}
+                        style={[styles.upgradeActionBtn, upgradingPremium && { opacity: 0.7 }]}
                       >
-                        <Text style={styles.upgradeActionBtnText}>👑 Upgrade Account to Premium</Text>
+                        <Text style={styles.upgradeActionBtnText}>
+                          {upgradingPremium ? '⏳ Opening Razorpay...' : '👑 Buy VIP Premium via Razorpay (₹999/yr)'}
+                        </Text>
                       </TouchableOpacity>
                     </View>
                   )
+                )}
+
+                {/* 4.5 Account Details Card (Shows Premium VIP Details OR Standard Account + Razorpay Upgrade) */}
+                {Boolean(m.isProfileQuery && m.profileData) && (
+                  <View
+                    style={[
+                      styles.accountSummaryCard,
+                      m.profileData!.isPremium ? styles.accountSummaryVipCard : styles.accountSummaryStdCard,
+                    ]}
+                  >
+                    <View style={styles.accountSummaryHeader}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <Text style={{ fontSize: 16 }}>{m.profileData!.isPremium ? '👑' : '🏢'}</Text>
+                        <Text
+                          style={[
+                            styles.accountSummaryTitle,
+                            { color: m.profileData!.isPremium ? '#92400e' : '#0a1d53' },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {m.profileData!.isPremium ? 'VIP PREMIUM ACCOUNT' : 'STANDARD ACCOUNT'}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.accountTierPill,
+                          {
+                            backgroundColor: m.profileData!.isPremium ? '#f59e0b' : '#e2e8f0',
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.accountTierPillText,
+                            { color: m.profileData!.isPremium ? '#ffffff' : '#475569' },
+                          ]}
+                        >
+                          {m.profileData!.isPremium ? 'ACTIVE VIP' : 'STANDARD'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.accountSummaryGrid}>
+                      <View style={styles.accountSummaryCell}>
+                        <Text style={styles.accountCellLabel}>Holder</Text>
+                        <Text style={styles.accountCellVal} numberOfLines={1}>
+                          {m.profileData!.fullName || cleanUserFullName}
+                        </Text>
+                      </View>
+                      <View style={styles.accountSummaryCell}>
+                        <Text style={styles.accountCellLabel}>Account UID</Text>
+                        <Text style={styles.accountCellVal}>{m.profileData!.accountUid || 'ASH-PARTNER'}</Text>
+                      </View>
+                      <View style={styles.accountSummaryCell}>
+                        <Text style={styles.accountCellLabel}>Wallet Balance</Text>
+                        <Text style={[styles.accountCellVal, { color: '#059669' }]}>
+                          ₹{Number(m.profileData!.walletBalance || 0).toLocaleString('en-IN')}
+                        </Text>
+                      </View>
+                      <View style={styles.accountSummaryCell}>
+                        <Text style={styles.accountCellLabel}>Orders Placed</Text>
+                        <Text style={styles.accountCellVal}>{m.profileData!.totalOrders ?? 0} Orders</Text>
+                      </View>
+                      {m.profileData!.isPremium && m.premiumData && (
+                        <>
+                          <View style={styles.accountSummaryCell}>
+                            <Text style={styles.accountCellLabel}>⚡ Express Left</Text>
+                            <Text style={[styles.accountCellVal, { color: '#ea580c' }]}>
+                              {m.premiumData.remainingDeliveries ?? 5} / 5 Free
+                            </Text>
+                          </View>
+                          <View style={styles.accountSummaryCell}>
+                            <Text style={styles.accountCellLabel}>Annual Validity</Text>
+                            <Text style={styles.accountCellVal}>{m.premiumData.renewalDate || '365 Days'}</Text>
+                          </View>
+                        </>
+                      )}
+                    </View>
+
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {m.profileData!.isPremium ? (
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          onPress={() => {
+                            if (onClose) onClose();
+                            navigation.navigate('PremiumDashboard');
+                          }}
+                          style={[styles.vipOpenPortalBtn, { flex: 1 }]}
+                        >
+                          <Text style={styles.vipOpenPortalBtnText}>🏆 Manage VIP Portal ➔</Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          disabled={upgradingPremium}
+                          onPress={handleBuyPremiumWithRazorpay}
+                          style={[styles.upgradeActionBtn, { flex: 1 }]}
+                        >
+                          <Text style={styles.upgradeActionBtnText}>
+                            {upgradingPremium ? '⏳ Launching Razorpay...' : '👑 Buy Premium (₹999 via Razorpay)'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </View>
                 )}
 
                 {/* 5. Wholesale Cart Summary Card */}
@@ -1452,54 +2533,57 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
                 )}
 
                 {/* 8. Helpfulness Feedback */}
-                {!isUser && (
-                  <View style={styles.feedbackRow}>
-                    <Text style={styles.feedbackPrompt}>
-                      {m.feedbackGiven ? '✓ Feedback recorded' : 'Was this helpful?'}
-                    </Text>
-                    {!m.feedbackGiven && (
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
-                        <TouchableOpacity
-                          onPress={() => handleFeedback(m.id, m.queryId, true)}
-                          style={styles.feedbackBtn}
-                        >
-                          <Text style={styles.feedbackEmoji}>👍</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() => handleFeedback(m.id, m.queryId, false)}
-                          style={styles.feedbackBtn}
-                        >
-                          <Text style={styles.feedbackEmoji}>👎</Text>
-                        </TouchableOpacity>
+                <View style={styles.feedbackRow}>
+                  <Text style={styles.feedbackPrompt}>
+                    {m.feedbackGiven ? '✓ Feedback recorded' : 'Was this helpful?'}
+                  </Text>
+                  {!m.feedbackGiven && (
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <TouchableOpacity
+                        onPress={() => handleFeedback(m.id, m.queryId, true)}
+                        style={styles.feedbackBtn}
+                      >
+                        <Text style={styles.feedbackEmoji}>👍</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => handleFeedback(m.id, m.queryId, false)}
+                        style={styles.feedbackBtn}
+                      >
+                        <Text style={styles.feedbackEmoji}>👎</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+                    </View>
+
+                    {/* Dynamic Contextual Smart Follow-Ups */}
+                    {Boolean(m.followUps && m.followUps.length > 0 && idx === messages.length - 1) && (
+                      <View style={[styles.followUpsContainer, { paddingLeft: 0, marginTop: 9 }]}>
+                        <Text style={[styles.followUpsTitle, { color: isDark ? '#fdba74' : '#9a3412' }]}>
+                          Suggested follow-ups
+                        </Text>
+                        <View style={styles.followUpsWrap}>
+                          {m.followUps!.slice(0, 3).map((fText, fIdx) => (
+                            <TouchableOpacity
+                              key={fIdx}
+                              activeOpacity={0.8}
+                              onPress={() => handleSend(fText)}
+                              style={[
+                                styles.followUpPill,
+                                {
+                                  backgroundColor: isDark ? '#1e293b' : '#fff7ed',
+                                  borderColor: isDark ? '#334155' : '#fed7aa',
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.followUpPillText, { color: isDark ? '#fdba74' : '#9a3412' }]}>
+                                💬 {fText}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
                       </View>
                     )}
-                  </View>
-                )}
-              </View>
-
-              <Text style={[styles.timeLabel, { color: theme.textMuted }]}>{m.time}</Text>
-
-              {/* Dynamic Contextual Smart Follow-Ups */}
-              {Boolean(m.followUps && m.followUps.length > 0 && idx === messages.length - 1) && (
-                <View style={styles.followUpsContainer}>
-                  <Text style={styles.followUpsTitle}>Suggested follow-ups:</Text>
-                  <View style={styles.followUpsWrap}>
-                    {m.followUps!.slice(0, 3).map((fText, fIdx) => (
-                      <TouchableOpacity
-                        key={fIdx}
-                        activeOpacity={0.8}
-                        onPress={() => handleSend(fText)}
-                        style={[
-                          styles.followUpPill,
-                          {
-                            backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                            borderColor: isDark ? '#334155' : '#fed7aa',
-                          },
-                        ]}
-                      >
-                        <Text style={styles.followUpPillText}>💬 {fText}</Text>
-                      </TouchableOpacity>
-                    ))}
                   </View>
                 </View>
               )}
@@ -1507,15 +2591,30 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
           );
         })}
 
-        {/* High-Tech Animated Typing Indicator */}
+        {/* High-Tech Animated Typing Indicator (Synced with Welcome Card layout) */}
         {sending && (
-          <View style={styles.typingCardWrapper}>
+          <View style={[styles.welcomeRowWithLogo, { marginTop: 4, marginBottom: 10 }]}>
+            <View
+              style={[
+                styles.welcomeLeftAvatar,
+                { backgroundColor: '#ffffff', borderColor: '#fed7aa' },
+              ]}
+            >
+              <Image
+                source={require('../../assets/ashirwad_logo_icon.png')}
+                style={styles.welcomeLeftAvatarImg}
+                resizeMode="contain"
+              />
+            </View>
             <View
               style={[
                 styles.typingCard,
                 {
-                  backgroundColor: isDark ? '#1e293b' : '#fffdfa',
-                  borderColor: isDark ? '#334155' : '#fed7aa',
+                  flex: 1,
+                  backgroundColor: isDark ? '#131c31' : '#ffffff',
+                  borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(254, 215, 170, 0.9)',
+                  borderWidth: 1.5,
+                  borderRadius: 18,
                 },
               ]}
             >
@@ -1523,7 +2622,7 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
                 <Animated.View
                   style={[
                     styles.typingAuraRing,
-                    { transform: [{ rotate: spin }] },
+                    { borderColor: '#ea580c', transform: [{ rotate: spin }] },
                   ]}
                 />
                 <Image
@@ -1535,11 +2634,13 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
 
               <View style={styles.typingTextCol}>
                 <View style={styles.typingHeaderRow}>
-                  <Text style={styles.typingTitle}>Ashirwad AI is analyzing</Text>
+                  <Text style={[styles.typingTitle, { color: isDark ? '#fdba74' : '#0a1d53' }]}>
+                    Ashirwad Assistant is analyzing
+                  </Text>
                   <View style={styles.typingDotsRow}>
-                    <View style={[styles.typingDot, { backgroundColor: '#f97316' }]} />
                     <View style={[styles.typingDot, { backgroundColor: '#ea580c' }]} />
-                    <View style={[styles.typingDot, { backgroundColor: '#dc2626' }]} />
+                    <View style={[styles.typingDot, { backgroundColor: '#f59e0b' }]} />
+                    <View style={[styles.typingDot, { backgroundColor: '#10b981' }]} />
                   </View>
                 </View>
                 <Text style={styles.typingSubtext}>
@@ -1551,84 +2652,638 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
         )}
       </ScrollView>
 
-      {/* Bottom Input Bar */}
+      {/* Bottom Input Dock (Warm Cream Pill + Mic + Send) */}
       <View
         style={[
           styles.inputBar,
           {
-            backgroundColor: isDark ? '#0f172a' : '#ffffff',
-            borderTopColor: isDark ? '#1e293b' : '#f1f5f9',
+            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.96)' : '#ffffff',
+            borderTopColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(226, 232, 240, 0.85)',
           },
         ]}
       >
         <View style={styles.inputInnerWrapper}>
           <TextInput
-            placeholder="Ask about inventory, bulk volume slabs, order ID..."
-            placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+            placeholder={isListeningComposer ? 'Listening... speak your question' : 'Ask about chips, drinks, order ID, tickets...'}
+            placeholderTextColor={isListeningComposer ? '#dc2626' : isDark ? '#64748b' : '#94a3b8'}
             value={inputText}
             onChangeText={setInputText}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
             onSubmitEditing={() => handleSend()}
             returnKeyType="send"
             style={[
               styles.textInputField,
               {
-                backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                backgroundColor: isDark ? '#1e293b' : '#ffffff',
                 color: isDark ? '#f8fafc' : '#0f172a',
-                borderColor: isDark ? '#334155' : '#e2e8f0',
+                borderColor: isListeningComposer ? '#ef4444' : inputFocused ? '#ea580c' : (isDark ? '#475569' : '#fed7aa'),
               },
             ]}
           />
 
-          {/* AI Voice Assistant / Real-time Dictation Button */}
+          {/* Real-Time Voice Dictation Mic Squircle */}
           <TouchableOpacity
-            onPress={() => {
-              if (isCustomerPremium(user)) {
-                Alert.alert(
-                  '🎙️ VIP AI Voice Assistant',
-                  'AI Voice Assistant is active with VIP priority routing! You can speak your query or tap any suggested question below.',
-                  [
-                    { text: 'Check Slabs with Voice', onPress: () => handleSend("What are the wholesale volume slabs for Pepsi 600ml and Lay's?") },
-                    { text: 'Track Fleet Delivery', onPress: () => handleSend('What is the live dispatch and delivery status of my latest order?') },
-                    { text: 'OK' },
-                  ]
-                );
-              } else {
-                Alert.alert(
-                  '🎙️ AI Voice Dictation',
-                  'Real-time voice dictation mode ready. Upgrade to B2B VIP Annual Partner to unlock full human voice conversational synthesis.',
-                  [
-                    { text: 'Dictate Order Query', onPress: () => handleSend("Show me today's wholesale promotions and crate discounts.") },
-                    { text: 'Cancel', style: 'cancel' },
-                  ]
-                );
-              }
-            }}
+            onPress={handleToggleComposerMic}
             style={[
-              styles.voiceIconButton,
+              styles.composerSquircleBtn,
               {
-                backgroundColor: isCustomerPremium(user) ? '#f59e0b' : isDark ? '#334155' : '#f1f5f9',
-                borderColor: isCustomerPremium(user) ? '#d97706' : isDark ? '#475569' : '#cbd5e1',
+                backgroundColor: isListeningComposer ? '#fee2e2' : isDark ? '#1e293b' : '#f8fafc',
+                borderColor: isListeningComposer ? '#ef4444' : isDark ? '#334155' : '#e2e8f0',
               },
             ]}
             activeOpacity={0.75}
+            accessibilityLabel={isListeningComposer ? 'Stop Voice Listening' : 'Speak Your Question'}
           >
-            <Text style={{ fontSize: 16 }}>🎙️</Text>
+            <Text style={{ fontSize: 15, color: isListeningComposer ? '#ef4444' : undefined }}>
+              {isListeningComposer ? '⏹' : '🎙️'}
+            </Text>
           </TouchableOpacity>
 
+          {/* Elevated Orange Send Squircle */}
           <TouchableOpacity
             onPress={() => handleSend()}
             disabled={sending || !inputText.trim()}
             style={[
               styles.sendIconButton,
               {
-                backgroundColor: sending || !inputText.trim() ? '#fdba74' : '#ea580c',
+                backgroundColor: sending || !inputText.trim()
+                  ? (isDark ? '#1e293b' : '#f8fafc')
+                  : '#ea580c',
+                borderColor: sending || !inputText.trim()
+                  ? (isDark ? '#334155' : '#e2e8f0')
+                  : '#ea580c',
               },
             ]}
+            accessibilityLabel="Send Message"
           >
-            <Text style={styles.sendIconText}>➤</Text>
+            <Text
+              style={[
+                styles.sendIconText,
+                { color: sending || !inputText.trim() ? '#94a3b8' : '#ffffff' },
+              ]}
+            >
+              ➤
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Voice Chat Assistant / Exclusive Premium Privilege Modal (Exact Website Parity) */}
+      <Modal
+        visible={isVoiceModalOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => {
+          stopVoiceCapture();
+          stopSpeechPlayback();
+          setIsVoiceModalOpen(false);
+        }}
+      >
+        <SafeAreaView style={[styles.voiceModalSafe, { backgroundColor: isDark ? '#0b1220' : '#ffffff' }]}>
+          {/* Voice Modal Header */}
+          <View
+            style={[
+              styles.voiceModalHeader,
+              { borderBottomColor: isDark ? '#1e293b' : '#e2e8f0' },
+            ]}
+          >
+            <TouchableOpacity
+              onPress={() => {
+                stopVoiceCapture();
+                stopSpeechPlayback();
+                setIsVoiceModalOpen(false);
+              }}
+              style={[styles.headerBackBtn, { backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}
+            >
+              <Text style={[styles.headerBackText, { color: isDark ? '#f8fafc' : '#0a1d53' }]}>←</Text>
+            </TouchableOpacity>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+              <View style={[styles.headerAvatarContainer, { width: 34, height: 34, borderRadius: 17, borderColor: '#e2e8f0' }]}>
+                <AshirwadFestiveLogo size={26} shape="circle" backgroundColor="#ffffff" />
+                <View style={styles.headerAvatarOnlineDot} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <Text style={[styles.headerTitle, { fontSize: 14, color: isDark ? '#f8fafc' : '#0a1d53' }]} numberOfLines={1}>
+                    Ashirwad Assistant
+                  </Text>
+                  <View style={styles.aiBadge}>
+                    <Text style={styles.aiBadgeText}>AI</Text>
+                  </View>
+                </View>
+                <Text style={{ fontSize: 11, color: '#64748b', fontWeight: '600' }} numberOfLines={1}>
+                  {isVip ? '🎙️ 24/7 AI Voice Mode Active • Authorized Distributor' : '👑 Exclusive to Premium Account Holders • Authorized Distributor'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {isVip && (
+                <>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setIsHandsFreeLoop((prev) => {
+                        const next = !prev;
+                        if (!next && handsFreeResumeTimerRef.current) {
+                          clearTimeout(handsFreeResumeTimerRef.current);
+                          handsFreeResumeTimerRef.current = null;
+                        }
+                        return next;
+                      });
+                    }}
+                    style={[
+                      styles.headerCloseBtn,
+                      {
+                        width: 'auto',
+                        paddingHorizontal: 8,
+                        backgroundColor: isHandsFreeLoop ? '#ecfdf5' : '#f8fafc',
+                        borderColor: isHandsFreeLoop ? '#6ee7b7' : '#e2e8f0',
+                      },
+                    ]}
+                    accessibilityLabel="Toggle Hands-Free Auto-Listen"
+                  >
+                    <Text
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: '800',
+                        color: isHandsFreeLoop ? '#059669' : '#64748b',
+                      }}
+                    >
+                      {isHandsFreeLoop ? '🔄 Auto' : '✋ Tap'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (!isVoiceMuted) stopSpeechPlayback();
+                      setIsVoiceMuted((prev) => !prev);
+                    }}
+                    style={[
+                      styles.headerCloseBtn,
+                      {
+                        backgroundColor: isVoiceMuted ? '#fef2f2' : '#fff7ed',
+                        borderColor: isVoiceMuted ? '#fca5a5' : '#fdba74',
+                      },
+                    ]}
+                    accessibilityLabel={isVoiceMuted ? 'Unmute Voice Output' : 'Mute Voice Output'}
+                  >
+                    <Text style={{ fontSize: 13 }}>{isVoiceMuted ? '🔇' : '🔊'}</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+
+              <TouchableOpacity
+                onPress={() => {
+                  stopVoiceCapture();
+                  stopSpeechPlayback();
+                  setIsVoiceModalOpen(false);
+                  if (onClose) onClose();
+                }}
+                style={[styles.headerCloseBtn, { backgroundColor: isDark ? '#1e293b' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}
+              >
+                <Text style={[styles.headerCloseText, { color: isDark ? '#f8fafc' : '#475569' }]}>✕</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {!isVip ? (
+            /* Exact Match of Reference Image 2: Exclusive to Premium Account Holders Gate */
+            <ScrollView contentContainerStyle={styles.voiceGateContainer}>
+              <View style={styles.voicePrivilegePill}>
+                <Text style={styles.voicePrivilegePillText}>👑 PREMIUM ACCOUNT PRIVILEGE</Text>
+              </View>
+
+              <Text style={[styles.voiceGateTitle, { color: isDark ? '#f8fafc' : '#0a1d53' }]}>
+                Exclusive to Premium Account Holders
+              </Text>
+
+              <Text style={[styles.voiceGateSubtitle, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                The <Text style={{ fontWeight: '800' }}>24/7 AI Voice Chat Assistant</Text> is an exclusive privilege reserved for verified{' '}
+                <Text style={{ fontWeight: '800' }}>Premium B2B Account Holders</Text>. Upgrade your account today to unlock hands-free real-time voice ordering and live telemetry.
+              </Text>
+
+              <View
+                style={[
+                  styles.voiceGateFeatureBox,
+                  {
+                    backgroundColor: isDark ? '#1e293b' : '#fffdf8',
+                    borderColor: isDark ? '#475569' : '#fed7aa',
+                  },
+                ]}
+              >
+                <View style={styles.voiceFeatureRow}>
+                  <Text style={styles.voiceFeatureIcon}>🎙️</Text>
+                  <Text style={[styles.voiceFeatureText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                    <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0f172a' }}>Hands-Free Voice Orders:</Text> Speak naturally to query stock & dispatches
+                  </Text>
+                </View>
+                <View style={styles.voiceFeatureRow}>
+                  <Text style={styles.voiceFeatureIcon}>⚡</Text>
+                  <Text style={[styles.voiceFeatureText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                    <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0f172a' }}>Real-Time Neural Speech:</Text> Spoken audio answers without typing
+                  </Text>
+                </View>
+                <View style={styles.voiceFeatureRow}>
+                  <Text style={styles.voiceFeatureIcon}>🚚</Text>
+                  <Text style={[styles.voiceFeatureText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                    <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0f172a' }}>5 Free Express Shipments:</Text> Loaded automatically every 4 months
+                  </Text>
+                </View>
+                <View style={styles.voiceFeatureRow}>
+                  <Text style={styles.voiceFeatureIcon}>🏷️</Text>
+                  <Text style={[styles.voiceFeatureText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                    <Text style={{ fontWeight: '800', color: isDark ? '#f8fafc' : '#0f172a' }}>Automatic Wholesale Offers:</Text> VIP checkout slab discounts
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={upgradingPremium}
+                onPress={handleBuyPremiumWithRazorpay}
+                style={styles.voiceUpgradePrimaryBtn}
+              >
+                <Text style={styles.voiceUpgradePrimaryBtnText}>
+                  {upgradingPremium ? '⏳ Opening Razorpay...' : '👑 Upgrade to Premium Account'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => setIsVoiceModalOpen(false)}
+                style={[
+                  styles.voiceContinueStdBtn,
+                  {
+                    backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                    borderColor: isDark ? '#334155' : '#e2e8f0',
+                  },
+                ]}
+              >
+                <Text style={[styles.voiceContinueStdBtnText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                  💬 Continue with Standard Text Chat
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+          ) : (
+            /* VIP Active AI Voice Console (Hands-Free Auto-Search on Pause + Live Audio Equalizer + Interactive Cards) */
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+              <ScrollView contentContainerStyle={styles.voiceConsoleBody} showsVerticalScrollIndicator={false}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={handleToggleVoiceModalMic}
+                  style={[
+                    styles.voiceOrbWrap,
+                    isListeningVoiceModal && {
+                      borderColor: '#ef4444',
+                      backgroundColor: '#fef2f2',
+                      borderWidth: 3,
+                      transform: [{ scale: 1 + micAudioLevel * 0.14 }],
+                    },
+                    Boolean(speakingMsgId && speakingMsgId.startsWith('voice_')) && {
+                      borderColor: '#ea580c',
+                      backgroundColor: '#fff7ed',
+                      borderWidth: 3,
+                    },
+                  ]}
+                >
+                  <AshirwadFestiveLogo size={78} shape="circle" backgroundColor="#ffffff" />
+                </TouchableOpacity>
+
+                {/* Live Audio Waveform Equalizer (Reactive to real voice dB / AI Speech) */}
+                {(isListeningVoiceModal || Boolean(speakingMsgId && speakingMsgId.startsWith('voice_'))) && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, height: 22 }}>
+                    {[0.45, 0.75, 1, 0.85, 1, 0.7, 0.5].map((mult, bIdx) => {
+                      const activeAmp = isListeningVoiceModal ? Math.max(0.25, micAudioLevel) : 0.78;
+                      const barH = Math.round(6 + 16 * mult * activeAmp);
+                      return (
+                        <View
+                          key={bIdx}
+                          style={{
+                            width: 4,
+                            height: barH,
+                            borderRadius: 2,
+                            backgroundColor: isListeningVoiceModal ? '#ef4444' : '#ea580c',
+                          }}
+                        />
+                      );
+                    })}
+                  </View>
+                )}
+
+                <Text
+                  style={[
+                    styles.voiceConsoleHeadline,
+                    {
+                      color: isListeningVoiceModal
+                        ? '#dc2626'
+                        : speakingMsgId
+                          ? '#ea580c'
+                          : isDark
+                            ? '#f8fafc'
+                            : '#0a1d53',
+                    },
+                  ]}
+                >
+                  {isListeningVoiceModal
+                    ? '🎙️ Listening... Auto-searches when you stop speaking'
+                    : voiceLoading
+                      ? '⏳ Finding your live wholesale answer...'
+                      : speakingMsgId
+                        ? '🔊 Speaking answer... (Tap seal anytime to ask next)'
+                        : `Namaste ${cleanUserFullName}! Tap seal to speak`}
+                </Text>
+
+                {Boolean(voiceSpokenQuestion) && (
+                  <View
+                    style={{
+                      alignSelf: 'stretch',
+                      backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+                      borderRadius: 12,
+                      paddingHorizontal: 13,
+                      paddingVertical: 9,
+                      borderWidth: 1,
+                      borderColor: isListeningVoiceModal ? '#fca5a5' : isDark ? '#334155' : '#e2e8f0',
+                    }}
+                  >
+                    <Text style={{ fontSize: 10, fontWeight: '800', color: isListeningVoiceModal ? '#dc2626' : '#64748b', marginBottom: 2 }}>
+                      {isListeningVoiceModal ? 'LIVE SPEECH PREVIEW (AUTO-SENDS ON PAUSE)' : 'YOUR QUESTION'}
+                    </Text>
+                    <Text style={{ fontSize: 13.5, fontWeight: '700', color: isDark ? '#f8fafc' : '#0a1d53' }}>
+                      “{voiceSpokenQuestion}”
+                    </Text>
+                  </View>
+                )}
+
+                {Boolean(voiceBotMsg?.text || voiceReplyText) && (
+                  <View
+                    style={[
+                      styles.voiceReplyCard,
+                      {
+                        backgroundColor: isDark ? '#1e293b' : '#fffdf8',
+                        borderColor: isDark ? '#475569' : '#fed7aa',
+                      },
+                    ]}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <Text style={{ fontSize: 10.5, fontWeight: '900', color: '#ea580c', letterSpacing: 0.4 }}>
+                        ASHIRWAD AI RESPONSE
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() =>
+                          speakTextAloud(
+                            voiceBotMsg?.text || voiceReplyText,
+                            `voice_${voiceBotMsg?.id || 'reply'}`
+                          )
+                        }
+                        style={{
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: speakingMsgId ? '#fef2f2' : '#fff7ed',
+                          borderWidth: 1,
+                          borderColor: speakingMsgId ? '#fca5a5' : '#fdba74',
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: speakingMsgId ? '#dc2626' : '#9a3412' }}>
+                          {speakingMsgId ? '⏹ Stop Voice' : '🔊 Replay Voice'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {voiceBotMsg?.text ? (
+                      renderFormattedMessage(voiceBotMsg.text)
+                    ) : (
+                      <Text style={[styles.voiceReplyCardText, { color: isDark ? '#f1f5f9' : '#1e293b' }]}>
+                        {voiceReplyText}
+                      </Text>
+                    )}
+
+                    {/* Interactive Product Cards directly inside Voice Mode */}
+                    {Boolean(voiceBotMsg?.products && voiceBotMsg.products.length > 0) && (
+                      <View style={[styles.productsGrid, { marginTop: 10 }]}>
+                        {voiceBotMsg!.products!.slice(0, 2).map((prod) => {
+                          const qty = productQuantities[prod.id] || 1;
+                          const isAdded = addedProductIds[prod.id];
+                          return (
+                            <View
+                              key={prod.id}
+                              style={[
+                                styles.productCard,
+                                { backgroundColor: isDark ? '#0f172a' : '#ffffff', borderColor: '#e2e8f0' },
+                              ]}
+                            >
+                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <Text style={[styles.productName, { flex: 1, color: isDark ? '#f8fafc' : '#0f172a' }]} numberOfLines={1}>
+                                  {prod.name}
+                                </Text>
+                                <Text style={styles.wholesalePrice}>₹{prod.price}</Text>
+                              </View>
+                              <View style={styles.productActionRow}>
+                                <View style={styles.stepperContainer}>
+                                  <TouchableOpacity onPress={() => handleProductQuantity(prod.id, -1, prod.stock ?? 999)} style={styles.stepperBtn}>
+                                    <Text style={styles.stepperBtnText}>−</Text>
+                                  </TouchableOpacity>
+                                  <Text style={styles.stepperQtyText}>{qty}</Text>
+                                  <TouchableOpacity onPress={() => handleProductQuantity(prod.id, 1, prod.stock ?? 999)} style={styles.stepperBtn}>
+                                    <Text style={styles.stepperBtnText}>+</Text>
+                                  </TouchableOpacity>
+                                </View>
+                                <TouchableOpacity
+                                  onPress={() => handleAddProductToCart(prod)}
+                                  style={[styles.addToCartBtn, isAdded && styles.addToCartBtnSuccess]}
+                                >
+                                  <Text style={styles.addToCartBtnText}>{isAdded ? '✓ Added' : '🛒 Add'}</Text>
+                                </TouchableOpacity>
+                              </View>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
+
+                    {Boolean(voiceBotMsg?.orders?.length) && (
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={() => {
+                          stopVoiceCapture();
+                          stopSpeechPlayback();
+                          setIsVoiceModalOpen(false);
+                          if (onClose) onClose();
+                          navigation.navigate('TrackOrder', { orderId: voiceBotMsg!.orders![0].id });
+                        }}
+                        style={[styles.trackShipmentBtn, { marginTop: 10 }]}
+                      >
+                        <Text style={styles.trackShipmentBtnText}>🚚 Open Live Tracking ➔</Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {Boolean(voiceBotMsg?.navRoutes?.length) && (
+                      <View style={[styles.navButtonsRow, { marginTop: 10 }]}>
+                        {voiceBotMsg!.navRoutes!.slice(0, 2).map((rt, rIdx) => (
+                          <TouchableOpacity
+                            key={rIdx}
+                            onPress={() => {
+                              stopVoiceCapture();
+                              stopSpeechPlayback();
+                              setIsVoiceModalOpen(false);
+                              handleNavigate(rt.url);
+                            }}
+                            style={styles.navRouteBtn}
+                          >
+                            <Text style={styles.navRouteBtnText}>{rt.label} ➔</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    )}
+
+                    {Boolean(voiceBotMsg?.followUps?.length) && (
+                      <View style={{ marginTop: 10, gap: 6 }}>
+                        <Text style={{ fontSize: 10, fontWeight: '800', color: '#9a3412', textTransform: 'uppercase' }}>
+                          Next Questions
+                        </Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                          {voiceBotMsg!.followUps!.slice(0, 2).map((fq, fIdx) => (
+                            <TouchableOpacity
+                              key={fIdx}
+                              onPress={() => handleVoicePromptSubmit(fq)}
+                              style={[styles.voiceChipBtn, { backgroundColor: '#ffffff', borderColor: '#fdba74', paddingVertical: 5 }]}
+                            >
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: '#9a3412' }}>💬 {fq}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {voiceTurns.length > 1 && (
+                  <View style={{ alignSelf: 'stretch', gap: 6 }}>
+                    <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#64748b', textTransform: 'uppercase' }}>
+                      Recent Voice Queries
+                    </Text>
+                    {voiceTurns.slice(1, 4).map((turn) => (
+                      <TouchableOpacity
+                        key={turn.id}
+                        activeOpacity={0.8}
+                        onPress={() => {
+                          setVoiceSpokenQuestion(turn.question);
+                          setVoiceBotMsg(turn.replyMsg);
+                          setVoiceReplyText(prepareTextForSpeech(turn.replyMsg.text));
+                        }}
+                        style={{
+                          backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                          borderRadius: 10,
+                          paddingHorizontal: 11,
+                          paddingVertical: 8,
+                          borderWidth: 1,
+                          borderColor: isDark ? '#334155' : '#e2e8f0',
+                        }}
+                      >
+                        <Text style={{ fontSize: 11.5, fontWeight: '700', color: isDark ? '#f8fafc' : '#0a1d53' }} numberOfLines={1}>
+                          “{turn.question}”
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+
+                <View style={styles.voiceQuickChipsWrap}>
+                  {[
+                    { icon: '📦', label: 'Track Order', query: 'Where is my latest order?' },
+                    { icon: '📊', label: 'Check Stock', query: 'Check warehouse inventory and Pepsi stock' },
+                    { icon: '💰', label: 'Wholesale Offers', query: 'What offers and slab discounts are available?' },
+                    { icon: '📄', label: 'GST Invoices', query: 'Show invoice for my latest order' },
+                    { icon: '👤', label: 'Account Status', query: 'Show my account details and VIP status' },
+                    { icon: '🏢', label: 'About Hub', query: 'What is Ashirwad Enterprises?' },
+                  ].map((chip) => (
+                    <TouchableOpacity
+                      key={chip.label}
+                      activeOpacity={0.8}
+                      onPress={() => handleVoicePromptSubmit(chip.query)}
+                      style={[
+                        styles.voiceChipBtn,
+                        { backgroundColor: isDark ? '#1e293b' : '#fff7ed', borderColor: '#fed7aa' },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? '#fdba74' : '#9a3412' }}>
+                        {chip.icon} {chip.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
+
+              <View
+                style={[
+                  styles.inputBar,
+                  { backgroundColor: isDark ? '#0f172a' : '#ffffff', borderTopColor: isDark ? '#1e293b' : '#e2e8f0' },
+                ]}
+              >
+                <View style={styles.inputInnerWrapper}>
+                  <TextInput
+                    placeholder={isListeningVoiceModal ? 'Listening... speak now' : 'Ask or type any question in Voice Mode...'}
+                    placeholderTextColor={isListeningVoiceModal ? '#dc2626' : '#94a3b8'}
+                    value={voicePromptInput}
+                    onChangeText={setVoicePromptInput}
+                    onSubmitEditing={() => handleVoicePromptSubmit()}
+                    returnKeyType="send"
+                    style={[
+                      styles.textInputField,
+                      {
+                        backgroundColor: isDark ? '#1e293b' : '#ffffff',
+                        color: isDark ? '#f8fafc' : '#0f172a',
+                        borderColor: isListeningVoiceModal ? '#ef4444' : '#fed7aa',
+                      },
+                    ]}
+                  />
+                  <TouchableOpacity
+                    onPress={handleToggleVoiceModalMic}
+                    style={[
+                      styles.composerSquircleBtn,
+                      {
+                        backgroundColor: isListeningVoiceModal ? '#fee2e2' : '#f8fafc',
+                        borderColor: isListeningVoiceModal ? '#ef4444' : '#e2e8f0',
+                      },
+                    ]}
+                    accessibilityLabel={isListeningVoiceModal ? 'Stop Listening' : 'Speak Question'}
+                  >
+                    <Text style={{ fontSize: 15, color: isListeningVoiceModal ? '#dc2626' : undefined }}>
+                      {isListeningVoiceModal ? '⏹' : '🎙️'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    disabled={voiceLoading || !voicePromptInput.trim()}
+                    onPress={() => handleVoicePromptSubmit()}
+                    style={[
+                      styles.sendIconButton,
+                      {
+                        backgroundColor: voiceLoading || !voicePromptInput.trim() ? '#f1f5f9' : '#ea580c',
+                        borderColor: voiceLoading || !voicePromptInput.trim() ? '#e2e8f0' : '#ea580c',
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: voiceLoading || !voicePromptInput.trim() ? '#94a3b8' : '#ffffff', fontWeight: '900', fontSize: 16 }}>
+                      ➤
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </KeyboardAvoidingView>
+          )}
+        </SafeAreaView>
+      </Modal>
+
+      {/* Razorpay Payment Gateway Modal for Buying VIP Premium directly in Chatbot */}
+      <AshirwadRazorpayModal
+        visible={showRazorpayModal}
+        options={razorpayOptions}
+        onSuccess={handleRazorpaySuccess}
+        onError={handleRazorpayError}
+        onDismiss={() => setShowRazorpayModal(false)}
+      />
     </KeyboardAvoidingView>
   </SafeAreaView>
   );
@@ -1642,51 +3297,66 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   headerBackBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 4,
+    marginRight: 2,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
   headerBackText: {
-    fontSize: 16,
+    fontSize: 21,
     fontWeight: '700',
+    marginTop: -2,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     borderBottomWidth: 1,
+    gap: 8,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
+    minWidth: 0,
   },
   headerAvatarContainer: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: '#ffffff',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1.5,
-    borderColor: '#fed7aa',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 2,
-    shadowColor: '#000',
+    padding: 3,
+    shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
+    shadowOpacity: 0.08,
+    shadowRadius: 5,
+    elevation: 2,
+    position: 'relative',
+    flexShrink: 0,
+  },
+  headerAvatarOnlineDot: {
+    position: 'absolute',
+    bottom: -1,
+    right: -1,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    backgroundColor: '#10b981',
+    borderWidth: 2,
+    borderColor: '#ffffff',
   },
   headerAvatarLogo: {
     width: '100%',
     height: '100%',
+    borderRadius: 16,
   },
   headerTitleRow: {
     flexDirection: 'row',
@@ -1694,132 +3364,230 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   headerTitle: {
-    fontSize: 16,
+    fontSize: 14.5,
     fontWeight: '800',
     letterSpacing: -0.2,
   },
   aiBadge: {
     backgroundColor: '#ea580c',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 5,
   },
   aiBadgeText: {
     color: '#ffffff',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '900',
+    letterSpacing: 0.4,
   },
   headerSubtitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     marginTop: 2,
+    flexWrap: 'wrap',
   },
   liveDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#22c55e',
+    backgroundColor: '#10b981',
   },
   headerSubtitle: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748b',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  headerFestivalPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  headerFestivalIcon: {
+    fontSize: 10,
+  },
+  headerFestivalText: {
+    fontSize: 10,
+    fontWeight: '800',
   },
   headerRightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 5,
+    flexShrink: 0,
   },
   headerIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
+    width: 31,
+    height: 31,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  voiceCrownMiniBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#f59e0b',
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerIconText: {
     fontSize: 15,
+    fontWeight: '800',
   },
   headerCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
+    width: 31,
+    height: 31,
+    borderRadius: 9,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCloseText: {
-    fontSize: 14,
-    fontWeight: '900',
+    fontSize: 13,
+    fontWeight: '800',
   },
   messagesList: {
     flex: 1,
   },
   messagesContent: {
-    padding: 14,
+    padding: 12,
     paddingBottom: 24,
   },
   welcomeCardWrapper: {
+    marginBottom: 16,
+  },
+  welcomeRowWithLogo: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    marginBottom: 16,
   },
-  welcomeCardAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#ffffff',
-    borderWidth: 1.5,
-    borderColor: '#fed7aa',
+  welcomeLeftAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 2,
     marginTop: 4,
+    flexShrink: 0,
+  },
+  welcomeLeftAvatarImg: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 12,
+  },
+  welcomeCardAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 4,
+    flexShrink: 0,
   },
   welcomeCardAvatarImg: {
     width: '100%',
     height: '100%',
+    borderRadius: 8,
   },
   welcomeCard: {
-    flex: 1,
     borderRadius: 18,
     borderWidth: 1.5,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 2,
+    padding: 14,
+    shadowColor: '#ea580c',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    elevation: 4,
   },
   welcomeCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 10,
+    gap: 8,
   },
   welcomeGreeting: {
-    fontSize: 15,
+    fontSize: 15.5,
     fontWeight: '800',
+    letterSpacing: -0.2,
+    lineHeight: 20,
+  },
+  readGreetingBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  readGreetingText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  welcomeBadgesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
   },
   welcomeRoleBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
     borderRadius: 8,
-    marginTop: 6,
-    marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
   },
   welcomeRoleText: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#334155',
+    fontWeight: '800',
+  },
+  welcomeFestivalBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  welcomeFestivalBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   welcomeBodyText: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
+  },
+  welcomeFestivalQuoteBox: {
+    paddingVertical: 9,
+    paddingHorizontal: 11,
+    borderLeftWidth: 3,
+    borderLeftColor: '#ea580c',
+    borderTopRightRadius: 8,
+    borderBottomRightRadius: 8,
+  },
+  welcomeFestivalQuoteText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '700',
+  },
+  welcomeQuestionPrompt: {
+    fontSize: 14,
+    fontWeight: '800',
+    marginTop: 2,
   },
   welcomeChipsContainer: {
     flexDirection: 'row',
@@ -1828,58 +3596,78 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   welcomeChipBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 14,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+    borderRadius: 12,
     borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
   },
   welcomeChipText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#c2410c',
   },
   messageRowWrapper: {
     marginBottom: 14,
     width: '100%',
   },
+  botCardTopHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingBottom: 8,
+    marginBottom: 8,
+    borderBottomWidth: 1,
+  },
+  botSenderTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+  },
+  botVerifiedDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10b981',
+  },
+  botHeaderTime: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
   botMiniAvatar: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 24,
+    height: 24,
+    borderRadius: 8,
     backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#fed7aa',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 2,
-    marginBottom: 4,
   },
   botMiniAvatarImg: {
     width: '100%',
     height: '100%',
   },
   messageBubble: {
-    maxWidth: '92%',
+    maxWidth: '88%',
     borderRadius: 18,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 1,
+    shadowColor: '#ea580c',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 3,
   },
   userBubble: {
-    backgroundColor: '#ea580c',
+    backgroundColor: '#0a1d53',
+    borderWidth: 1,
+    borderColor: 'rgba(254, 215, 170, 0.45)',
     borderBottomRightRadius: 4,
+    shadowColor: '#0a1d53',
+    shadowOpacity: 0.16,
   },
   botBubble: {
-    borderBottomLeftRadius: 4,
+    borderTopLeftRadius: 6,
+    borderBottomLeftRadius: 18,
     borderWidth: 1.5,
   },
   messageText: {
@@ -1994,9 +3782,29 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   productCard: {
-    borderRadius: 14,
-    borderWidth: 1.5,
-    padding: 10,
+    borderRadius: 16,
+    borderWidth: 1.2,
+    padding: 11,
+  },
+  productCardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  productThumbBox: {
+    width: 54,
+    height: 54,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 4,
+    flexShrink: 0,
+  },
+  productThumbImg: {
+    width: '100%',
+    height: '100%',
   },
   productBadgeRow: {
     flexDirection: 'row',
@@ -2564,31 +4372,30 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
   },
   followUpsContainer: {
-    marginTop: 6,
-    paddingLeft: 30,
-    gap: 4,
+    marginTop: 7,
+    paddingLeft: 4,
+    gap: 5,
   },
   followUpsTitle: {
-    fontSize: 9.5,
+    fontSize: 10,
     fontWeight: '800',
-    color: '#c2410c',
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   followUpsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 5,
+    gap: 6,
   },
   followUpPill: {
     borderWidth: 1,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 12,
   },
   followUpPillText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#c2410c',
   },
   typingCardWrapper: {
     flexDirection: 'row',
@@ -2599,14 +4406,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 10,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    shadowColor: '#000',
+    borderRadius: 20,
+    borderWidth: 1.2,
+    shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.06,
-    shadowRadius: 6,
+    shadowRadius: 8,
     elevation: 2,
   },
   typingLogoContainer: {
@@ -2621,12 +4428,13 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    borderWidth: 1.5,
-    borderColor: '#f97316',
+    borderWidth: 1.8,
+    borderColor: '#2563eb',
+    borderStyle: 'dashed',
   },
   typingLogoImg: {
-    width: 26,
-    height: 26,
+    width: 24,
+    height: 24,
   },
   typingTextCol: {
     gap: 2,
@@ -2637,9 +4445,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   typingTitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
-    color: '#ea580c',
   },
   typingDotsRow: {
     flexDirection: 'row',
@@ -2652,53 +4459,297 @@ const styles = StyleSheet.create({
     borderRadius: 2.5,
   },
   typingSubtext: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '600',
     color: '#64748b',
   },
   inputBar: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
     paddingTop: 8,
-    paddingBottom: Platform.OS === 'ios' ? 12 : 28,
+    paddingBottom: Platform.OS === 'ios' ? 12 : 18,
     borderTopWidth: 1,
   },
   inputInnerWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+  },
+  composerSquircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   textInputField: {
     flex: 1,
-    height: 42,
-    borderRadius: 21,
-    borderWidth: 1,
-    paddingHorizontal: 16,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    paddingHorizontal: 14,
     fontSize: 13,
   },
   voiceIconButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 6,
   },
   sendIconButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#ea580c',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 4,
   },
   sendIconText: {
     color: '#ffffff',
     fontSize: 15,
     fontWeight: '900',
+  },
+  accountSummaryCard: {
+    marginTop: 10,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    padding: 13,
+    gap: 10,
+  },
+  accountSummaryVipCard: {
+    backgroundColor: '#fffdf7',
+    borderColor: '#fde047',
+  },
+  accountSummaryStdCard: {
+    backgroundColor: '#f8fafc',
+    borderColor: '#cbd5e1',
+  },
+  accountSummaryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  accountSummaryTitle: {
+    fontSize: 13,
+    fontWeight: '900',
+    letterSpacing: 0.2,
+  },
+  accountTierPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  accountTierPillText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+  },
+  accountSummaryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: '#ffffff',
+    borderRadius: 11,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  accountSummaryCell: {
+    width: '50%',
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  accountCellLabel: {
+    fontSize: 9.5,
+    color: '#64748b',
+    fontWeight: '700',
+  },
+  accountCellVal: {
+    fontSize: 11.5,
+    color: '#0f172a',
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  quickSuiteDrawer: {
+    borderTopWidth: 1,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
+  },
+  quickSuiteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  quickSuiteTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  quickSuiteGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  quickSuiteTile: {
+    width: '48.8%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  quickSuiteTileLabel: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  quickSuiteTileDesc: {
+    fontSize: 9.5,
+    color: '#64748b',
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  voiceModalSafe: {
+    flex: 1,
+  },
+  voiceModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  voiceGateContainer: {
+    paddingHorizontal: 20,
+    paddingVertical: 26,
+    alignItems: 'center',
+    gap: 14,
+  },
+  voicePrivilegePill: {
+    backgroundColor: '#fef9c3',
+    borderWidth: 1,
+    borderColor: '#fde047',
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  voicePrivilegePillText: {
+    color: '#92400e',
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  voiceGateTitle: {
+    fontSize: 22,
+    fontWeight: '900',
+    textAlign: 'center',
+    letterSpacing: -0.3,
+  },
+  voiceGateSubtitle: {
+    fontSize: 13.5,
+    lineHeight: 20.5,
+    textAlign: 'center',
+  },
+  voiceGateFeatureBox: {
+    width: '100%',
+    borderWidth: 1.3,
+    borderRadius: 16,
+    padding: 15,
+    gap: 13,
+    marginTop: 4,
+  },
+  voiceFeatureRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+  },
+  voiceFeatureIcon: {
+    fontSize: 18,
+    width: 24,
+    textAlign: 'center',
+  },
+  voiceFeatureText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18.5,
+  },
+  voiceUpgradePrimaryBtn: {
+    width: '100%',
+    backgroundColor: '#ea580c',
+    borderRadius: 13,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+    shadowColor: '#ea580c',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  voiceUpgradePrimaryBtnText: {
+    color: '#ffffff',
+    fontSize: 14.5,
+    fontWeight: '900',
+  },
+  voiceContinueStdBtn: {
+    width: '100%',
+    borderWidth: 1,
+    borderRadius: 13,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceContinueStdBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  voiceConsoleBody: {
+    padding: 20,
+    alignItems: 'center',
+    gap: 16,
+  },
+  voiceOrbWrap: {
+    width: 104,
+    height: 104,
+    borderRadius: 52,
+    borderWidth: 2,
+    borderColor: '#fed7aa',
+    backgroundColor: '#fff7ed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+  },
+  voiceConsoleHeadline: {
+    fontSize: 18,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  voiceReplyCard: {
+    width: '100%',
+    borderRadius: 16,
+    borderWidth: 1.3,
+    padding: 15,
+  },
+  voiceReplyCardText: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  voiceQuickChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  voiceChipBtn: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
   },
 });

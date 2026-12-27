@@ -7,6 +7,7 @@ import {
   Animated,
   Image,
 } from 'react-native';
+import { AshirwadFestiveLogo } from './AshirwadFestiveLogo';
 
 interface AshirwadChatbotLauncherProps {
   onPress: () => void;
@@ -111,11 +112,7 @@ export const AshirwadChatbotLauncher: React.FC<AshirwadChatbotLauncherProps> = (
 
           {/* Central Circular Seal Medallion */}
           <View style={styles.innerMedallion}>
-            <Image
-              source={require('../../assets/ashirwad_logo_icon.png')}
-              style={styles.logoImage}
-              resizeMode="contain"
-            />
+            <AshirwadFestiveLogo size={40} shape="circle" backgroundColor="#ffffff" />
 
             {/* Red Unread Notification Badge */}
             {hasUnread && <View style={styles.unreadDot} />}

@@ -79,22 +79,22 @@ export function cleanCustomerName(name: string | undefined | null): string {
 export function isCustomerPremium(user: { full_name?: string; email?: string; is_premium?: boolean; role?: string; membership_tier?: string; tier?: string } | null | undefined): boolean {
   if (!user) return false;
   if (user.is_premium === true) return true;
-  const tier = String((user as any).membership_tier || (user as any).tier || '').toLowerCase();
-  if (tier === 'vip' || tier === 'premium') return true;
 
   const email = String(user.email || '').trim().toLowerCase();
-  // ashirwad1@gmail.com is the standard non-premium user account
+  // ashirwad1@gmail.com is explicitly a standard non-premium user account
   if (email === 'ashirwad1@gmail.com') return false;
 
   const name = user.full_name || '';
-  if (/\[\s*PREMIUM\s*\]/i.test(name) || /\[\s*VIP\s*\]/i.test(name) || /\bPREMIUM\b/i.test(name) || /\bVIP\b/i.test(name)) return true;
+  const hasExplicitTag = /\[\s*PREMIUM(?::\d+)?\s*\]/i.test(name) || /\[\s*VIP\s*\]/i.test(name);
 
-  if (
-    email.includes('premium') ||
-    email.includes('vip')
-  ) {
-    return true;
-  }
+  // Respect explicit false from DB unless an authoritative [PREMIUM] bracket tag is present
+  if (user.is_premium === false && !hasExplicitTag) return false;
+
+  if (hasExplicitTag) return true;
+
+  const tier = String((user as any).membership_tier || (user as any).tier || '').toLowerCase().trim();
+  if (tier === 'vip' || tier === 'premium' || tier === 'vip_gold') return true;
+
   return false;
 }
 

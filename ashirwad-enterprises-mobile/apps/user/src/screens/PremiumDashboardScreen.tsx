@@ -28,6 +28,7 @@ import {
 } from '@ashirwad/utils';
 import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
 import { OutlineBellIcon } from '../components/OutlineBellIcon';
+import { AshirwadGlobalHeader } from '../components/AshirwadGlobalHeader';
 import {
   AshirwadRazorpayModal,
   RazorpayModalOptions,
@@ -107,9 +108,13 @@ export const PremiumDashboardScreen: React.FC<{
   const [celebrationDetails, setCelebrationDetails] = useState<any>(null);
 
   // Unread Notifications Count
-  const [unreadCount, setUnreadCount] = useState<number>(unreadNotificationsCount || 3);
+  const [unreadCount, setUnreadCount] = useState<number>(unreadNotificationsCount || 0);
 
   const activeUserId = user?.id || '';
+
+  useEffect(() => {
+    setUnreadCount(unreadNotificationsCount || 0);
+  }, [unreadNotificationsCount]);
 
   useEffect(() => {
     let isMounted = true;
@@ -199,15 +204,23 @@ export const PremiumDashboardScreen: React.FC<{
   );
 
   const cleanName = cleanCustomerName(user?.full_name || 'Ashirwad Test Retailer');
+  const distributorTitle = data?.distributorTitle || 'Authorized';
+  const supportEmail = data?.accountManager?.email || 'ashirwadenterprisesbihar@gmail.com';
+  const supportPhone = data?.accountManager?.phone || '+91 6204938006';
+  const activeSubItem = (data?.historyData || []).find((s: any) => s.status === 'ACTIVE');
   const displayCustomerId = data?.customerId || ('PEP-USR-' + (activeUserId ? activeUserId.replace(/-/g, '').substring(0, 8).toUpperCase() : 'DEVUSER0'));
-  const displayMembershipId = data?.membershipId || (activeUserId ? 'B2B-' + activeUserId.replace(/-/g, '').substring(0, 6).toUpperCase() : 'B2B-631151');
-  const displayInvoiceNo = data?.invoiceNo || (activeUserId ? 'PEP-INV-' + activeUserId.replace(/-/g, '').substring(0, 6).toUpperCase() : 'PEP-252-DEV05E');
+  const displayMembershipId = activeSubItem?.membershipId || data?.membershipId || (activeUserId ? 'B2B-' + activeUserId.replace(/-/g, '').substring(0, 6).toUpperCase() : 'B2B-631151');
+  const displayInvoiceNo = activeSubItem?.invoiceNo || data?.invoiceNo || (activeUserId ? 'PEP-INV-' + activeUserId.replace(/-/g, '').substring(0, 6).toUpperCase() : 'PEP-252-DEV05E');
+  const issuedDateParam = (activeSubItem?.startDate || data?.startDateIso || '2026-08-21').split('T')[0];
+  const expiresDateParam = (activeSubItem?.scheduledExpiryDate || data?.annualExpiryIso || '2027-08-20').split('T')[0];
 
-  const verificationUrl = `https://pepsico-ashirwad.web.app/verify/membership?id=${encodeURIComponent(
+  const verificationUrl = `https://pepsico-frontend.vercel.app/verify/membership?id=${encodeURIComponent(
     displayMembershipId
   )}&invoice=${encodeURIComponent(displayInvoiceNo)}&name=${encodeURIComponent(
     cleanName
-  )}&uid=${encodeURIComponent(activeUserId)}&cusId=${encodeURIComponent(displayCustomerId)}`;
+  )}&uid=${encodeURIComponent(activeUserId)}&cusId=${encodeURIComponent(displayCustomerId)}&issued=${encodeURIComponent(
+    issuedDateParam
+  )}&expires=${encodeURIComponent(expiresDateParam)}`;
 
   const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&ecc=M&margin=4&data=${encodeURIComponent(
     verificationUrl
@@ -411,68 +424,20 @@ export const PremiumDashboardScreen: React.FC<{
     } catch (_) {}
   };
 
-  // =========================================================================
-  // TOP CUSTOM HEADER (Matches media_1795451753732_837fcd0f.jpg)
-  // =========================================================================
   const renderTopHeader = () => (
-    <View style={styles.headerBar}>
-      <TouchableOpacity
-        style={[
-          styles.headerBackBtn,
-          {
-            backgroundColor: isDark ? 'rgba(30, 41, 59, 0.75)' : 'rgba(255, 255, 255, 0.85)',
-            borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(226, 232, 240, 0.90)',
-          },
-        ]}
-        activeOpacity={0.7}
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        onPress={() => {
-          if (navigation?.goBack) navigation.goBack();
-          else if (navigation?.navigate) navigation.navigate('Profile');
-        }}
-      >
-        <Text style={[styles.headerBackBtnText, { color: isDark ? '#ffffff' : '#0f172a' }]}>‹</Text>
-      </TouchableOpacity>
-
-      <View style={styles.headerCenter}>
-        <View style={styles.headerTitleRow}>
-          <Text style={[styles.headerTitleText, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-            VIP Partner Portal
-          </Text>
-          <View style={styles.headerVipPill}>
-            <Text style={styles.headerVipPillText}>VIP</Text>
-          </View>
-        </View>
-        <Text style={[styles.headerSubtitleText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-          ASHIRWAD ENTERPRISES B2B
-        </Text>
-      </View>
-
-      <TouchableOpacity
-        style={[
-          styles.headerNotifBtn,
-          {
-            backgroundColor: isDark ? 'rgba(30, 41, 59, 0.75)' : 'rgba(255, 255, 255, 0.85)',
-            borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(226, 232, 240, 0.90)',
-          },
-        ]}
-        activeOpacity={0.7}
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        onPress={() => {
-          if (navigation?.navigate) navigation.navigate('Notifications');
-        }}
-        accessibilityLabel="Notifications"
-      >
-        <OutlineBellIcon size={20} color={isDark ? '#f8fafc' : '#0f172a'} />
-        {unreadCount > 0 && (
-          <View style={styles.headerNotifBadge}>
-            <Text style={styles.headerNotifBadgeText}>
-              {unreadCount > 9 ? '9+' : unreadCount}
-            </Text>
-          </View>
-        )}
-      </TouchableOpacity>
-    </View>
+    <AshirwadGlobalHeader
+      showBack={true}
+      onBack={() => {
+        if (navigation?.goBack) navigation.goBack();
+        else if (navigation?.navigate) navigation.navigate('Profile');
+      }}
+      title="VIP Partner Portal"
+      onOpenNotifications={() => {
+        if (navigation?.navigate) navigation.navigate('Notifications');
+      }}
+      unreadNotificationsCount={unreadCount}
+      showNotificationBell={true}
+    />
   );
 
   // =========================================================================
@@ -530,26 +495,28 @@ export const PremiumDashboardScreen: React.FC<{
     const remainingDeliveries = data?.remainingExpressDeliveries ?? 5;
     const expressUsed = data?.expressUsed ?? (5 - remainingDeliveries);
     const savings = data?.savingsBreakdown || {
-      expressSavings: expressUsed * 350,
+      expressSavings: expressUsed * 500,
       offerSavings: 0,
       couponSavings: 0,
       slabSavings: 0,
-      totalSavings: expressUsed * 350,
+      totalSavings: expressUsed * 500,
     };
-    const historyList = data?.historyData || [
-      {
-        id: 'CYCLE-1',
-        cycleNumber: 1,
-        plan: 'PepsiCo B2B VIP Annual Partner',
-        amount: 999.00,
-        status: 'ACTIVE',
-        statusLabel: 'Active (Expires 21 Aug 2027 at 12:00 AM)',
-        formattedStartDate: '21 Aug 2026',
-        formattedScheduledExpiry: '21 Aug 2027',
-        activeDays: 30,
-        invoiceNo: displayInvoiceNo,
-      },
-    ];
+    const historyList = Array.isArray(data?.historyData) && data.historyData.length > 0
+      ? data.historyData
+      : [
+          {
+            id: 'CYCLE-1',
+            cycleNumber: 1,
+            plan: 'PepsiCo B2B VIP Annual Partner',
+            amount: '999.00',
+            status: 'ACTIVE',
+            statusLabel: `Active (Expires ${data?.annualRenewalDate || '21 Aug 2027'} at 12:00 AM)`,
+            formattedStartDate: '21 Aug 2026',
+            formattedScheduledExpiry: data?.annualRenewalDate || '21 Aug 2027',
+            activeDays: 1,
+            invoiceNo: displayInvoiceNo,
+          },
+        ];
 
     const cardBg = isDark ? PALETTE.cardBgDark : PALETTE.cardBgLight;
     const cardBorder = isDark ? PALETTE.cardBorderDark : PALETTE.cardBorderLight;
@@ -564,77 +531,64 @@ export const PremiumDashboardScreen: React.FC<{
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#ea580c']} />}
       >
         {/* =========================================================================
-            HERO BANNER: Warm Radiant Orange Gradient Card
+            HERO BANNER: Warm Radiant Orange Gradient Card (Matches Website Image)
            ========================================================================= */}
         <View style={styles.heroBannerCard}>
-          {/* Subtle star / emblem watermark */}
           <View style={styles.heroWatermark} pointerEvents="none">
-            <Text style={styles.heroWatermarkText}>★</Text>
+            <Text style={styles.heroWatermarkText}>👑</Text>
           </View>
 
-          {/* Tier Tag Pill */}
           <View style={styles.heroTierBadge}>
-            <Text style={styles.heroTierDot}>●</Text>
-            <Text style={styles.heroTierText}>AUTHORIZED DISTRIBUTOR TIER</Text>
+            <Text style={styles.heroTierDot}>👑</Text>
+            <Text style={styles.heroTierText}>VIP CHANNEL PARTNER TIER</Text>
           </View>
 
-          {/* Title */}
           <Text style={styles.heroTitle}>
-            Distributor Premium B2B Partner Portal
+            {distributorTitle} Premium B2B Partner Portal
           </Text>
 
-          {/* Description */}
           <Text style={styles.heroDescription}>
-            Welcome, <Text style={{ fontWeight: '900' }}>{cleanName}</Text>. Exclusive wholesale slabs, 5 complimentary express deliveries every month, priority dispatch & dedicated helpline assistance is active.
+            Welcome, <Text style={{ fontWeight: '900' }}>{cleanName}</Text>. Exclusive wholesale slabs, 5 complimentary express deliveries every 4-month cycle, and 24-hr priority flavor allocations are active.
           </Text>
 
-          {/* Buttons Row */}
           <View style={styles.heroButtonsRow}>
             <TouchableOpacity
               style={styles.heroBrowseBtn}
               activeOpacity={0.85}
-              onPress={() => {
-                if (navigation?.navigate) navigation.navigate('Products');
-              }}
+              onPress={() => navigation?.navigate?.('Products')}
             >
-              <Text style={styles.heroBrowseBtnText}>📄 Browse Catalog</Text>
+              <Text style={styles.heroBrowseBtnText}>🛒 Browse Catalog</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.heroClaimBtn}
               activeOpacity={0.85}
-              onPress={() => {
-                Alert.alert(
-                  '🎁 Exclusive Wholesale Slabs Active',
-                  'Your B2B VIP Partner tier automatically applies volume discounts at checkout for all qualified bulk carton orders.\n\n• 5% Flat Off on ₹15,000+ orders\n• Free Express Logistics waived at checkout',
-                  [{ text: 'View Products', onPress: () => navigation?.navigate?.('Products') }, { text: 'OK' }]
-                );
-              }}
+              onPress={() => navigation?.navigate?.('Orders')}
             >
-              <Text style={styles.heroClaimBtnText}>🎁 Claim Slabs</Text>
+              <Text style={styles.heroClaimBtnText}>📄 Orders & Bills</Text>
             </TouchableOpacity>
           </View>
         </View>
 
         {/* =========================================================================
-            CARD 1: MEMBERSHIP CERTIFICATE CARD
+            CARD 1: DIGITAL MEMBERSHIP PASS CARD (Matches Website Image)
            ========================================================================= */}
         <View style={[styles.glassCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
           <View style={styles.certTopRow}>
             <View style={{ flex: 1, paddingRight: 12 }}>
               <View style={styles.certVipLabelRow}>
                 <Text style={{ fontSize: 13, marginRight: 4 }}>👑</Text>
-                <Text style={styles.certVipLabelText}>ACTIVE MEMBERSHIP · VIP</Text>
+                <Text style={styles.certVipLabelText}>{distributorTitle.toUpperCase()} PASS</Text>
               </View>
               <Text style={[styles.certPartnerTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
                 B2B PREMIUM PARTNER
               </Text>
-              <Text style={styles.certMetaLabel}>REGISTERED NAME</Text>
+              <Text style={styles.certMetaLabel}>DISTRIBUTOR NAME</Text>
               <Text style={[styles.certPartnerName, { color: isDark ? '#ffffff' : '#0f172a' }]}>
                 {cleanName.toUpperCase()}
               </Text>
               <Text style={styles.certCustomerIdText}>
-                {displayCustomerId}
+                Customer ID: {displayCustomerId}
               </Text>
             </View>
 
@@ -645,12 +599,12 @@ export const PremiumDashboardScreen: React.FC<{
               onPress={() => Linking.openURL(verificationUrl).catch(() => {})}
             >
               <Image source={{ uri: qrImageUrl }} style={styles.certQrImage} />
-              <Text style={styles.certQrLabel}>Scan to verify</Text>
-              <Text style={styles.certQrLink}>Certificate ↗</Text>
+              <Text style={styles.certQrLabel}>SCAN TO VERIFY</Text>
+              <Text style={styles.certQrLink}>Open Certificate ↗</Text>
             </TouchableOpacity>
           </View>
 
-          {/* 2x2 Details Grid */}
+          {/* 4-Metric Details Grid */}
           <View style={[styles.certGridBox, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
             <View style={styles.certGridCell}>
               <Text style={styles.certGridLabel}>MEMBERSHIP ID</Text>
@@ -658,17 +612,19 @@ export const PremiumDashboardScreen: React.FC<{
             </View>
 
             <View style={styles.certGridCell}>
-              <Text style={styles.certGridLabel}>EXPRESS DELIVERY</Text>
-              <Text style={styles.certGridValueGreen}>{remainingDeliveries}/5 Credits Left</Text>
+              <Text style={styles.certGridLabel}>EXPRESS BALANCE</Text>
+              <Text style={[styles.certGridValueGreen, remainingDeliveries === 0 && { color: '#dc2626' }]}>
+                {remainingDeliveries}/5 Credits Left
+              </Text>
             </View>
 
             <View style={[styles.certGridCell, { marginTop: 10 }]}>
-              <Text style={styles.certGridLabel}>LAST REFRESH</Text>
+              <Text style={styles.certGridLabel}>4-MO REFRESH</Text>
               <Text style={[styles.certGridValueDark, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                {data?.renewalDate || '21 Dec 2026'}
+                {data?.renewalDate || '21 Apr 2027'}
               </Text>
               <Text style={styles.certGridSubtext}>
-                in {data?.daysUntilCycleRenewal ?? 28} days
+                in {data?.daysUntilCycleRenewal ?? 117} days
               </Text>
             </View>
 
@@ -677,48 +633,57 @@ export const PremiumDashboardScreen: React.FC<{
               <Text style={[styles.certGridValueDark, { color: isDark ? '#ffffff' : '#0f172a' }]}>
                 {data?.annualRenewalDate || '21 Aug 2027'}
               </Text>
-              <Text style={styles.certGridActiveTag}>● ACTIVE</Text>
+              <Text style={styles.certGridActiveTag}>✓ ACTIVE</Text>
             </View>
           </View>
         </View>
 
         {/* =========================================================================
-            CARD 2: EXPRESS DELIVERY BALANCE CARD
+            CARD 2: EXPRESS DELIVERY BALANCE CARD (Matches Website Image)
            ========================================================================= */}
         <View style={[styles.glassCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
           <View style={styles.sectionHeaderBetween}>
             <Text style={[styles.sectionCardTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
               Express Delivery Balance
             </Text>
-            <View style={styles.greenPillTag}>
-              <Text style={styles.greenPillTagText}>
-                {remainingDeliveries}/5 Available
+            <View style={[styles.greenPillTag, remainingDeliveries === 0 && { backgroundColor: '#fee2e2', borderColor: '#fecaca' }]}>
+              <Text style={[styles.greenPillTagText, remainingDeliveries === 0 && { color: '#991b1b' }]}>
+                {remainingDeliveries > 0 ? `${remainingDeliveries}/5 Available` : '0/5 Credits Left'}
               </Text>
             </View>
           </View>
 
           <View style={styles.balanceBodyRow}>
-            {/* Circular Progress Badge */}
-            <View style={styles.balanceCircleBadge}>
-              <Text style={styles.balanceCircleNumber}>{remainingDeliveries}</Text>
+            <View style={[styles.balanceCircleBadge, remainingDeliveries === 0 && { borderColor: '#94a3b8', backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+              <Text style={[styles.balanceCircleNumber, remainingDeliveries === 0 && { color: '#64748b' }]}>
+                {remainingDeliveries}
+              </Text>
             </View>
 
             <View style={{ flex: 1 }}>
               <Text style={[styles.balanceMainTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                5 Free Express Shipments
+                {remainingDeliveries === 5
+                  ? '5 Free Express Shipments'
+                  : `${remainingDeliveries} Free Express Shipment${remainingDeliveries === 1 ? '' : 's'} Left`}
               </Text>
-              <Text style={styles.balanceSubHighlight}>
-                {remainingDeliveries} complimentary credits remaining ({expressUsed}/5 used)
-              </Text>
+              {remainingDeliveries > 0 ? (
+                <Text style={styles.balanceSubHighlight}>
+                  {remainingDeliveries} complimentary credit{remainingDeliveries === 1 ? '' : 's'} remaining ({expressUsed}/5 used)
+                </Text>
+              ) : (
+                <Text style={[styles.balanceSubHighlight, { color: '#dc2626' }]}>
+                  All 5 free credits used. Standard ₹500 express fee applies.
+                </Text>
+              )}
               <Text style={styles.balanceNoticeText}>
-                5 complimentary credits accrue every 30 days. Next accrual on {data?.renewalDate || '20 Jan 2027'}.
+                5 complimentary credits every 4 months. Next renewal on {data?.renewalDate || '21 Apr 2027'}.
               </Text>
             </View>
           </View>
         </View>
 
         {/* =========================================================================
-            CARD 3: ESTIMATED B2B SAVINGS CARD
+            CARD 3: ESTIMATED B2B SAVINGS CARD (All 4 Dynamic Website Rows)
            ========================================================================= */}
         <View style={[styles.glassCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
           <View style={styles.sectionHeaderBetween}>
@@ -732,32 +697,65 @@ export const PremiumDashboardScreen: React.FC<{
             <Text style={styles.savingsNumber}>
               {formatCurrency(savings.totalSavings || 0)}
             </Text>
-            <Text style={styles.savingsLabel}>Total saved</Text>
+            <Text style={styles.savingsLabel}>total saved</Text>
           </View>
 
           <View style={[styles.savingsBreakdownRow, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
             <Text style={[styles.savingsBreakdownLabel, { color: isDark ? '#cbd5e1' : '#475569' }]}>
-              ⚡ Express Delivery:
+              🚚 Express Delivery Waivers:
             </Text>
             <Text style={styles.savingsBreakdownValue}>
               {formatCurrency(savings.expressSavings || 0)}
             </Text>
           </View>
 
+          {Number(savings.offerSavings || 0) > 0 && (
+            <View style={[styles.savingsBreakdownRow, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
+              <Text style={[styles.savingsBreakdownLabel, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                🏷️ Premium Auto-Offers:
+              </Text>
+              <Text style={styles.savingsBreakdownValue}>
+                {formatCurrency(savings.offerSavings)}
+              </Text>
+            </View>
+          )}
+
+          {Number(savings.couponSavings || 0) > 0 && (
+            <View style={[styles.savingsBreakdownRow, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
+              <Text style={[styles.savingsBreakdownLabel, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                🎟️ Coupons & Promotions:
+              </Text>
+              <Text style={styles.savingsBreakdownValue}>
+                {formatCurrency(savings.couponSavings)}
+              </Text>
+            </View>
+          )}
+
+          {Number(savings.slabSavings || 0) > 0 && (
+            <View style={[styles.savingsBreakdownRow, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
+              <Text style={[styles.savingsBreakdownLabel, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                📦 Wholesale Bulk Slabs:
+              </Text>
+              <Text style={styles.savingsBreakdownValue}>
+                {formatCurrency(savings.slabSavings)}
+              </Text>
+            </View>
+          )}
+
           <Text style={styles.savingsFooterNotice}>
-            Savings calculated automatically from waived express delivery charges (₹350 per prioritized load), extra wholesale rebates, and dedicated fleet dispatch.
+            Calculated dynamically from express delivery waivers (₹500 per free shipment used), active campaign offers, and wholesale slab discounts.
           </Text>
         </View>
 
         {/* =========================================================================
-            CARD 4: DISTRIBUTOR MEMBER PRIVILEGES & HOW THEY WORK (5 Benefits)
+            CARD 4: AUTHORIZED MEMBER PRIVILEGES & HOW THEY WORK (5 Active Benefits)
            ========================================================================= */}
         <View style={[styles.glassCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
           <View style={styles.sectionHeaderBetween}>
             <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, paddingRight: 6 }}>
               <Text style={{ fontSize: 14, marginRight: 5 }}>👑</Text>
               <Text style={[styles.sectionHeadingUppercase, { color: isDark ? '#fde68a' : '#92400e' }]}>
-                DISTRIBUTOR MEMBER PRIVILEGES & HOW THEY WORK
+                {distributorTitle.toUpperCase()} MEMBER PRIVILEGES & HOW THEY WORK
               </Text>
             </View>
             <View style={styles.orangePillTag}>
@@ -765,7 +763,7 @@ export const PremiumDashboardScreen: React.FC<{
             </View>
           </View>
 
-          {/* Privilege Item 1 */}
+          {/* Privilege 1: Free Priority Express Delivery */}
           <View style={[styles.privilegeCard, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#fed7aa' }]}>
             <View style={styles.privilegeTopRow}>
               <Text style={styles.privilegeEmoji}>🚚</Text>
@@ -773,23 +771,26 @@ export const PremiumDashboardScreen: React.FC<{
                 <Text style={[styles.privilegeTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
                   Free Priority Express Delivery ({remainingDeliveries}/5 Available)
                 </Text>
-                <Text style={styles.privilegeStatusSub}>
-                  5 complimentary express credits active this cycle
+                <Text style={[styles.privilegeStatusSub, remainingDeliveries === 0 && { color: '#dc2626' }]}>
+                  {remainingDeliveries > 0
+                    ? `${remainingDeliveries} complimentary waiver credit${remainingDeliveries === 1 ? '' : 's'} remaining`
+                    : 'Limit reached for this 4-month cycle'}
                 </Text>
               </View>
-              <View style={styles.greenPillTag}>
-                <Text style={styles.greenPillTagText}>{remainingDeliveries}/5 Left</Text>
+              <View style={[styles.greenPillTag, remainingDeliveries === 0 && { backgroundColor: '#fee2e2', borderColor: '#fecaca' }]}>
+                <Text style={[styles.greenPillTagText, remainingDeliveries === 0 && { color: '#991b1b' }]}>
+                  {remainingDeliveries}/5 Left
+                </Text>
               </View>
             </View>
 
-            {/* Segmented Progress Bar */}
             <View style={styles.privilegeProgressContainer}>
               <View style={styles.privilegeProgressLabelRow}>
                 <Text style={[styles.privilegeProgressLabel, { color: isDark ? '#fde68a' : '#92400e' }]}>
-                  Credit Usage This 30-Day Cycle:
+                  Credit Usage This 4-Month Cycle:
                 </Text>
                 <Text style={[styles.privilegeProgressValue, { color: isDark ? '#ffffff' : '#451a03' }]}>
-                  {expressUsed} used / {remainingDeliveries} left (5 Free)
+                  {expressUsed} used / {remainingDeliveries} left (5 Total)
                 </Text>
               </View>
 
@@ -801,7 +802,7 @@ export const PremiumDashboardScreen: React.FC<{
                       key={i}
                       style={[
                         styles.segmentBarPill,
-                        { backgroundColor: isUsed ? '#ea580c' : '#f59e0b' },
+                        { backgroundColor: isUsed ? '#ef8e29' : isDark ? '#334155' : '#e2e8f0' },
                       ]}
                     />
                   );
@@ -812,18 +813,18 @@ export const PremiumDashboardScreen: React.FC<{
             <View style={[styles.howItWorksBox, { backgroundColor: isDark ? 'rgba(254, 243, 199, 0.08)' : '#fffbeb', borderColor: isDark ? '#475569' : '#fde68a' }]}>
               <Text style={[styles.howItWorksText, { color: isDark ? '#cbd5e1' : '#78350f' }]}>
                 <Text style={{ fontWeight: '800' }}>How It Works: </Text>
-                Every 30-day billing cycle, your account is credited with <Text style={{ fontWeight: '800' }}>5 Free Express Shipments</Text> (waiving the standard ₹350 express fee). Once all 5 credits are exhausted, express delivery remains available at standard rates. All 5 credits automatically renew on <Text style={{ fontWeight: '800' }}>{data?.renewalDate || '21 Dec 2026'}</Text>.
+                Every 4-month billing cycle, your account is credited with <Text style={{ fontWeight: '800' }}>5 Free Express Shipments</Text> (waiving the standard ₹500 express fee). After all 5 credits are exhausted, express delivery remains available at the standard ₹500 fee. All 5 credits automatically renew on <Text style={{ fontWeight: '800' }}>{data?.renewalDate || '21 Apr 2027'}</Text>.
               </Text>
             </View>
           </View>
 
-          {/* Privilege Item 2 */}
+          {/* Privilege 2: Exclusive Premium Auto-Offers */}
           <View style={[styles.privilegeCard, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
             <View style={styles.privilegeTopRow}>
               <Text style={styles.privilegeEmoji}>🏷️</Text>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.privilegeTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                  Extra Flat Wholesale Slabs/Offers
+                  Exclusive Premium Auto-Offers
                 </Text>
                 <Text style={[styles.privilegeStatusSub, { color: PALETTE.green }]}>
                   Auto-Applied at Checkout
@@ -833,33 +834,33 @@ export const PremiumDashboardScreen: React.FC<{
             <View style={[styles.howItWorksBox, { backgroundColor: isDark ? 'rgba(241, 245, 249, 0.05)' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
               <Text style={[styles.howItWorksText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
                 <Text style={{ fontWeight: '800' }}>How It Works: </Text>
-                Tier-two qualitative volume rebates automatically apply whenever aggregate carton quantities meet qualified tier slabs, without needing to manually copy and paste promotional coupons.
+                Premium partners receive pre-negotiated wholesale campaign discounts automatically calculated in cart without needing to manually copy and paste promotional coupons.
               </Text>
             </View>
           </View>
 
-          {/* Privilege Item 3 */}
+          {/* Privilege 3: Early Access & Pre-Order Channel */}
           <View style={[styles.privilegeCard, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
             <View style={styles.privilegeTopRow}>
-              <Text style={styles.privilegeEmoji}>🛡️</Text>
+              <Text style={styles.privilegeEmoji}>🔓</Text>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.privilegeTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                  Zero Losses & Pre-Claim Channel
+                  Early Access & Pre-Order Channel
                 </Text>
                 <Text style={[styles.privilegeStatusSub, { color: PALETTE.blue }]}>
-                  VIP Damage Protection
+                  VIP Channel Privilege
                 </Text>
               </View>
             </View>
             <View style={[styles.howItWorksBox, { backgroundColor: isDark ? 'rgba(241, 245, 249, 0.05)' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
               <Text style={[styles.howItWorksText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
                 <Text style={{ fontWeight: '800' }}>How It Works: </Text>
-                When transit damages happen on incoming distributor crates and pallets, Premium accounts enjoy simplified instant pre-claim zero-penalty credit reversal, securing distributor stock allocations.
+                When new seasonal flavors or upcoming {distributorTitle} SKUs are announced, Premium accounts can place guaranteed pre-orders before general release, securing priority stock allocations.
               </Text>
             </View>
           </View>
 
-          {/* Privilege Item 4 */}
+          {/* Privilege 4: VIP Dispatch Priority */}
           <View style={[styles.privilegeCard, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
             <View style={styles.privilegeTopRow}>
               <Text style={styles.privilegeEmoji}>🚀</Text>
@@ -868,45 +869,45 @@ export const PremiumDashboardScreen: React.FC<{
                   VIP Dispatch Priority
                 </Text>
                 <Text style={[styles.privilegeStatusSub, { color: PALETTE.purple }]}>
-                  Next-Wave Queue Separation
+                  Warehouse Queue Expedited
                 </Text>
               </View>
             </View>
             <View style={[styles.howItWorksBox, { backgroundColor: isDark ? 'rgba(241, 245, 249, 0.05)' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
               <Text style={[styles.howItWorksText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
                 <Text style={{ fontWeight: '800' }}>How It Works: </Text>
-                Your orders receive preferential priority tagging in the central warehouse management system, skipping standard batch waitlists for instant packing and dispatcher assignment.
+                Your orders receive instant priority tagging in the central warehouse management system, skipping standard batch waitlists for packaging and dispatcher assignment.
               </Text>
             </View>
           </View>
 
-          {/* Privilege Item 5 */}
+          {/* Privilege 5: 24/7 AI Voice Chat Assistant */}
           <View style={[styles.privilegeCard, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#fed7aa' }]}>
             <View style={styles.privilegeTopRow}>
-              <Text style={styles.privilegeEmoji}>👤</Text>
+              <Text style={styles.privilegeEmoji}>🎙️</Text>
               <View style={{ flex: 1, paddingRight: 6 }}>
                 <Text style={[styles.privilegeTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                  24/7 Wholesale Desk Assistant
+                  24/7 AI Voice Chat Assistant (Hands-Free Voice Mode)
                 </Text>
-                <Text style={[styles.privilegeStatusSub, { color: PALETTE.amber }]}>
-                  Dedicated B2B Priority Assistance active
+                <Text style={[styles.privilegeStatusSub, { color: '#059669' }]}>
+                  ✓ Unlimited VIP Voice Access Active
                 </Text>
               </View>
               <View style={styles.goldBadge}>
-                <Text style={styles.goldBadgeText}>🚨 24-HOUR HELPLINE</Text>
+                <Text style={styles.goldBadgeText}>👑 Premium Exclusive</Text>
               </View>
             </View>
-            <View style={[styles.howItWorksBox, { backgroundColor: isDark ? 'rgba(254, 243, 199, 0.08)' : '#fffbeb', borderColor: isDark ? '#475569' : '#fde68a' }]}>
-              <Text style={[styles.howItWorksText, { color: isDark ? '#cbd5e1' : '#78350f' }]}>
+            <View style={[styles.howItWorksBox, { backgroundColor: isDark ? 'rgba(254, 243, 199, 0.08)' : '#fff7ed', borderColor: isDark ? '#475569' : '#fed7aa' }]}>
+              <Text style={[styles.howItWorksText, { color: isDark ? '#cbd5e1' : '#7c2d12' }]}>
                 <Text style={{ fontWeight: '800' }}>How It Works: </Text>
-                Premium account holders enjoy exclusive priority access to the B2B wholesale desk helpline. Whenever urgent delivery rescheduling, order modification, or product catalog inquiries arise, you receive direct phone and message assistance with zero waiting lines.
+                Premium account holders enjoy exclusive access to the 24/7 AI Voice Chat Assistant. Converse naturally with real-time neural speech recognition in Hindi and English. Tap the mic or speak to check live warehouse stock levels, query invoices, track delivery dispatches, and dictate wholesale orders hands-free. Non-premium accounts are restricted to text-only mode.
               </Text>
             </View>
           </View>
         </View>
 
         {/* =========================================================================
-            CARD 5: SUBSCRIPTION & RENEWAL SCHEDULE
+            CARD 5: SUBSCRIPTION & RENEWAL SCHEDULE (Matches Website Image)
            ========================================================================= */}
         <View style={[styles.glassCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
           <View style={styles.sectionHeaderBetween}>
@@ -917,19 +918,19 @@ export const PremiumDashboardScreen: React.FC<{
               </Text>
             </View>
             <View style={styles.autoRenewPill}>
-              <Text style={styles.autoRenewPillText}>● AUTO-RENEW ACTIVE</Text>
+              <Text style={styles.autoRenewPillText}>✓ AUTO-RENEW ACTIVE</Text>
             </View>
           </View>
 
-          {/* 1-Month Express Credits Refresh (Warm Cream Box) */}
+          {/* 4-Month Express Credits Refresh */}
           <View style={[styles.scheduleItemBox, { backgroundColor: isDark ? 'rgba(254, 243, 199, 0.08)' : '#fffbeb', borderColor: isDark ? '#475569' : '#fef3c7' }]}>
             <View style={styles.scheduleItemHeader}>
               <Text style={[styles.scheduleItemTitle, { color: isDark ? '#fde68a' : '#92400e' }]}>
-                ⚡ 1-Month Express Credits Refresh
+                🚚 4-Month Express Credits Refresh
               </Text>
               <View style={styles.scheduleBadgeGold}>
                 <Text style={styles.scheduleBadgeGoldText}>
-                  IN {data?.daysUntilCycleRenewal ?? 28} DAYS
+                  in {data?.daysUntilCycleRenewal ?? 117} days
                 </Text>
               </View>
             </View>
@@ -938,16 +939,16 @@ export const PremiumDashboardScreen: React.FC<{
               <Text style={[styles.scheduleDetailLabel, { color: isDark ? '#cbd5e1' : '#78350f' }]}>
                 Next 5 Free Credits Date:{' '}
                 <Text style={{ fontWeight: '800', color: isDark ? '#ffffff' : '#451a03' }}>
-                  {data?.renewalDate || '21 Dec 2026'}
+                  {data?.renewalDate || '21 Apr 2027'}
                 </Text>
               </Text>
             </View>
             <Text style={[styles.scheduleDetailSub, { color: isDark ? '#94a3b8' : '#78350f' }]}>
-              ({expressUsed}/5 complimentary credits in current cycle used so far)
+              Cycles automatically every 4 months. Unused credits do not roll over; full 5 credits reset on renewal.
             </Text>
           </View>
 
-          {/* Annual Membership Renewal (Cool Gray Box) */}
+          {/* Annual Membership Renewal */}
           <View style={[styles.scheduleItemBox, { backgroundColor: isDark ? 'rgba(241, 245, 249, 0.05)' : '#f8fafc', borderColor: isDark ? '#334155' : '#e2e8f0', marginTop: 10 }]}>
             <View style={styles.scheduleItemHeader}>
               <Text style={[styles.scheduleItemTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
@@ -955,7 +956,7 @@ export const PremiumDashboardScreen: React.FC<{
               </Text>
               <View style={styles.scheduleBadgeGray}>
                 <Text style={styles.scheduleBadgeGrayText}>
-                  IN {data?.daysUntilAnnualRenewal ?? 271} DAYS
+                  in {data?.daysUntilAnnualRenewal ?? 239} days
                 </Text>
               </View>
             </View>
@@ -972,7 +973,7 @@ export const PremiumDashboardScreen: React.FC<{
         </View>
 
         {/* =========================================================================
-            CARD 6: OFFICIAL MEMBERSHIP VERIFICATION
+            CARD 6: OFFICIAL MEMBERSHIP VERIFICATION (Matches Website Domain & Fields)
            ========================================================================= */}
         <View style={[styles.glassCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
           <View style={styles.sectionHeaderBetween}>
@@ -983,29 +984,27 @@ export const PremiumDashboardScreen: React.FC<{
               </Text>
             </View>
             <View style={styles.liveVerifierBadge}>
-              <Text style={styles.liveVerifierBadgeText}>● LIVE VERIFIER</Text>
+              <Text style={styles.liveVerifierBadgeText}>✓ LIVE VERIFIED</Text>
             </View>
           </View>
 
           <Text style={[styles.verificationDescText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-            Scan this QR code with any smartphone camera to view your unique proof-digital partner certificate on{' '}
+            Scan this QR code with any smartphone camera to view your tamper-proof digital partner certificate on{' '}
             <Text style={{ fontWeight: '800', color: isDark ? '#ffffff' : '#0f172a' }}>
-              pepsico-ashirwad.web.app
+              pepsico-frontend.vercel.app
             </Text>.
           </Text>
 
-          {/* Centered QR Box */}
           <View style={styles.verifyCenteredQrContainer}>
             <View style={styles.verifyQrBox}>
               <Image source={{ uri: qrImageUrl }} style={styles.verifyQrImage} />
-              <Text style={styles.verifyQrTag}>PEP-B2B-VERIFIED</Text>
+              <Text style={styles.verifyQrTag}>SCAN TO VERIFY</Text>
             </View>
           </View>
 
-          {/* Details Rows */}
           <View style={[styles.verifyDetailsBox, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#f1f5f9' }]}>
             <View style={styles.verifyDetailRow}>
-              <Text style={styles.verifyDetailLabel}>PARTNER ID:</Text>
+              <Text style={styles.verifyDetailLabel}>MEMBER ID:</Text>
               <Text style={styles.verifyDetailValueRed}>{displayMembershipId}</Text>
             </View>
 
@@ -1015,25 +1014,24 @@ export const PremiumDashboardScreen: React.FC<{
             </View>
 
             <View style={styles.verifyDetailRow}>
-              <Text style={styles.verifyDetailLabel}>TOKEN HASH:</Text>
+              <Text style={styles.verifyDetailLabel}>INVOICE REF:</Text>
               <Text style={[styles.verifyDetailValueMono, { color: isDark ? '#cbd5e1' : '#334155' }]}>
-                SHA-256-6a01...
+                {displayInvoiceNo}
               </Text>
             </View>
           </View>
 
-          {/* Open Official Certificate Button */}
           <TouchableOpacity
             style={styles.openCertButton}
             activeOpacity={0.85}
             onPress={() => Linking.openURL(verificationUrl).catch(() => {})}
           >
-            <Text style={styles.openCertButtonText}>📜 Open Official Certificate ↗</Text>
+            <Text style={styles.openCertButtonText}>🌐 Open Official Certificate ↗</Text>
           </TouchableOpacity>
         </View>
 
         {/* =========================================================================
-            CARD 7: VIP CHANNEL SUPPORT
+            CARD 7: VIP CHANNEL SUPPORT (Matches Live Support Contact)
            ========================================================================= */}
         <View style={[styles.glassCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
@@ -1044,34 +1042,32 @@ export const PremiumDashboardScreen: React.FC<{
           </View>
 
           <Text style={[styles.vipSupportDesc, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-            Priority support desk helpline and dedicated assistance for registered commercial distribution and wholesale dispatch.
+            Premium partners receive priority queue placement for logistics coordination.
           </Text>
 
-          {/* Channel 1: Email */}
           <TouchableOpacity
             style={[styles.supportChannelRow, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#e2e8f0' }]}
             activeOpacity={0.8}
-            onPress={() => Linking.openURL('mailto:ashirwadenterprisesbihar@gmail.com').catch(() => {})}
+            onPress={() => Linking.openURL(`mailto:${supportEmail}`).catch(() => {})}
           >
             <View style={{ flex: 1 }}>
-              <Text style={styles.supportChannelLabel}>1. DIRECT CHANNEL</Text>
+              <Text style={styles.supportChannelLabel}>SUPPORT CHANNEL</Text>
               <Text style={[styles.supportChannelValue, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                ashirwadenterprisesbihar@gmail.com
+                {supportEmail}
               </Text>
             </View>
             <Text style={{ fontSize: 20 }}>✉️</Text>
           </TouchableOpacity>
 
-          {/* Channel 2: Phone Hotline */}
           <TouchableOpacity
             style={[styles.supportChannelRow, { backgroundColor: innerBg, borderColor: isDark ? '#334155' : '#e2e8f0', marginTop: 8 }]}
             activeOpacity={0.8}
-            onPress={() => Linking.openURL('tel:+916201458138').catch(() => {})}
+            onPress={() => Linking.openURL(`tel:${supportPhone.replace(/[^+\d]/g, '')}`).catch(() => {})}
           >
             <View style={{ flex: 1 }}>
-              <Text style={styles.supportChannelLabel}>2. VIP PRIORITY LINE</Text>
+              <Text style={styles.supportChannelLabel}>VIP PRIORITY LINE</Text>
               <Text style={[styles.supportChannelValue, { color: PALETTE.primary }]}>
-                +91 6201458138 | 24/7 Hotline Active
+                {supportPhone} (VIP Priority)
               </Text>
             </View>
             <Text style={{ fontSize: 20 }}>📞</Text>
@@ -1090,7 +1086,7 @@ export const PremiumDashboardScreen: React.FC<{
           </View>
 
           <Text style={[styles.vipSupportDesc, { color: isDark ? '#94a3b8' : '#64748b', marginBottom: 12 }]}>
-            Download official tax invoice or manage your annual wholesale partner membership.
+            Download official tax receipts or manage your annual channel partner membership.
           </Text>
 
           <TouchableOpacity
@@ -1106,12 +1102,12 @@ export const PremiumDashboardScreen: React.FC<{
             activeOpacity={0.7}
             onPress={handleStartCancellation}
           >
-            <Text style={styles.cancelSubLinkText}>🚪 Cancel Subscription</Text>
+            <Text style={styles.cancelSubLinkText}>⚠️ Cancel Subscription</Text>
           </TouchableOpacity>
         </View>
 
         {/* =========================================================================
-            CARD 9: SUBSCRIPTION HISTORY & LIFECYCLE LOG
+            CARD 9: SUBSCRIPTION HISTORY & LIFECYCLE LOG (All Cycles Dynamic)
            ========================================================================= */}
         <View style={[styles.glassCard, { backgroundColor: cardBg, borderColor: cardBorder, marginBottom: 24 }]}>
           <View style={styles.sectionHeaderBetween}>
@@ -1123,65 +1119,95 @@ export const PremiumDashboardScreen: React.FC<{
                 </Text>
               </View>
               <Text style={[styles.historySubheader, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                Complete chronicle of B2B cycle start, end dates, and active tax invoices.
+                Complete chronicle of VIP cycles, start/end dates, and termination reasons.
               </Text>
             </View>
             <View style={styles.historyCountPill}>
               <Text style={styles.historyCountPillText}>
-                {historyList.length} TOTAL RECORDS • 1 Active
+                👑 Enrolled: {historyList.length} {historyList.length === 1 ? 'Time' : 'Times'}
               </Text>
             </View>
           </View>
 
-          {/* Cycle Card 1 */}
-          <View style={[styles.historyCycleCard, { backgroundColor: innerBg, borderColor: '#fde047' }]}>
-            <Text style={[styles.historyCycleTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-              Cycle #1: PepsiCo B2B VIP Annual Partner - ₹999.00 / Year
-            </Text>
-
-            <View style={styles.historyActivePill}>
-              <Text style={styles.historyActivePillText}>
-                ● Active (Expires {data?.annualRenewalDate || '21 Aug 2027'} at 12:00 AM)
-              </Text>
-            </View>
-
-            {/* 2x2 Matrix */}
-            <View style={[styles.historyMatrix, { backgroundColor: isDark ? '#0f172a' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
-              <View style={styles.historyMatrixCell}>
-                <Text style={styles.historyMatrixLabel}>📅 START DATE</Text>
-                <Text style={[styles.historyMatrixVal, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                  {data?.historyData?.[0]?.formattedStartDate || '21 Aug 2026'}
+          {historyList.map((item: any, idx: number) => {
+            const isActive = item.status === 'ACTIVE';
+            const isCancelled = item.status === 'USER_CANCELLED' || item.terminationType === 'CANCELLED_BEFORE_EXPIRY';
+            return (
+              <View
+                key={item.id || String(idx)}
+                style={[
+                  styles.historyCycleCard,
+                  {
+                    backgroundColor: innerBg,
+                    borderColor: isActive ? '#fde047' : isCancelled ? '#fecaca' : '#cbd5e1',
+                  },
+                ]}
+              >
+                <Text style={[styles.historyCycleTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                  {isActive ? '👑 ' : isCancelled ? '🚫 ' : '⌛ '}
+                  Cycle #{item.cycleNumber || (historyList.length - idx)}: {item.plan || 'PepsiCo B2B VIP Annual Partner'} • ₹{item.amount || '999.00'} / Year
                 </Text>
-              </View>
 
-              <View style={styles.historyMatrixCell}>
-                <Text style={styles.historyMatrixLabel}>🏁 SCHEDULED EXPIRY</Text>
-                <Text style={[styles.historyMatrixVal, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                  {data?.annualRenewalDate || '21 Aug 2027'}
-                </Text>
-              </View>
+                <View
+                  style={[
+                    styles.historyActivePill,
+                    !isActive && {
+                      backgroundColor: isCancelled ? '#fef2f2' : '#fffbeb',
+                      borderColor: isCancelled ? '#fecaca' : '#fde68a',
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.historyActivePillText,
+                      !isActive && { color: isCancelled ? '#991b1b' : '#92400e' },
+                    ]}
+                  >
+                    ● {item.statusLabel || item.status}
+                  </Text>
+                </View>
 
-              <View style={[styles.historyMatrixCell, { marginTop: 8 }]}>
-                <Text style={styles.historyMatrixLabel}>⏱️ LAST REFRESH</Text>
-                <Text style={[styles.historyMatrixVal, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                  30 Days
-                </Text>
-              </View>
+                <View style={[styles.historyMatrix, { backgroundColor: isDark ? '#0f172a' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' }]}>
+                  <View style={styles.historyMatrixCell}>
+                    <Text style={styles.historyMatrixLabel}>📅 START DATE (FROM)</Text>
+                    <Text style={[styles.historyMatrixVal, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                      {item.formattedStartDate || 'N/A'}
+                    </Text>
+                  </View>
 
-              <View style={[styles.historyMatrixCell, { marginTop: 8 }]}>
-                <Text style={styles.historyMatrixLabel}>🏷️ INVOICE NO</Text>
-                <Text style={[styles.historyMatrixVal, { color: PALETTE.primary, fontFamily: 'monospace' }]}>
-                  {displayInvoiceNo}
-                </Text>
-              </View>
-            </View>
+                  <View style={styles.historyMatrixCell}>
+                    <Text style={styles.historyMatrixLabel}>
+                      🏁 {isActive ? 'SCHEDULED EXPIRY (TILL)' : isCancelled ? 'CANCELLED DATE' : 'EXPIRED DATE'}
+                    </Text>
+                    <Text style={[styles.historyMatrixVal, { color: isCancelled ? '#dc2626' : (isDark ? '#ffffff' : '#0f172a') }]}>
+                      {isCancelled ? (item.formattedEndDate || 'Cancelled') : (item.formattedScheduledExpiry || item.formattedEndDate || '—')}
+                    </Text>
+                  </View>
 
-            <View style={[styles.historyNoticeBox, { backgroundColor: isDark ? 'rgba(254, 243, 199, 0.08)' : '#fffbeb', borderColor: isDark ? '#475569' : '#fef3c7' }]}>
-              <Text style={[styles.historyNoticeText, { color: isDark ? '#cbd5e1' : '#78350f' }]}>
-                ℹ️ Standard renewal terms: Auto-renew authorized. Security hash audited by AES-256 GCM on registry cluster.
-              </Text>
-            </View>
-          </View>
+                  <View style={[styles.historyMatrixCell, { marginTop: 8 }]}>
+                    <Text style={styles.historyMatrixLabel}>⏱️ ACTIVE DURATION</Text>
+                    <Text style={[styles.historyMatrixVal, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                      {item.activeDays ?? 1} {item.activeDays === 1 ? 'Day' : 'Days'}
+                    </Text>
+                  </View>
+
+                  <View style={[styles.historyMatrixCell, { marginTop: 8 }]}>
+                    <Text style={styles.historyMatrixLabel}>🏷️ INVOICE REF</Text>
+                    <Text style={[styles.historyMatrixVal, { color: PALETTE.primary, fontFamily: 'monospace' }]}>
+                      {item.invoiceNo || displayInvoiceNo}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={[styles.historyNoticeBox, { backgroundColor: isDark ? 'rgba(254, 243, 199, 0.08)' : (isActive ? '#fffbeb' : '#f8fafc'), borderColor: isDark ? '#475569' : '#fef3c7' }]}>
+                  <Text style={[styles.historyNoticeText, { color: isDark ? '#cbd5e1' : '#78350f' }]}>
+                    {isActive ? 'ℹ️ ' : '⚠️ '}
+                    Lifecycle Details: {item.cancellationReason || item.terminationDetail || '365-Day VIP Period Active. Automatically reverts to Standard tier at 12:00 AM on expiry date.'}
+                  </Text>
+                </View>
+              </View>
+            );
+          })}
         </View>
       </ScrollView>
     );
@@ -1192,7 +1218,7 @@ export const PremiumDashboardScreen: React.FC<{
   // =========================================================================
   return (
     <View style={styles.rootContainer}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} translucent backgroundColor="transparent" />
       {/* Ambient Liquid Frosted Glass Background */}
       <BlurredAmbientBackground />
 
@@ -1379,7 +1405,7 @@ export const PremiumDashboardScreen: React.FC<{
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={styles.invoiceQrVerifyTitle}>Tamper-Proof Verification</Text>
                   <Text style={styles.invoiceQrVerifySub}>
-                    This is an electronically generated tax invoice verifiable at pepsico-ashirwad.web.app.
+                    This is an electronically generated tax invoice verifiable at pepsico-frontend.vercel.app.
                   </Text>
                 </View>
               </View>
@@ -1436,7 +1462,7 @@ export const PremiumDashboardScreen: React.FC<{
                   <View style={styles.revokedBenefitRow}>
                     <Text style={{ color: '#dc2626', fontWeight: '800', marginRight: 6 }}>✕</Text>
                     <Text style={[styles.revokedBenefitText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
-                      5 Free Express Deliveries per month will be forfeited.
+                      5 Free Express Deliveries per 4-month cycle will be forfeited.
                     </Text>
                   </View>
                   <View style={styles.revokedBenefitRow}>
@@ -1621,9 +1647,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'ios' ? 0 : 4,
-    marginTop: Platform.OS === 'ios' ? -8 : 0,
-    paddingBottom: 8,
+    paddingTop: Platform.OS === 'ios' ? 10 : 12,
+    marginTop: 0,
+    paddingBottom: 10,
+    minHeight: 56,
   },
   headerBackBtn: {
     width: 38,
@@ -1657,6 +1684,7 @@ const styles = StyleSheet.create({
   },
   headerTitleText: {
     fontSize: 16.5,
+    lineHeight: 22,
     fontWeight: '800',
     letterSpacing: -0.2,
   },

@@ -20,7 +20,7 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.8.0</string>
+	<string>3.0.0</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleURLTypes</key>
@@ -33,8 +33,28 @@
 			</array>
 		</dict>
 	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>upi</string>
+		<string>tez</string>
+		<string>gpay</string>
+		<string>phonepe</string>
+		<string>ppe</string>
+		<string>paytmmp</string>
+		<string>paytm</string>
+		<string>bhim</string>
+		<string>cred</string>
+		<string>amazonpay</string>
+		<string>whatsapp</string>
+		<string>mailto</string>
+		<string>googlegmail</string>
+		<string>ms-outlook</string>
+		<string>ymail</string>
+		<string>readdle-spark</string>
+		<string>tel</string>
+	</array>
 	<key>CFBundleVersion</key>
-	<string>29</string>
+	<string>30</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -44,6 +64,11 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>SplashScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>
@@ -89,6 +114,10 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Ashirwad Enterprises requires camera access to capture live profile photos and identification documents.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Ashirwad Enterprises uses the microphone for real-time AI voice chat and hands-free wholesale ordering.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Ashirwad Enterprises uses on-device speech recognition to convert your voice queries into text.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Ashirwad Enterprises requires photo library access to select profile photos and business documents.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

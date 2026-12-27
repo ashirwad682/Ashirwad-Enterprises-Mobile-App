@@ -46,6 +46,10 @@ Pods/
 **/Pods/
 build/
 **/build/
+build_device/
+**/build_device/
+build_sim/
+**/build_sim/
 build_output/
 **/build_output/
 DerivedData/

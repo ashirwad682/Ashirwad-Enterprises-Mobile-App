@@ -25,6 +25,7 @@ import {
 } from '@ashirwad/utils';
 import { productsApi, brandsApi, persistentCache, API_BASE_URL } from '@ashirwad/api';
 import { Product, ProductSlab, OrderItem } from '@ashirwad/types';
+import { AshirwadProductCard } from '../components/AshirwadProductCard';
 
 interface ProductsScreenProps {
   navigation: any;
@@ -38,6 +39,7 @@ interface ProductsScreenProps {
   onSearchQueryChange?: (query: string) => void;
   onRegisterFilterTrigger?: (trigger: () => void) => void;
   onActiveFilterCountChange?: (count: number) => void;
+  onHeaderVisibilityChange?: (visible: boolean) => void;
 }
 
 interface EffectiveTier {
@@ -511,6 +513,7 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
   onSearchQueryChange,
   onRegisterFilterTrigger,
   onActiveFilterCountChange,
+  onHeaderVisibilityChange,
 }) => {
   const { theme, isDark, compactMode, highContrast } = useTheme();
   const cachedProds = persistentCache.getSync<Product[]>('products:all') || persistentCache.getAnySync<Product[]>('products:all');
@@ -558,14 +561,44 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
   const [selectedSlabByProduct, setSelectedSlabByProduct] = useState<Record<string, string>>({});
 
-  // Fixed 2-column clean wholesale grid (with responsive width when side rail is active)
+  // Fixed 2-column full-width wholesale grid (brand icons sit cleanly in top horizontal strip)
   const numColumns = 2;
-  const brandCardWidth = Math.floor((SCREEN_WIDTH - 62 - 20) / 2);
-  const cardWidth = selectedBrand ? brandCardWidth : Math.floor((SCREEN_WIDTH - 26) / 2);
+  const cardWidth = Math.floor((SCREEN_WIDTH - 28) / 2);
 
   // Pulse animation for blank load skeleton cards
   const skeletonPulseAnim = useRef(new Animated.Value(0.4)).current;
   const flatListRef = useRef<any>(null);
+  const lastScrollYRef = useRef(0);
+  const headerVisibleRef = useRef(true);
+
+  const updateHeaderVisibility = (visible: boolean) => {
+    if (headerVisibleRef.current !== visible) {
+      headerVisibleRef.current = visible;
+      onHeaderVisibilityChange?.(visible);
+    }
+  };
+
+  useEffect(() => {
+    lastScrollYRef.current = 0;
+    updateHeaderVisibility(true);
+  }, [selectedBrand, selectedCategory, inStockOnly, hasSlabsOnly, sortBy, activeSearchQuery]);
+
+  const handleProductListScroll = (event: any) => {
+    const nativeEvent = event?.nativeEvent;
+    const y = nativeEvent?.contentOffset?.y ?? 0;
+    const layoutHeight = nativeEvent?.layoutMeasurement?.height ?? 0;
+    const contentHeight = nativeEvent?.contentSize?.height ?? 0;
+    const dy = y - lastScrollYRef.current;
+    lastScrollYRef.current = y;
+
+    if (y <= 14) {
+      updateHeaderVisibility(true);
+    } else if (dy > 6 && y > 36) {
+      updateHeaderVisibility(false);
+    } else if (dy < -6 && y + layoutHeight < contentHeight - 10) {
+      updateHeaderVisibility(true);
+    }
+  };
 
   useEffect(() => {
     if (loading || brandsLoading) {
@@ -629,9 +662,32 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
 
   useEffect(() => {
     setDetailModalProduct(null);
-    loadProducts(false); // Cache first for instant 0ms load!
+    loadProducts(false); // Cache first for instant 0ms load
+    loadProducts(true);  // Always revalidate products & active slabs from database in background
     loadBrands(false);
   }, []);
+
+  // Refresh live slabs whenever a product detail sheet is opened so newly created active slabs always appear
+  useEffect(() => {
+    if (!detailModalProduct?.id) return;
+    const targetId = detailModalProduct.id;
+    let cancelled = false;
+    productsApi
+      .getSlabs(targetId, true)
+      .then((freshSlabs) => {
+        if (cancelled || !Array.isArray(freshSlabs)) return;
+        setDetailModalProduct((prev) =>
+          prev && prev.id === targetId ? { ...prev, slabs: freshSlabs } : prev
+        );
+        setProducts((prev) =>
+          prev.map((p) => (p.id === targetId ? { ...p, slabs: freshSlabs } : p))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [detailModalProduct?.id]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -723,6 +779,28 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
     });
     return counts;
   }, [groupedProducts]);
+
+  const handleViewAllBrandProducts = (rawBrandName: string) => {
+    const cleanBrand = String(rawBrandName || '').trim();
+    const key = normalizeBrandKey(cleanBrand);
+    const matchedBrandObj = brands.find(
+      (b) =>
+        b?.name?.toLowerCase() === cleanBrand.toLowerCase() ||
+        b?.slug?.toLowerCase() === cleanBrand.toLowerCase() ||
+        normalizeBrandKey(b?.slug || b?.name) === key
+    );
+    const targetBrandName = matchedBrandObj?.name || cleanBrand || null;
+
+    setSelectedBrand(targetBrandName);
+    setSelectedCategory('All');
+    setInStockOnly(false);
+    setHasSlabsOnly(false);
+    setSearchQuery('');
+    setDetailModalProduct(null);
+    setTimeout(() => {
+      flatListRef.current?.scrollToOffset?.({ offset: 0, animated: true });
+    }, 100);
+  };
 
   const getBrandProductCount = (b: any): number => {
     const key = normalizeBrandKey(b.slug || b.name);
@@ -825,23 +903,24 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
     setShowFilterModal(false);
   };
 
-  // Filtered product groups list based on database content and active filters
+  // Filtered product groups list based on database content and active filters (supports All + Brand view)
   const filteredGroups = useMemo(() => {
-    if (!selectedBrand) return [];
-
     let result = groupedProducts.filter((group) => {
       const p = group.activeVariant;
       const matchesCategory =
         selectedCategory === 'All' ||
         (p.category && p.category.toLowerCase() === selectedCategory.toLowerCase());
-      
-      const groupBrand = (group.brand || '').toLowerCase();
-      const selBrand = selectedBrand.toLowerCase();
-      const matchesBrand =
-        groupBrand === selBrand ||
-        groupBrand.includes(selBrand) ||
-        selBrand.includes(groupBrand) ||
-        normalizeBrandKey(group.brand) === normalizeBrandKey(selectedBrand);
+
+      let matchesBrand = true;
+      if (selectedBrand) {
+        const groupBrand = (group.brand || '').toLowerCase();
+        const selBrand = selectedBrand.toLowerCase();
+        matchesBrand =
+          groupBrand === selBrand ||
+          groupBrand.includes(selBrand) ||
+          selBrand.includes(groupBrand) ||
+          normalizeBrandKey(group.brand) === normalizeBrandKey(selectedBrand);
+      }
 
       const matchesInStock = !inStockOnly || p.stock > 0;
       const matchesHasSlabs = !hasSlabsOnly || group.variants.some((v) => Array.isArray(v.slabs) && v.slabs.some((s: any) => isSlabActive(s)));
@@ -993,763 +1072,397 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
   // RENDER PRODUCT CARD (GRID VIEW: 2-Col for 6 items / 3-Col for 9 items)
   // ---------------------------------------------------------------------------
   const renderProductCard = ({ item }: { item: ProductGroup }) => {
-    const activeProduct = item.activeVariant;
-    const inStock = activeProduct.stock > 0;
-    const unitPrice = Number(activeProduct.price || 0);
-    const mrp = Number(activeProduct.mrp || 0);
-
-    const cartItem = cartItems.find((c) => c.product_id === activeProduct.id);
-    const quantityInCart = cartItem ? cartItem.quantity : 0;
-
-    const tiers = getEffectiveTiers(activeProduct);
-    const wholesaleSlabTiers = tiers.filter((t) => t.packCount > 1);
-    const anyVariantHasSlabs = item.variants.some((v) => {
-      const vTiers = getEffectiveTiers(v);
-      return vTiers.filter((t) => t.packCount > 1).length > 0;
-    });
-    const hasSlabs = wholesaleSlabTiers.length > 0 || anyVariantHasSlabs;
-    const optionsCount = wholesaleSlabTiers.length > 0
-      ? wholesaleSlabTiers.length
-      : item.variants.reduce((acc, v) => acc + getEffectiveTiers(v).filter((t) => t.packCount > 1).length, 0);
-    const hasMultipleOptions = optionsCount > 0;
-    const unitLabel = getProductUnitLabel(activeProduct);
-
-    const isThreeCol = false;
-    const cardWidth = selectedBrand
-      ? Math.floor((SCREEN_WIDTH - 62 - 20) / 2)
-      : Math.floor((SCREEN_WIDTH - 26) / 2);
-
-    const productDesc = (() => {
-      const raw = activeProduct.description;
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw);
-          if (parsed.description) return String(parsed.description).trim();
-        } catch {
-          const clean = raw
-            .replace(/\{.*?\}|\[.*?\]/g, '')
-            .replace(/\|.*$/g, '')
-            .trim();
-          if (clean && !clean.toLowerCase().includes('pepsi')) return clean;
-        }
-      }
-      if (item.category?.toLowerCase().includes('bev')) return 'Refreshing wholesale beverage';
-      if (item.category?.toLowerCase().includes('snack')) return 'Crisp wholesale snack pack';
-      return `${item.name} authentic wholesale stock`;
-    })();
+    const itemCardWidth = Math.floor((SCREEN_WIDTH - 28) / 2);
 
     return (
-      <View
-        style={[
-          styles.gridCard,
-          {
-            width: cardWidth,
-            backgroundColor: isDark ? '#1e293b' : '#ffffff',
-            borderColor: highContrast
-              ? (isDark ? '#ffffff' : '#0f172a')
-              : (isDark ? '#334155' : '#e2e8f0'),
-            borderWidth: highContrast ? 2 : 1,
-            paddingBottom: compactMode ? 4 : 8,
-          },
-        ]}
-      >
-        {/* Product Image Header — Clicking opens the Product Details Modal */}
-        <TouchableOpacity
-          activeOpacity={0.9}
-          onPress={() => handleOpenDetailModal(activeProduct)}
-          style={[
-            styles.cardImageWrapper,
-            {
-              height: compactMode ? 52 : 74,
-              backgroundColor: isDark ? '#0f172a' : '#f8fafc',
-            },
-          ]}
-        >
-          {/* Top-Left: Stock Badge */}
-          <View
-            style={[
-              styles.stockBadgePill,
-              { backgroundColor: inStock ? '#ecfdf5' : '#fef2f2' },
-            ]}
-          >
-            <Text
-              style={[
-                styles.stockBadgeText,
-                { color: inStock ? '#065f46' : '#991b1b', fontSize: compactMode ? 8.5 : 9 },
-              ]}
-              numberOfLines={1}
-            >
-              {inStock ? `${activeProduct.stock}` : 'Out'}
-            </Text>
-          </View>
-
-          {/* Top-Right: Bulk Slabs Badge (only if product has real slabs in DB) */}
-          {hasSlabs && (
-            <View style={[styles.bulkBadgePill, { backgroundColor: BRAND_ORANGE }]}>
-              <Text style={[styles.bulkBadgeText, { fontSize: compactMode ? 7.5 : 8.5 }]}>
-                🔥 Slabs
-              </Text>
-            </View>
-          )}
-
-          {/* Image */}
-          <Image
-            source={{ uri: activeProduct.image_url || DEFAULT_PRODUCT_IMAGE }}
-            style={styles.cardImage}
-            resizeMode="contain"
-          />
-
-          {!inStock && (
-            <View style={styles.outOfStockOverlay}>
-              <Text style={styles.outOfStockText}>Out of stock</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
-        {/* Card Content Body */}
-        <View style={[styles.cardBody, { padding: compactMode ? 5 : 8 }]}>
-          {/* Brand & Category */}
-          <View style={styles.brandRow}>
-            <Text
-              style={[styles.brandText, { color: BRAND_ORANGE, fontSize: compactMode ? 8.5 : 9.5 }]}
-              numberOfLines={1}
-            >
-              {item.brand || 'ASHIRWAD'}
-            </Text>
-            <Text style={styles.categoryDot}>•</Text>
-            <Text
-              style={[
-                styles.categoryText,
-                {
-                  color: highContrast ? (isDark ? '#e2e8f0' : '#1e293b') : theme.textMuted,
-                  fontSize: compactMode ? 8.5 : 9.5,
-                },
-              ]}
-              numberOfLines={1}
-            >
-              {item.category || 'Beverages'}
-            </Text>
-          </View>
-
-          {/* Product Title */}
-          <Text
-            style={[
-              styles.productTitle,
-              {
-                color: isDark ? '#ffffff' : '#0f172a',
-                fontSize: compactMode ? 11.5 : 12.5,
-                lineHeight: compactMode ? 13.5 : 15,
-                marginBottom: 1,
-              },
-            ]}
-            numberOfLines={1}
-          >
-            {item.name}
-          </Text>
-
-          {/* Product Description (condensed in compactMode) */}
-          {!compactMode && (
-            <Text
-              style={[
-                styles.productDescriptionText,
-                { color: highContrast ? (isDark ? '#cbd5e1' : '#334155') : (isDark ? '#94a3b8' : '#64748b') },
-              ]}
-              numberOfLines={1}
-            >
-              {productDesc}
-            </Text>
-          )}
-
-          {/* Variant MRP Selector Chips */}
-          {item.variants.length > 1 && (
-            <View style={styles.variantChipsRow}>
-              {item.variants.map((v) => {
-                const isSelected = v.id === activeProduct.id;
-                const vHasSlabs = Array.isArray(v.slabs) && v.slabs.some((s: any) => isSlabActive(s));
-                return (
-                  <TouchableOpacity
-                    key={v.id}
-                    onPress={() => {
-                      setSelectedVariants((prev) => ({
-                        ...prev,
-                        [item.name.trim().toLowerCase()]: v.id,
-                      }));
-                    }}
-                    activeOpacity={0.8}
-                    style={[
-                      styles.variantChip,
-                      isSelected
-                        ? { borderColor: BRAND_ORANGE, backgroundColor: BRAND_ORANGE_LIGHT }
-                        : { borderColor: isDark ? '#334155' : '#e2e8f0', backgroundColor: 'transparent' },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.variantChipText,
-                        {
-                          color: isSelected ? BRAND_ORANGE : theme.textSecondary,
-                          fontSize: isThreeCol ? 9 : 10,
-                        },
-                      ]}
-                    >
-                      ₹{v.mrp}{vHasSlabs ? ' 🔥' : ''}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-
-          {/* Pricing Section (matches user screenshot) */}
-          {/* Pricing Section (Compact & Sleek) */}
-          <View style={styles.pricingBlock}>
-            <View style={styles.pricingTopRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.pricingLabel, { color: theme.textMuted, fontSize: 8.5 }]}>
-                  Unit Price
-                </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 2 }}>
-                  <Text style={[styles.pricingBoldValue, { color: isDark ? '#ffffff' : '#0f172a', fontSize: 13.5 }]}>
-                    ₹{unitPrice}
-                  </Text>
-                  {Boolean(mrp) && (
-                    <Text style={[styles.pricingMrpPiece, { color: theme.textSecondary, fontSize: 9.5 }]}>
-                      (MRP: ₹{mrp}/pc)
-                    </Text>
-                  )}
-                </View>
-              </View>
-
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.pricingLabel, { color: theme.textMuted, fontSize: 8.5 }]}>
-                  Available Stock
-                </Text>
-                <Text style={[styles.stockUnitsText, { color: inStock ? '#15803d' : '#991b1b', fontSize: 10 }]}>
-                  {activeProduct.stock} Units
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Action Row: Full-width ADD with Bulk Slab Options indicator OR Stepper */}
-          <View style={styles.cardBottomActionRow}>
-            {quantityInCart > 0 ? (
-              <View style={{ width: '100%' }}>
-                <View style={[styles.cardStepper, { backgroundColor: BRAND_ORANGE, height: 28, width: '100%' }]}>
-                  <TouchableOpacity
-                    style={styles.cardStepperBtn}
-                    onPress={() => {
-                      if (onUpdateQuantity) onUpdateQuantity(activeProduct.id, -1);
-                    }}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  >
-                    <Text style={styles.cardStepperSymbol}>−</Text>
-                  </TouchableOpacity>
-                  <Text style={[styles.cardStepperValue, { fontSize: 11 }]}>
-                    {quantityInCart} in cart
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.cardStepperBtn}
-                    disabled={quantityInCart >= activeProduct.stock}
-                    onPress={() => {
-                      if (onUpdateQuantity && quantityInCart < activeProduct.stock) {
-                        onUpdateQuantity(activeProduct.id, 1);
-                      }
-                    }}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  >
-                    <Text style={styles.cardStepperSymbol}>+</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {hasMultipleOptions && (
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={() => handleOpenPackModal(activeProduct)}
-                    style={{ marginTop: 2, alignItems: 'center' }}
-                  >
-                    <Text style={{ fontSize: 9, color: BRAND_ORANGE, fontWeight: '800' }}>
-                      🔥 View {optionsCount} Bulk Slab Offers ›
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            ) : (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                style={[
-                  styles.cardAddOptionsBtn,
-                  {
-                    borderColor: BRAND_ORANGE,
-                    backgroundColor: isDark ? 'rgba(234, 88, 12, 0.12)' : '#ffffff',
-                    height: 28,
-                    width: '100%',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    paddingHorizontal: 6,
-                    gap: 5,
-                  },
-                  !inStock && { opacity: 0.45, borderColor: '#cbd5e1' },
-                ]}
-                disabled={!inStock}
-                onPress={() => {
-                  if (hasMultipleOptions) {
-                    const targetProduct = wholesaleSlabTiers.length > 0
-                      ? activeProduct
-                      : (item.variants.find((v) => getEffectiveTiers(v).filter((t) => t.packCount > 1).length > 0) || activeProduct);
-                    handleOpenPackModal(targetProduct);
-                  } else if (onAddToCart) {
-                    onAddToCart(activeProduct, 1);
-                  }
-                }}
-              >
-                <Text style={[styles.cardAddOptionsText, { color: BRAND_ORANGE, fontSize: 11 }]}>
-                  ADD
-                </Text>
-                {hasMultipleOptions && (
-                  <View
-                    style={{
-                      backgroundColor: isDark ? 'rgba(234, 88, 12, 0.25)' : '#fff7ed',
-                      paddingHorizontal: 5,
-                      paddingVertical: 1.5,
-                      borderRadius: 4,
-                      borderWidth: 0.5,
-                      borderColor: '#fdba74',
-                    }}
-                  >
-                    <Text style={{ color: BRAND_ORANGE, fontSize: 8, fontWeight: '800' }}>
-                      🔥 {optionsCount} Bulk {optionsCount === 1 ? 'Slab' : 'Slabs'} ›
-                    </Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-      </View>
+      <AshirwadProductCard
+        group={item}
+        cardWidth={itemCardWidth}
+        cartItems={cartItems}
+        compactMode={compactMode}
+        highContrast={highContrast}
+        onSelectVariant={(groupKey, variantId) => {
+          setSelectedVariants((prev) => ({
+            ...prev,
+            [groupKey]: variantId,
+          }));
+        }}
+        onOpenDetail={(product) => handleOpenDetailModal(product)}
+        onOpenSlabs={(product) => handleOpenPackModal(product)}
+        onAddToCart={onAddToCart}
+        onUpdateQuantity={onUpdateQuantity}
+      />
     );
   };
 
+  const BLINKIT_GREEN = '#0c831f';
+  const activeGreen = isDark ? '#22c55e' : BLINKIT_GREEN;
+
   return (
     <View style={{ flex: 1, backgroundColor: 'transparent' }}>
-      {selectedBrand &&
-        (selectedCategory !== 'All' ||
-          inStockOnly ||
-          hasSlabsOnly ||
-          sortBy !== 'default' ||
-          Boolean(activeSearchQuery && activeSearchQuery.trim().length > 0)) && (
+      {/* =========================================================================
+          BLINKIT-STYLE TOP BRAND BAR + QUICK FILTERS + 2-COLUMN PRODUCT GRID
+         ========================================================================= */}
+      <View style={{ flex: 1 }}>
+        {/* 1. Top Horizontal Brand Icon Bar (Always right below Global Header) */}
         <View
           style={[
-            styles.activeFilterChipsContainer,
+            styles.brandTopStrip,
             {
-              backgroundColor: isDark ? '#111827' : '#ffffff',
-              borderBottomColor: isDark ? '#1f2937' : '#e2e8f0',
+              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.94)',
+              borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#e8edf5',
             },
           ]}
         >
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.activeFiltersRow}
+            contentContainerStyle={styles.brandTopStripScroll}
           >
-            {activeSearchQuery.trim().length > 0 && (
-              <TouchableOpacity
-                style={[
-                  styles.activeFilterChip,
-                  { backgroundColor: BRAND_ORANGE, borderColor: BRAND_ORANGE },
-                ]}
-                onPress={() => setSearchQuery('')}
-              >
-                <Text style={[styles.activeFilterChipText, { color: '#ffffff' }]}>
-                  🔍 "{activeSearchQuery}" ✕
-                </Text>
-              </TouchableOpacity>
-            )}
-            {selectedCategory !== 'All' && (
-              <TouchableOpacity
-                style={styles.activeFilterChip}
-                onPress={() => setSelectedCategory('All')}
-              >
-                <Text style={styles.activeFilterChipText}>{selectedCategory} ✕</Text>
-              </TouchableOpacity>
-            )}
-            {inStockOnly && (
-              <TouchableOpacity
-                style={styles.activeFilterChip}
-                onPress={() => setInStockOnly(false)}
-              >
-                <Text style={styles.activeFilterChipText}>In-Stock ✕</Text>
-              </TouchableOpacity>
-            )}
-            {hasSlabsOnly && (
-              <TouchableOpacity
-                style={styles.activeFilterChip}
-                onPress={() => setHasSlabsOnly(false)}
-              >
-                <Text style={styles.activeFilterChipText}>Slabs Only ✕</Text>
-              </TouchableOpacity>
-            )}
-            {sortBy !== 'default' && (
-              <TouchableOpacity
-                style={styles.activeFilterChip}
-                onPress={() => setSortBy('default')}
-              >
-                <Text style={styles.activeFilterChipText}>Sorted ✕</Text>
-              </TouchableOpacity>
-            )}
+            {/* All Products / All Brands Tile */}
             <TouchableOpacity
-              style={styles.clearAllFiltersBtn}
-              onPress={handleResetFilters}
+              style={styles.brandStripItem}
+              onPress={() => setSelectedBrand(null)}
+              activeOpacity={0.75}
+              accessibilityLabel="All Brands"
             >
-              <Text style={styles.clearAllFiltersText}>Reset All</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
-      )}
-
-      {/* =========================================================================
-          INITIAL VIEW: BRAND DISCOVERY SHOWCASE (When no brand is selected)
-         ========================================================================= */}
-      {!selectedBrand ? (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.brandDiscoveryContent}
-          nestedScrollEnabled={true}
-          scrollEventThrottle={16}
-          decelerationRate="normal"
-          keyboardShouldPersistTaps="handled"
-          overScrollMode="always"
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[BRAND_ORANGE]} />
-          }
-        >
-          {/* Brand Grid */}
-
-          {brandsLoading ? (
-            <View style={styles.brandGrid}>
-              {[1, 2, 3, 4, 5, 6].map((i) => (
-                <View
-                  key={`brand-skel-${i}`}
-                  style={[
-                    styles.brandCard,
-                    {
-                      backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                      borderColor: isDark ? '#334155' : '#e2e8f0',
-                    },
-                  ]}
-                >
-                  <Animated.View
-                    style={{
-                      height: 72,
-                      borderRadius: 10,
-                      backgroundColor: isDark ? '#334155' : '#f1f5f9',
-                      opacity: skeletonPulseAnim,
-                      marginBottom: 10,
-                    }}
-                  />
-                  <Animated.View
-                    style={{
-                      height: 16,
-                      width: '65%',
-                      borderRadius: 4,
-                      backgroundColor: isDark ? '#334155' : '#e2e8f0',
-                      opacity: skeletonPulseAnim,
-                      marginBottom: 6,
-                    }}
-                  />
-                  <Animated.View
-                    style={{
-                      height: 12,
-                      width: '45%',
-                      borderRadius: 4,
-                      backgroundColor: isDark ? '#334155' : '#e2e8f0',
-                      opacity: skeletonPulseAnim,
-                    }}
-                  />
-                </View>
-              ))}
-            </View>
-          ) : filteredBrands.length === 0 ? (
-            <View style={styles.brandEmptyContainer}>
-              <Text style={{ fontSize: 40, marginBottom: 8 }}>🔍</Text>
-              <Text style={[styles.brandEmptyTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                No brands found
-              </Text>
-              <Text style={[styles.brandEmptySubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                Try searching for another brand name or reset the category filter.
-              </Text>
-              <TouchableOpacity
-                style={styles.brandResetBtn}
-                onPress={() => {
-                  setBrandSearchQuery('');
-                  setBrandCategoryFilter('All');
-                }}
+              <View
+                style={[
+                  styles.brandCircleBtn,
+                  !selectedBrand && styles.brandCircleBtnActive,
+                  {
+                    backgroundColor: !selectedBrand
+                      ? (isDark ? 'rgba(12, 131, 31, 0.22)' : '#f0fdf4')
+                      : (isDark ? '#1e293b' : '#f8fafc'),
+                    borderColor: !selectedBrand ? activeGreen : (isDark ? '#334155' : '#e2e8f0'),
+                    borderWidth: !selectedBrand ? 2 : 1,
+                  },
+                ]}
               >
-                <Text style={styles.brandResetBtnText}>Reset Brand Filters</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={styles.brandGrid}>
-              {filteredBrands.map((b) => {
-                const count = getBrandProductCount(b);
-                return (
-                  <TouchableOpacity
-                    key={b.id || b.slug || b.name}
+                <Text style={{ fontSize: 18, color: !selectedBrand ? activeGreen : (isDark ? '#cbd5e1' : '#334155'), fontWeight: '800' }}>
+                  ⊞
+                </Text>
+              </View>
+              <Text
+                style={[
+                  styles.brandStripLabel,
+                  { color: !selectedBrand ? activeGreen : (isDark ? '#94a3b8' : '#475569'), fontWeight: !selectedBrand ? '800' : '600' },
+                ]}
+                numberOfLines={1}
+              >
+                All
+              </Text>
+              <View
+                style={[
+                  styles.brandStripIndicator,
+                  { backgroundColor: !selectedBrand ? activeGreen : 'transparent' },
+                ]}
+              />
+            </TouchableOpacity>
+
+            {/* Brand Icon Tiles with Crisp Labels & Active Bottom Bar */}
+            {brands.map((b) => {
+              const isActive =
+                (selectedBrand || '').toLowerCase() === (b.name || '').toLowerCase();
+              const accent = b.color || BRAND_ORANGE;
+              return (
+                <TouchableOpacity
+                  key={`switch-${b.id || b.slug || b.name}`}
+                  style={styles.brandStripItem}
+                  onPress={() => setSelectedBrand(isActive ? null : b.name)}
+                  activeOpacity={0.75}
+                >
+                  <View
                     style={[
-                      styles.brandCard,
+                      styles.brandCircleBtn,
+                      isActive && styles.brandCircleBtnActive,
                       {
-                        backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                        borderColor: isDark ? '#334155' : '#e2e8f0',
+                        backgroundColor: '#ffffff',
+                        borderColor: isActive ? accent : (isDark ? '#334155' : '#e2e8f0'),
+                        borderWidth: isActive ? 2 : 1,
                       },
                     ]}
-                    activeOpacity={0.78}
-                    onPress={() => setSelectedBrand(b.name)}
                   >
-                    {/* Brand Logo Container */}
-                    <View style={[styles.brandLogoBox, { backgroundColor: '#ffffff' }]}>
-                      <BrandLogoImage brand={b} style={styles.brandLogoImg} />
+                    <View style={styles.brandCircleInner}>
+                      <BrandLogoImage
+                        brand={b}
+                        style={styles.brandCircleLogo}
+                        resizeMode="contain"
+                      />
                     </View>
+                  </View>
+                  <Text
+                    style={[
+                      styles.brandStripLabel,
+                      {
+                        color: isActive ? (isDark ? '#f8fafc' : '#0f172a') : (isDark ? '#94a3b8' : '#475569'),
+                        fontWeight: isActive ? '800' : '600',
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {b.name}
+                  </Text>
+                  <View
+                    style={[
+                      styles.brandStripIndicator,
+                      { backgroundColor: isActive ? accent : 'transparent' },
+                    ]}
+                  />
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
 
-                    {/* Brand Name & Meta */}
-                    <View style={styles.brandCardContent}>
-                      <View style={styles.brandTitleRow}>
-                        <Text
-                          style={[styles.brandCardName, { color: isDark ? '#ffffff' : '#0f172a' }]}
-                          numberOfLines={1}
-                        >
-                          {b.name}
-                        </Text>
-                      </View>
+        {/* 2. Blinkit Quick Filter & Category Chips Row */}
+        <View
+          style={[
+            styles.quickFilterStrip,
+            {
+              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.85)',
+              borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#eef2f6',
+            },
+          ]}
+        >
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.quickFilterScroll}
+          >
+            {/* Full Filters Sheet Trigger */}
+            <TouchableOpacity
+              style={[
+                styles.quickFilterPill,
+                {
+                  backgroundColor: activeFilterCount > 0
+                    ? (isDark ? 'rgba(240, 100, 28, 0.18)' : '#fff7ed')
+                    : (isDark ? '#1e293b' : '#ffffff'),
+                  borderColor: activeFilterCount > 0 ? BRAND_ORANGE : (isDark ? '#334155' : '#e2e8f0'),
+                },
+              ]}
+              onPress={handleOpenFilterModal}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.quickFilterText, { color: activeFilterCount > 0 ? BRAND_ORANGE : (isDark ? '#e2e8f0' : '#0f172a') }]}>
+                ⚙ Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              </Text>
+            </TouchableOpacity>
 
-                      {b.tagline ? (
-                        <Text
-                          style={[styles.brandCardTagline, { color: isDark ? '#94a3b8' : '#64748b' }]}
-                          numberOfLines={1}
-                        >
-                          {b.tagline}
-                        </Text>
-                      ) : null}
-                    </View>
+            {/* Quick Sort Price Toggle */}
+            <TouchableOpacity
+              style={[
+                styles.quickFilterPill,
+                {
+                  backgroundColor: sortBy !== 'default'
+                    ? (isDark ? 'rgba(12, 131, 31, 0.2)' : '#f0fdf4')
+                    : (isDark ? '#1e293b' : '#ffffff'),
+                  borderColor: sortBy !== 'default' ? activeGreen : (isDark ? '#334155' : '#e2e8f0'),
+                },
+              ]}
+              onPress={() => {
+                if (sortBy === 'default') setSortBy('price_asc');
+                else if (sortBy === 'price_asc') setSortBy('price_desc');
+                else setSortBy('default');
+              }}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.quickFilterText, { color: sortBy !== 'default' ? activeGreen : (isDark ? '#e2e8f0' : '#334155') }]}>
+                {sortBy === 'price_asc' ? 'Price: Low ↑' : sortBy === 'price_desc' ? 'Price: High ↓' : '⇅ Sort Price'}
+              </Text>
+            </TouchableOpacity>
+
+            {/* Bulk Slabs Toggle */}
+            <TouchableOpacity
+              style={[
+                styles.quickFilterPill,
+                {
+                  backgroundColor: hasSlabsOnly
+                    ? (isDark ? 'rgba(240, 100, 28, 0.22)' : '#fff7ed')
+                    : (isDark ? '#1e293b' : '#ffffff'),
+                  borderColor: hasSlabsOnly ? BRAND_ORANGE : (isDark ? '#334155' : '#e2e8f0'),
+                },
+              ]}
+              onPress={() => setHasSlabsOnly((prev) => !prev)}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.quickFilterText, { color: hasSlabsOnly ? BRAND_ORANGE : (isDark ? '#e2e8f0' : '#334155') }]}>
+                🔥 Bulk Slabs
+              </Text>
+            </TouchableOpacity>
+
+            {/* In Stock Only Toggle */}
+            <TouchableOpacity
+              style={[
+                styles.quickFilterPill,
+                {
+                  backgroundColor: inStockOnly
+                    ? (isDark ? 'rgba(12, 131, 31, 0.2)' : '#f0fdf4')
+                    : (isDark ? '#1e293b' : '#ffffff'),
+                  borderColor: inStockOnly ? activeGreen : (isDark ? '#334155' : '#e2e8f0'),
+                },
+              ]}
+              onPress={() => setInStockOnly((prev) => !prev)}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.quickFilterText, { color: inStockOnly ? activeGreen : (isDark ? '#e2e8f0' : '#334155') }]}>
+                ✓ In Stock
+              </Text>
+            </TouchableOpacity>
+
+            {/* Dynamic Category Pills */}
+            {categories
+              .filter((c) => c !== 'All')
+              .map((cat) => {
+                const isCatActive = selectedCategory === cat;
+                return (
+                  <TouchableOpacity
+                    key={`qcat-${cat}`}
+                    style={[
+                      styles.quickFilterPill,
+                      {
+                        backgroundColor: isCatActive
+                          ? (isDark ? 'rgba(12, 131, 31, 0.2)' : '#f0fdf4')
+                          : (isDark ? '#1e293b' : '#ffffff'),
+                        borderColor: isCatActive ? activeGreen : (isDark ? '#334155' : '#e2e8f0'),
+                      },
+                    ]}
+                    onPress={() => setSelectedCategory(isCatActive ? 'All' : cat)}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={[styles.quickFilterText, { color: isCatActive ? activeGreen : (isDark ? '#e2e8f0' : '#334155') }]}>
+                      {cat}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
-            </View>
-          )}
-        </ScrollView>
-      ) : (
-        /* =========================================================================
-            SELECTED BRAND VIEW: SIDE BRAND CIRCLE RAIL + PRODUCTS CATALOG
-           ========================================================================= */
-        <View style={{ flex: 1, flexDirection: 'row' }}>
-            {/* Side Brand Circle Rail */}
-            <View
-              style={[
-                styles.brandSideRail,
-                {
-                  backgroundColor: isDark ? '#0f172a' : '#f8fafc',
-                  borderRightColor: isDark ? '#1e293b' : '#e2e8f0',
-                },
-              ]}
-            >
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.brandSideRailScroll}
-              >
-                {/* All Brands Circle Button */}
-                <TouchableOpacity
-                  style={[
-                    styles.brandCircleBtn,
-                    {
-                      backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                      borderColor: isDark ? '#334155' : '#cbd5e1',
-                      borderStyle: 'dashed',
-                    },
-                  ]}
-                  onPress={() => setSelectedBrand(null)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={{ fontSize: 18, color: isDark ? '#94a3b8' : '#475569', fontWeight: '800' }}>
-                    ⊞
-                  </Text>
-                </TouchableOpacity>
+          </ScrollView>
+        </View>
 
-                <View
-                  style={[
-                    styles.brandSideRailDivider,
-                    { backgroundColor: isDark ? '#334155' : '#e2e8f0' },
-                  ]}
-                />
-
-                {/* Brand Circles (Only image in circle format) */}
-                {brands.map((b) => {
-                  const isActive =
-                    (selectedBrand || '').toLowerCase() === (b.name || '').toLowerCase();
-                  return (
-                    <TouchableOpacity
-                      key={`switch-${b.id || b.slug || b.name}`}
-                      style={[
-                        styles.brandCircleBtn,
-                        isActive && styles.brandCircleBtnActive,
-                        {
-                          backgroundColor: '#ffffff',
-                          borderColor: isActive
-                            ? (b.color || BRAND_ORANGE)
-                            : (isDark ? '#334155' : '#e2e8f0'),
-                          borderWidth: isActive ? 2.5 : 1.5,
-                        },
-                      ]}
-                      onPress={() => setSelectedBrand(b.name)}
-                      activeOpacity={0.7}
-                    >
-                      <View style={styles.brandCircleInner}>
-                        <BrandLogoImage
-                          brand={b}
-                          style={styles.brandCircleLogo}
-                          resizeMode="contain"
-                        />
-                      </View>
-                      {isActive && (
-                        <View
-                          style={[
-                            styles.brandCircleActiveDot,
-                            { backgroundColor: b.color || BRAND_ORANGE },
-                          ]}
-                        />
-                      )}
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* Right Side: Products Grid */}
-            <View style={{ flex: 1 }}>
-              {loading ? (
-                <ScrollView
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={styles.brandGridContentContainer}
-                >
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      marginBottom: 10,
-                    }}
-                  >
-                    <ProductSkeletonCard
-                      isDark={isDark}
-                      cardWidth={cardWidth}
-                      pulseAnim={skeletonPulseAnim}
-                    />
-                    <ProductSkeletonCard
-                      isDark={isDark}
-                      cardWidth={cardWidth}
-                      pulseAnim={skeletonPulseAnim}
-                    />
-                  </View>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      marginBottom: 10,
-                    }}
-                  >
-                    <ProductSkeletonCard
-                      isDark={isDark}
-                      cardWidth={cardWidth}
-                      pulseAnim={skeletonPulseAnim}
-                    />
-                    <ProductSkeletonCard
-                      isDark={isDark}
-                      cardWidth={cardWidth}
-                      pulseAnim={skeletonPulseAnim}
-                    />
-                  </View>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      marginBottom: 10,
-                    }}
-                  >
-                    <ProductSkeletonCard
-                      isDark={isDark}
-                      cardWidth={cardWidth}
-                      pulseAnim={skeletonPulseAnim}
-                    />
-                    <ProductSkeletonCard
-                      isDark={isDark}
-                      cardWidth={cardWidth}
-                      pulseAnim={skeletonPulseAnim}
-                    />
-                  </View>
-                </ScrollView>
-              ) : filteredGroups.length === 0 ? (
-                <View style={styles.brandEmptyContainer}>
-                  <View style={[styles.brandEmptyLogoBox, { backgroundColor: '#ffffff' }]}>
-                    <BrandLogoImage
-                      brand={activeBrandObj || { name: selectedBrand }}
-                      style={{ width: 80, height: 60 }}
-                    />
-                  </View>
-                  <Text style={[styles.brandEmptyTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                    No products found for {selectedBrand}
-                  </Text>
-                  <Text style={[styles.brandEmptySubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                    There are currently no active products in this catalog matching your active filters.
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.brandResetBtn}
-                    onPress={() => setSelectedBrand(null)}
-                  >
-                    <Text style={styles.brandResetBtnText}>← Explore Other Brands</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <FlatList
-                  ref={flatListRef}
-                  key={`grid-col-${numColumns}`}
-                  numColumns={numColumns}
-                  data={filteredGroups}
-                  keyExtractor={(item) => item.name}
-                  columnWrapperStyle={styles.columnWrapper}
-                  contentContainerStyle={styles.brandGridContentContainer}
-                  renderItem={renderProductCard}
-                  initialNumToRender={8}
-                  maxToRenderPerBatch={8}
-                  windowSize={7}
-                  updateCellsBatchingPeriod={40}
-                  removeClippedSubviews={Platform.OS === 'android'}
-                  nestedScrollEnabled={true}
-                  scrollEventThrottle={16}
-                  decelerationRate="normal"
-                  keyboardShouldPersistTaps="handled"
-                  overScrollMode="always"
-                  showsVerticalScrollIndicator={false}
-                  refreshControl={
-                    <RefreshControl
-                      refreshing={refreshing}
-                      onRefresh={onRefresh}
-                      colors={[BRAND_ORANGE]}
-                    />
-                  }
-                  ListEmptyComponent={
-                    <View style={styles.emptyContainer}>
-                      <Text style={{ fontSize: 44, marginBottom: 12 }}>📦</Text>
-                      <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>
-                        No products found
-                      </Text>
-                      <Text style={[styles.emptySubtitle, { color: theme.textMuted }]}>
-                        Try adjusting your search query or switching categories.
-                      </Text>
-                    </View>
-                  }
-                />
-              )}
+        {/* 3. Compact Catalog Status & Result Count Bar */}
+        <View style={styles.catalogStatusRow}>
+          <View style={styles.catalogStatusLeft}>
+            {activeBrandObj && (
+              <View style={styles.catalogMiniBrandLogoWrap}>
+                <BrandLogoImage brand={activeBrandObj} style={{ width: 20, height: 14 }} resizeMode="contain" />
+              </View>
+            )}
+            <Text style={[styles.catalogStatusTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]} numberOfLines={1}>
+              {selectedBrand ? selectedBrand : 'All Wholesale Products'}
+            </Text>
+            <View style={[styles.catalogCountBadge, { backgroundColor: isDark ? 'rgba(12, 131, 31, 0.2)' : '#f0fdf4' }]}>
+              <Text style={[styles.catalogCountText, { color: activeGreen }]}>
+                {filteredGroups.length} {filteredGroups.length === 1 ? 'item' : 'items'}
+              </Text>
             </View>
           </View>
-        )}
+
+          {(Boolean(activeSearchQuery.trim()) || activeFilterCount > 0) && (
+            <TouchableOpacity
+              onPress={handleResetFilters}
+              style={[
+                styles.catalogResetChip,
+                {
+                  backgroundColor: isDark ? 'rgba(239, 68, 68, 0.16)' : '#fef2f2',
+                  borderColor: isDark ? 'rgba(248, 113, 113, 0.35)' : '#fecaca',
+                },
+              ]}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.catalogResetChipText, { color: isDark ? '#f87171' : '#dc2626' }]}>
+                Clear All ✕
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* 4. Full-Width 2-Column Blinkit Product Grid */}
+        <View style={{ flex: 1 }}>
+          {loading ? (
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.brandGridContentContainer}
+            >
+              {[0, 1, 2].map((rowIdx) => (
+                <View
+                  key={`skel-row-${rowIdx}`}
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    marginBottom: 10,
+                  }}
+                >
+                  <ProductSkeletonCard
+                    isDark={isDark}
+                    cardWidth={cardWidth}
+                    pulseAnim={skeletonPulseAnim}
+                  />
+                  <ProductSkeletonCard
+                    isDark={isDark}
+                    cardWidth={cardWidth}
+                    pulseAnim={skeletonPulseAnim}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+          ) : filteredGroups.length === 0 ? (
+            <View style={styles.brandEmptyContainer}>
+              {activeBrandObj ? (
+                <View style={[styles.brandEmptyLogoBox, { backgroundColor: '#ffffff' }]}>
+                  <BrandLogoImage
+                    brand={activeBrandObj}
+                    style={{ width: 80, height: 60 }}
+                  />
+                </View>
+              ) : (
+                <Text style={{ fontSize: 44, marginBottom: 10 }}>🛒</Text>
+              )}
+              <Text style={[styles.brandEmptyTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                {selectedBrand ? `No products found for ${selectedBrand}` : 'No matching products'}
+              </Text>
+              <Text style={[styles.brandEmptySubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                Try clearing filters or selecting another brand from the top bar.
+              </Text>
+              <TouchableOpacity
+                style={[styles.brandResetBtn, { backgroundColor: BLINKIT_GREEN }]}
+                onPress={handleResetFilters}
+              >
+                <Text style={styles.brandResetBtnText}>Show All Products</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FlatList
+              ref={flatListRef}
+              key={`grid-col-${numColumns}`}
+              numColumns={numColumns}
+              data={filteredGroups}
+              keyExtractor={(item) => item.name}
+              columnWrapperStyle={styles.columnWrapper}
+              contentContainerStyle={styles.brandGridContentContainer}
+              renderItem={renderProductCard}
+              initialNumToRender={8}
+              maxToRenderPerBatch={8}
+              windowSize={7}
+              updateCellsBatchingPeriod={40}
+              removeClippedSubviews={Platform.OS === 'android'}
+              nestedScrollEnabled={true}
+              onScroll={handleProductListScroll}
+              scrollEventThrottle={16}
+              decelerationRate="normal"
+              keyboardShouldPersistTaps="handled"
+              overScrollMode="always"
+              showsVerticalScrollIndicator={false}
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={onRefresh}
+                  colors={[BLINKIT_GREEN]}
+                />
+              }
+            />
+          )}
+        </View>
+      </View>
 
       {/* =========================================================================
           WHOLESALE SLAB OFFERS MODAL (Landscape Mode matching Image 2)
@@ -2161,225 +1874,370 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
 
             const descriptionLine =
               meta.description ||
-              `${activeVariant.name} authentic inventory | MRP: ₹${mrp} | 1 Unit = ${unitsPerCase}`;
+              `${activeVariant.name} authentic wholesale inventory • MRP: ₹${mrp} • 1 Unit = ${unitsPerCase}`;
 
             const otherSpecs = Object.entries(meta.specifications || {}).filter(
               ([k]) => k.toLowerCase() !== 'units per case'
             );
+
+            const effectiveMrpDisplay = mrp > unitPrice ? mrp : Math.round(unitPrice * 1.25) || unitPrice;
+            const savingsPerUnit = Math.max(0, effectiveMrpDisplay - unitPrice);
+            const discountPct =
+              effectiveMrpDisplay > unitPrice
+                ? Math.round((savingsPerUnit / effectiveMrpDisplay) * 100)
+                : 0;
+            const galleryVariants =
+              modalGroup && modalGroup.variants.length > 0 ? modalGroup.variants : [activeVariant];
+            const BLINKIT_GREEN = '#0c831f';
+            const actionGreen = isDark ? '#22c55e' : BLINKIT_GREEN;
 
             return (
               <View
                 style={[
                   styles.detailModalContainer,
                   {
-                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                    backgroundColor: isDark ? '#0b1120' : '#f8fafc',
                     borderTopColor: isDark ? '#334155' : '#e2e8f0',
                   },
                 ]}
               >
-                {/* Floating Circular Close Button (Image 1 top right) */}
-                <TouchableOpacity
-                  style={styles.modalCircularCloseBtn}
-                  onPress={() => setDetailModalProduct(null)}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                {/* Top Modal Grabber + Floating Close Bar */}
+                <View
+                  style={[
+                    styles.detailTopChrome,
+                    {
+                      backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                      borderBottomColor: isDark ? '#1e293b' : '#f1f5f9',
+                    },
+                  ]}
                 >
-                  <Text style={styles.modalCircularCloseText}>✕</Text>
-                </TouchableOpacity>
+                  <View style={styles.detailGrabber} />
+                  <View style={styles.detailChromeRow}>
+                    <View
+                      style={[
+                        styles.detailLiveStockChip,
+                        {
+                          backgroundColor: inStock
+                            ? (isDark ? 'rgba(34, 197, 94, 0.14)' : '#f0fdf4')
+                            : (isDark ? 'rgba(239, 68, 68, 0.16)' : '#fef2f2'),
+                          borderColor: inStock
+                            ? (isDark ? 'rgba(34, 197, 94, 0.30)' : '#bbf7d0')
+                            : (isDark ? 'rgba(248, 113, 113, 0.30)' : '#fecaca'),
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.detailStockDot,
+                          { backgroundColor: inStock ? actionGreen : '#dc2626' },
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.detailLiveStockText,
+                          { color: inStock ? actionGreen : '#dc2626' },
+                        ]}
+                      >
+                        {inStock ? `${activeVariant.stock} Units in Depot` : 'Out of Stock'}
+                      </Text>
+                    </View>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.modalCircularCloseBtn,
+                        {
+                          backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+                          borderColor: isDark ? '#334155' : '#e2e8f0',
+                        },
+                      ]}
+                      onPress={() => setDetailModalProduct(null)}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    >
+                      <Text style={[styles.modalCircularCloseText, { color: isDark ? '#e2e8f0' : '#334155' }]}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
 
                 <ScrollView
                   showsVerticalScrollIndicator={false}
-                  contentOffset={{ x: 0, y: 380 }}
-                  contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 110 }}
+                  contentContainerStyle={{ paddingBottom: 130 }}
                 >
-                  {/* Hero Product Image Card with Amber Border (Image 1) */}
+                  {/* ── 1. BLINKIT FULL-WIDTH PRODUCT HERO STAGE ── */}
                   <View
                     style={[
-                      styles.modalHeroImageCard,
-                      {
-                        backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                        borderColor: isDark ? '#334155' : '#ebd2aa',
-                      },
+                      styles.detailHeroStageWrapper,
+                      { backgroundColor: isDark ? '#0f172a' : '#ffffff' },
                     ]}
                   >
-                    <Image
-                      source={{ uri: activeVariant.image_url || DEFAULT_PRODUCT_IMAGE }}
-                      style={styles.modalHeroImage}
-                      resizeMode="contain"
-                    />
-                  </View>
+                    <View
+                      style={[
+                        styles.modalHeroImageCard,
+                        {
+                          backgroundColor: isDark ? '#162033' : '#f4f6fb',
+                          borderColor: isDark ? '#1e293b' : '#e8edf5',
+                        },
+                      ]}
+                    >
+                      {/* Top-Left Savings Badge */}
+                      {discountPct > 0 && (
+                        <View style={styles.detailHeroDiscountPill}>
+                          <Text style={styles.detailHeroDiscountText}>{discountPct}% OFF</Text>
+                        </View>
+                      )}
 
-                  {/* Thumbnail Image Row (Image 1) */}
-                  <View style={styles.thumbnailWrapper}>
-                    <TouchableOpacity style={styles.thumbnailBox} activeOpacity={0.8}>
+                      {/* Top-Right Bulk Slabs Pill */}
+                      {realSlabs.length > 0 && (
+                        <View style={styles.detailHeroSlabsPill}>
+                          <Text style={styles.detailHeroSlabsText}>
+                            🔥 {realSlabs.length} Bulk {realSlabs.length === 1 ? 'Slab' : 'Slabs'}
+                          </Text>
+                        </View>
+                      )}
+
                       <Image
                         source={{ uri: activeVariant.image_url || DEFAULT_PRODUCT_IMAGE }}
-                        style={styles.thumbnailImage}
+                        style={styles.modalHeroImage}
                         resizeMode="contain"
                       />
-                    </TouchableOpacity>
-                  </View>
 
-                  {/* Category & Brand Row (Image 1) */}
-                  <View style={styles.modalCategoryRow}>
-                    <View style={styles.modalBrandBadge}>
-                      <Text style={styles.modalBrandBadgeText}>
-                        {deriveBrand(activeVariant.name)}
-                      </Text>
+                      {!inStock && (
+                        <View style={styles.detailOutOverlay}>
+                          <Text style={styles.detailOutText}>Currently Out of Stock</Text>
+                        </View>
+                      )}
                     </View>
-                    <Text style={styles.modalCategoryDot}>•</Text>
-                    <Text style={[styles.modalCategoryName, { color: theme.textMuted }]}>
-                      {activeVariant.category || 'Beverages'}
-                    </Text>
-                  </View>
 
-                  {/* Large Bold Product Title (Image 1) */}
-                  <Text style={[styles.modalProductTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                    {activeVariant.name}
-                  </Text>
-
-                  {/* Variant MRP Selector Chips (Image 1: ₹20 MRP ●, ₹50 MRP) */}
-                  {modalGroup && modalGroup.variants.length > 1 && (
-                    <View style={styles.modalVariantPillsRow}>
-                      {modalGroup.variants.map((v) => {
-                        const isSelected = v.id === activeVariant.id;
+                    {/* Variant / Gallery Thumbnail Carousel */}
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.thumbnailWrapper}
+                    >
+                      {galleryVariants.map((gv) => {
+                        const isThumbActive = gv.id === activeVariant.id;
                         return (
                           <TouchableOpacity
-                            key={v.id}
+                            key={`thumb-${gv.id}`}
                             activeOpacity={0.8}
                             onPress={() => {
-                              setDetailModalProduct(v);
+                              setDetailModalProduct(gv);
                               setSelectedDetailPackIdx(0);
-                              const groupKey = (v.name || '').trim().toLowerCase();
+                              const groupKey = (gv.name || '').trim().toLowerCase();
                               setSelectedVariants((prev) => ({
                                 ...prev,
-                                [groupKey]: v.id,
+                                [groupKey]: gv.id,
                               }));
                             }}
                             style={[
-                              styles.modalVariantPill,
-                              isSelected
-                                ? styles.modalVariantPillSelected
-                                : styles.modalVariantPillUnselected,
+                              styles.thumbnailBox,
+                              {
+                                backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                                borderColor: isThumbActive ? actionGreen : (isDark ? '#334155' : '#e2e8f0'),
+                                borderWidth: isThumbActive ? 2 : 1,
+                              },
                             ]}
                           >
-                            <Text
-                              style={[
-                                styles.modalVariantPillText,
-                                { color: isSelected ? BRAND_ORANGE : '#64748b' },
-                              ]}
-                            >
-                              ₹{v.mrp} MRP
-                            </Text>
-                            {isSelected && (
-                              <View style={styles.modalVariantDotFilled} />
+                            <Image
+                              source={{ uri: gv.image_url || DEFAULT_PRODUCT_IMAGE }}
+                              style={styles.thumbnailImage}
+                              resizeMode="contain"
+                            />
+                            {galleryVariants.length > 1 && (
+                              <Text
+                                style={[
+                                  styles.thumbnailMrpTag,
+                                  { color: isThumbActive ? actionGreen : '#64748b' },
+                                ]}
+                              >
+                                ₹{gv.mrp}
+                              </Text>
                             )}
                           </TouchableOpacity>
                         );
                       })}
+                    </ScrollView>
+                  </View>
+
+                  {/* ── 2. TITLE, BRAND & VARIANT PACK SELECTOR CARD ── */}
+                  <View
+                    style={[
+                      styles.detailInfoSectionCard,
+                      {
+                        backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                        borderColor: isDark ? '#1e293b' : '#e8edf5',
+                      },
+                    ]}
+                  >
+                    <View style={styles.modalCategoryRow}>
+                      <View
+                        style={[
+                          styles.modalBrandBadge,
+                          { backgroundColor: isDark ? 'rgba(240, 100, 28, 0.16)' : '#fff7ed' },
+                        ]}
+                      >
+                        <Text style={[styles.modalBrandBadgeText, { color: BRAND_ORANGE }]}>
+                          {deriveBrand(activeVariant.name)}
+                        </Text>
+                      </View>
+                      <Text style={styles.modalCategoryDot}>•</Text>
+                      <Text style={[styles.modalCategoryName, { color: theme.textMuted }]}>
+                        {activeVariant.category || 'Beverages'}
+                      </Text>
+                      <View style={styles.detailVerifiedBadge}>
+                        <Text style={styles.detailVerifiedText}>✓ 100% Authentic</Text>
+                      </View>
                     </View>
-                  )}
 
-                  {/* Description Line (Image 1) */}
-                  <Text style={[styles.modalDescriptionText, { color: '#64748b' }]}>
-                    {descriptionLine}
-                  </Text>
+                    <Text style={[styles.modalProductTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                      {activeVariant.name}
+                    </Text>
 
-                  {/* Subtle Divider (Image 1) */}
-                  <View style={[styles.modalDivider, { backgroundColor: isDark ? '#1f2937' : '#f1f5f9' }]} />
+                    <Text style={[styles.modalDescriptionText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                      {descriptionLine}
+                    </Text>
 
-                  {/* SPECIFICATIONS Section (Image 1 & Image 2) */}
-                  <View style={styles.specificationsSection}>
-                    <Text style={styles.specificationsHeading}>SPECIFICATIONS</Text>
+                    {/* Variant MRP Selector Chips */}
+                    {modalGroup && modalGroup.variants.length > 1 && (
+                      <View style={{ marginTop: 10 }}>
+                        <Text style={[styles.detailSubLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                          SELECT PACK / MRP VARIANT
+                        </Text>
+                        <View style={styles.modalVariantPillsRow}>
+                          {modalGroup.variants.map((v) => {
+                            const isSelected = v.id === activeVariant.id;
+                            const vHasSlabs = Array.isArray(v.slabs) && v.slabs.some((s) => isSlabActive(s));
+                            return (
+                              <TouchableOpacity
+                                key={v.id}
+                                activeOpacity={0.8}
+                                onPress={() => {
+                                  setDetailModalProduct(v);
+                                  setSelectedDetailPackIdx(0);
+                                  const groupKey = (v.name || '').trim().toLowerCase();
+                                  setSelectedVariants((prev) => ({
+                                    ...prev,
+                                    [groupKey]: v.id,
+                                  }));
+                                }}
+                                style={[
+                                  styles.modalVariantPill,
+                                  isSelected
+                                    ? {
+                                        borderWidth: 1.8,
+                                        borderColor: actionGreen,
+                                        backgroundColor: isDark ? 'rgba(34, 197, 94, 0.14)' : '#f0fdf4',
+                                      }
+                                    : {
+                                        borderWidth: 1,
+                                        borderColor: isDark ? '#334155' : '#e2e8f0',
+                                        backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                                      },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.modalVariantPillText,
+                                    { color: isSelected ? actionGreen : (isDark ? '#cbd5e1' : '#334155') },
+                                  ]}
+                                >
+                                  ₹{v.mrp} MRP{vHasSlabs ? ' 🔥' : ''}
+                                </Text>
+                                {isSelected && (
+                                  <View style={[styles.modalVariantDotFilled, { backgroundColor: actionGreen }]} />
+                                )}
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    )}
+
+                    {/* Wholesale Unit Pricing Spotlight Row */}
                     <View
                       style={[
-                        styles.specificationsCard,
+                        styles.modalPricingCard,
                         {
-                          backgroundColor: isDark ? '#1e293b' : '#fdfbf7',
-                          borderColor: isDark ? '#334155' : '#ebd2aa',
+                          backgroundColor: isDark ? '#162033' : '#f8fafc',
+                          borderColor: isDark ? '#334155' : '#e2e8f0',
                         },
                       ]}
                     >
-                      <View style={styles.specificationRow}>
-                        <Text style={[styles.specLabel, { color: theme.textMuted }]}>
-                          Units per Case
-                        </Text>
-                        <Text style={[styles.specValue, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.modalPricingLabel}>WHOLESALE UNIT RATE</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 7, flexWrap: 'wrap' }}>
+                          <Text style={[styles.modalPriceBold, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                            ₹{unitPrice}
+                          </Text>
+                          {Boolean(mrp) && (
+                            <Text style={styles.modalMrpPieceText}>
+                              MRP ₹{mrp}/pc
+                            </Text>
+                          )}
+                          {savingsPerUnit > 0 && (
+                            <View style={styles.detailSaveBadge}>
+                              <Text style={styles.detailSaveBadgeText}>Save ₹{savingsPerUnit}</Text>
+                            </View>
+                          )}
+                        </View>
+                      </View>
+
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={styles.modalPricingLabel}>PACK UNIT</Text>
+                        <Text style={[styles.modalStockValue, { color: isDark ? '#e2e8f0' : '#0f172a' }]}>
                           {unitsPerCase}
                         </Text>
                       </View>
-                      {otherSpecs.map(([k, v]) => (
-                        <View key={k} style={[styles.specificationRow, { borderTopWidth: 1, borderTopColor: isDark ? '#334155' : '#f5ebd6', marginTop: 4, paddingTop: 4 }]}>
-                          <Text style={[styles.specLabel, { color: theme.textMuted }]}>
-                            {k}
-                          </Text>
-                          <Text style={[styles.specValue, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                            {String(v)}
+                    </View>
+
+                    {/* 3-Column Blinkit Trust & Spec Highlights */}
+                    <View style={styles.detailHighlightsGrid}>
+                      {[
+                        { icon: '📦', label: 'Pack Size', value: unitsPerCase },
+                        { icon: '🚚', label: 'Dispatch', value: 'Patna 24h' },
+                        { icon: '🧾', label: 'Tax Billing', value: 'GST Ready' },
+                      ].map((hi) => (
+                        <View
+                          key={hi.label}
+                          style={[
+                            styles.detailHighlightCell,
+                            {
+                              backgroundColor: isDark ? '#162033' : '#f8fafc',
+                              borderColor: isDark ? '#1e293b' : '#e8edf5',
+                            },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 15, marginBottom: 3 }}>{hi.icon}</Text>
+                          <Text style={styles.detailHighlightLabel}>{hi.label}</Text>
+                          <Text
+                            style={[styles.detailHighlightVal, { color: isDark ? '#f8fafc' : '#0f172a' }]}
+                            numberOfLines={1}
+                          >
+                            {hi.value}
                           </Text>
                         </View>
                       ))}
                     </View>
                   </View>
 
-                  {/* =========================================================
-                      PRICING CARD (Image 2)
-                      Unit Price                      Stock Availability
-                      ₹220 (MRP: ₹20/piece)           4005 Units
-                     ========================================================= */}
-                  <View
-                    style={[
-                      styles.modalPricingCard,
-                      {
-                        backgroundColor: isDark ? '#1e293b' : '#fdfbf7',
-                        borderColor: isDark ? '#334155' : '#ebd2aa',
-                      },
-                    ]}
-                  >
-                    <View>
-                      <Text style={styles.modalPricingLabel}>Unit Price</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
-                        <Text style={[styles.modalPriceBold, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                          ₹{unitPrice}
-                        </Text>
-                        {Boolean(mrp) && (
-                          <Text style={styles.modalMrpPieceText}>
-                            (MRP: ₹{mrp}/piece)
-                          </Text>
-                        )}
-                      </View>
-                    </View>
-
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={styles.modalPricingLabel}>Stock Availability</Text>
-                      <Text
+                  {/* ── 3. ACTIVE SLABS & SPECIFICATIONS ── */}
+                  <View style={styles.detailSectionPadded}>
+                    {/* AVAILABLE BULK SLAB OFFERS (Shown prominently first if active slabs exist) */}
+                    {realSlabs.length > 0 && (
+                      <View
                         style={[
-                          styles.modalStockValue,
-                          { color: inStock ? '#15803d' : '#dc2626' },
+                          styles.bulkSlabTicketCard,
+                          {
+                            backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                            borderColor: isDark ? '#334155' : '#fed7aa',
+                          },
                         ]}
                       >
-                        {activeVariant.stock || 0} Units
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* =========================================================
-                      AVAILABLE BULK SLAB OFFERS (Image 2 Coupon Ticket)
-                     ========================================================= */}
-                  {realSlabs.length > 0 && (
-                    <View
-                      style={[
-                        styles.bulkSlabTicketCard,
-                        {
-                          backgroundColor: isDark ? '#1e293b' : '#fdfbf7',
-                          borderColor: isDark ? '#334155' : '#e5d5be',
-                        },
-                      ]}
-                    >
-                      <View style={styles.bulkSlabTicketHeader}>
-                        <Text style={{ fontSize: 13, marginRight: 6 }}>🏷️</Text>
-                        <Text style={styles.bulkSlabTicketHeaderText}>
-                          AVAILABLE BULK SLAB OFFERS:
-                        </Text>
-                      </View>
+                        <View style={styles.bulkSlabTicketHeader}>
+                          <Text style={{ fontSize: 14, marginRight: 6 }}>🏷️</Text>
+                          <Text style={styles.bulkSlabTicketHeaderText}>
+                            WHOLESALE BULK SLAB DEALS
+                          </Text>
+                        </View>
 
                       <View style={{ gap: 10 }}>
                         {realSlabs.map((slab, sIdx) => {
@@ -2451,7 +2309,6 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                                         const step = qty;
                                         const nextQ = currentCartQty - step;
                                         if (nextQ < qty) {
-                                          // Drop below slab threshold -> clears slab and unlocks all other slabs
                                           if (onSetSlabQuantity) {
                                             onSetSlabQuantity(activeVariant, 0, null);
                                           } else if (onRemoveItem) {
@@ -2535,6 +2392,59 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                     </View>
                   )}
 
+                    <View style={styles.specificationsSection}>
+                      <Text style={[styles.specificationsHeading, { color: isDark ? '#e2e8f0' : '#0f172a' }]}>
+                        Product Specifications
+                      </Text>
+                      <View
+                        style={[
+                          styles.specificationsCard,
+                          {
+                            backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                            borderColor: isDark ? '#1e293b' : '#e8edf5',
+                          },
+                        ]}
+                      >
+                        <View style={styles.specificationRow}>
+                          <Text style={[styles.specLabel, { color: theme.textMuted }]}>
+                            Units per Case
+                          </Text>
+                          <Text style={[styles.specValue, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                            {unitsPerCase}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.specificationRow,
+                            { borderTopWidth: 1, borderTopColor: isDark ? '#1e293b' : '#f1f5f9', marginTop: 6, paddingTop: 8 },
+                          ]}
+                        >
+                          <Text style={[styles.specLabel, { color: theme.textMuted }]}>
+                            Stock Availability
+                          </Text>
+                          <Text style={[styles.specValue, { color: inStock ? actionGreen : '#dc2626' }]}>
+                            {activeVariant.stock || 0} Units
+                          </Text>
+                        </View>
+                        {otherSpecs.map(([k, v]) => (
+                          <View
+                            key={k}
+                            style={[
+                              styles.specificationRow,
+                              { borderTopWidth: 1, borderTopColor: isDark ? '#1e293b' : '#f1f5f9', marginTop: 6, paddingTop: 8 },
+                            ]}
+                          >
+                            <Text style={[styles.specLabel, { color: theme.textMuted }]}>
+                              {k}
+                            </Text>
+                            <Text style={[styles.specValue, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                              {String(v)}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+
 
 
                   {/* =========================================================
@@ -2550,28 +2460,15 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                           borderColor: isDark ? '#334155' : '#e2e8f0',
                         },
                       ]}
-                      onPress={() => {
-                        const brand = deriveBrand(activeVariant.name);
-                        const matchedBrand =
-                          brands.find((b) => b.toLowerCase() === brand.toLowerCase()) || brand;
-                        setSelectedBrand(matchedBrand);
-                        setSelectedCategory('All');
-                        setInStockOnly(false);
-                        setHasSlabsOnly(false);
-                        setSearchQuery('');
-                        setDetailModalProduct(null);
-                        setTimeout(() => {
-                          flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
-                        }, 100);
-                      }}
+                      onPress={() => handleViewAllBrandProducts(deriveBrand(activeVariant.name))}
                     >
                       <View style={styles.trustCardLeft}>
                         <Text style={{ fontSize: 20 }}>✨</Text>
-                        <View style={{ marginLeft: 10 }}>
-                          <Text style={[styles.trustCardTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
+                        <View style={{ marginLeft: 10, flex: 1, marginRight: 8 }}>
+                          <Text style={[styles.trustCardTitle, { color: isDark ? '#ffffff' : '#0f172a' }]} numberOfLines={1}>
                             {deriveBrand(activeVariant.name)}
                           </Text>
-                          <Text style={styles.trustCardSubtitle}>
+                          <Text style={styles.trustCardSubtitle} numberOfLines={2}>
                             Authorized Wholesale Distributor Partner
                           </Text>
                         </View>
@@ -2614,19 +2511,7 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                               More from {brand} ({sameBrandProducts.length + 1} items)
                             </Text>
                             <TouchableOpacity
-                              onPress={() => {
-                                const matchedBrand =
-                                  brands.find((b) => b.toLowerCase() === brand.toLowerCase()) || brand;
-                                setSelectedBrand(matchedBrand);
-                                setSelectedCategory('All');
-                                setInStockOnly(false);
-                                setHasSlabsOnly(false);
-                                setSearchQuery('');
-                                setDetailModalProduct(null);
-                                setTimeout(() => {
-                                  flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
-                                }, 100);
-                              }}
+                              onPress={() => handleViewAllBrandProducts(brand)}
                             >
                               <Text style={{ fontSize: 11.5, fontWeight: '700', color: BRAND_ORANGE }}>
                                 View All ›
@@ -2653,26 +2538,36 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                                   key={p.id}
                                   activeOpacity={0.8}
                                   style={{
-                                    width: 136,
-                                    backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                                    borderRadius: 12,
-                                    padding: 10,
+                                    width: 142,
+                                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                                    borderRadius: 14,
+                                    padding: 8,
                                     borderWidth: 1,
-                                    borderColor: isDark ? '#334155' : '#e2e8f0',
+                                    borderColor: isDark ? '#1e293b' : '#e8edf5',
                                   }}
                                   onPress={() => {
                                     setDetailModalProduct(p);
                                   }}
                                 >
-                                  <Image
-                                    source={{ uri: p.image_url || DEFAULT_PRODUCT_IMAGE }}
+                                  <View
                                     style={{
-                                      width: '100%',
-                                      height: 72,
-                                      resizeMode: 'contain',
+                                      backgroundColor: isDark ? '#162033' : '#f4f6fb',
+                                      borderRadius: 10,
+                                      height: 76,
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
                                       marginBottom: 6,
                                     }}
-                                  />
+                                  >
+                                    <Image
+                                      source={{ uri: p.image_url || DEFAULT_PRODUCT_IMAGE }}
+                                      style={{
+                                        width: '80%',
+                                        height: '82%',
+                                        resizeMode: 'contain',
+                                      }}
+                                    />
+                                  </View>
                                   <Text
                                     style={{
                                       fontSize: 12,
@@ -2699,13 +2594,13 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                                       flexDirection: 'row',
                                       alignItems: 'baseline',
                                       gap: 4,
-                                      marginTop: 4,
+                                      marginTop: 5,
                                     }}
                                   >
                                     <Text
                                       style={{
-                                        fontSize: 13,
-                                        fontWeight: '800',
+                                        fontSize: 13.5,
+                                        fontWeight: '900',
                                         color: isDark ? '#ffffff' : '#0f172a',
                                       }}
                                     >
@@ -2731,10 +2626,11 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                       );
                     })()}
                   </View>
+                  </View>
                 </ScrollView>
 
                 {/* =========================================================
-                    STICKY BOTTOM DOCK
+                    STICKY BOTTOM DOCK (Blinkit Live Stepper + Total Savings)
                    ========================================================= */}
                 {(() => {
                   const dockQty = currentCartQty > 0 ? currentCartQty : 1;
@@ -2757,8 +2653,8 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                       style={[
                         styles.modalStickyBottomDock,
                         {
-                          backgroundColor: isDark ? '#111827' : '#ffffff',
-                          borderTopColor: isDark ? '#1f2937' : '#e2e8f0',
+                          backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                          borderTopColor: isDark ? '#1e293b' : '#e2e8f0',
                         },
                       ]}
                     >
@@ -2766,15 +2662,15 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                         <Text
                           style={[
                             styles.dockTierTitle,
-                            { color: isDark ? '#ffffff' : '#0f172a' },
+                            { color: isDark ? '#cbd5e1' : '#475569' },
                           ]}
                           numberOfLines={1}
                         >
                           {currentCartQty > 0
-                            ? `${currentCartQty} Units Added${activeSlab ? ` • ${activeSlab.min_quantity}+ Slab` : ''}`
+                            ? `${currentCartQty} Units in Cart${activeSlab ? ` • ${activeSlab.min_quantity}+ Slab` : ''}`
                             : '1 Unit (Base Rate)'}
                         </Text>
-                        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flexWrap: 'wrap', marginTop: 1 }}>
                           <Text style={[styles.dockPriceBold, { color: isDark ? '#ffffff' : '#0f172a' }]}>
                             ₹{dockTotalPrice}
                           </Text>
@@ -2782,9 +2678,9 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                             MRP ₹{dockTotalMrp}
                           </Text>
                           {dockSavings > 0 && (
-                            <Text style={{ fontSize: 11, fontWeight: '700', color: '#16a34a' }}>
-                              Save ₹{dockSavings}
-                            </Text>
+                            <View style={styles.detailSaveBadge}>
+                              <Text style={styles.detailSaveBadgeText}>Save ₹{dockSavings}</Text>
+                            </View>
                           )}
                         </View>
                         <Text style={styles.dockTaxesText}>
@@ -2794,35 +2690,59 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
 
                       <View style={{ alignItems: 'flex-end', justifyContent: 'center' }}>
                         {currentCartQty > 0 ? (
-                          <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                            <View style={styles.dockAddedBadge}>
-                              <Text style={styles.dockAddedBadgeText}>
-                                Total Added: {currentCartQty} Units
-                              </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <View style={[styles.dockLiveStepper, { backgroundColor: BLINKIT_GREEN }]}>
+                              <TouchableOpacity
+                                style={styles.dockLiveStepperBtn}
+                                onPress={() => onUpdateQuantity?.(activeVariant.id, -1)}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                              >
+                                <Text style={styles.dockLiveStepperSymbol}>−</Text>
+                              </TouchableOpacity>
+                              <Text style={styles.dockLiveStepperQty}>{currentCartQty}</Text>
+                              <TouchableOpacity
+                                style={styles.dockLiveStepperBtn}
+                                disabled={currentCartQty >= activeVariant.stock}
+                                onPress={() => {
+                                  if (currentCartQty < activeVariant.stock) {
+                                    onUpdateQuantity?.(activeVariant.id, 1);
+                                  }
+                                }}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                              >
+                                <Text style={styles.dockLiveStepperSymbol}>+</Text>
+                              </TouchableOpacity>
                             </View>
+
                             <TouchableOpacity
-                              activeOpacity={0.8}
-                              style={[styles.dockAddToCartBtn, styles.dockAddToCartBtnActive]}
+                              activeOpacity={0.85}
+                              style={styles.dockViewCartChip}
                               onPress={() => {
                                 setDetailModalProduct(null);
+                                navigation.navigate('Cart');
                               }}
                             >
-                              <Text style={styles.dockAddToCartBtnText}>
-                                In Cart: {currentCartQty} Units ✓
-                              </Text>
+                              <Text style={styles.dockViewCartChipText}>Cart ›</Text>
                             </TouchableOpacity>
                           </View>
                         ) : (
                           <TouchableOpacity
-                            activeOpacity={0.8}
-                            style={styles.dockAddToCartBtn}
+                            activeOpacity={0.85}
+                            disabled={!inStock}
+                            style={[
+                              styles.dockAddToCartBtn,
+                              { backgroundColor: BLINKIT_GREEN },
+                              !inStock && { backgroundColor: '#94a3b8' },
+                            ]}
                             onPress={() => {
                               if (onAddToCart) {
                                 onAddToCart(activeVariant, 1, null);
                               }
                             }}
                           >
-                            <Text style={styles.dockAddToCartBtnText}>Add to cart</Text>
+                            <Text style={styles.dockAddToCartBtnText}>
+                              {inStock ? 'Add to Cart' : 'Out of Stock'}
+                            </Text>
                           </TouchableOpacity>
                         )}
                       </View>
@@ -3937,7 +3857,7 @@ const styles = StyleSheet.create({
   },
 
   // ---------------------------------------------------------------------------
-  // PRODUCT DETAILS MODAL (100% Matching Images 1, 2, 3)
+  // REDESIGNED BLINKIT-STYLE PRODUCT DETAILS MODAL
   // ---------------------------------------------------------------------------
   detailModalBackdrop: {
     flex: 1,
@@ -3945,91 +3865,183 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   detailModalContainer: {
-    height: '92%',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    height: '93%',
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     borderTopWidth: 1,
     overflow: 'hidden',
     elevation: 18,
     position: 'relative',
   },
-
-  // Floating Circular Close Button (Image 1 & 2 top right)
+  detailTopChrome: {
+    paddingTop: 8,
+    paddingBottom: 10,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+  },
+  detailGrabber: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4.5,
+    borderRadius: 2.5,
+    backgroundColor: '#cbd5e1',
+    marginBottom: 8,
+  },
+  detailChromeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  detailLiveStockChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  detailStockDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  detailLiveStockText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
   modalCircularCloseBtn: {
-    position: 'absolute',
-    top: 12,
-    right: 14,
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 100,
-    elevation: 5,
   },
   modalCircularCloseText: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#64748b',
   },
-
-  // Hero Image Card (Image 1)
+  detailHeroStageWrapper: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
   modalHeroImageCard: {
-    height: 220,
-    borderRadius: 22,
-    borderWidth: 1.5,
+    height: 235,
+    borderRadius: 20,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
-    marginTop: 10,
+    overflow: 'hidden',
+  },
+  detailHeroDiscountPill: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    backgroundColor: '#0c831f',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    zIndex: 10,
+  },
+  detailHeroDiscountText: {
+    color: '#ffffff',
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  detailHeroSlabsPill: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    backgroundColor: BRAND_ORANGE,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    zIndex: 10,
+  },
+  detailHeroSlabsText: {
+    color: '#ffffff',
+    fontSize: 10.5,
+    fontWeight: '900',
   },
   modalHeroImage: {
-    width: '80%',
-    height: '85%',
+    width: '84%',
+    height: '86%',
   },
-
-  // Thumbnail Row (Image 1)
+  detailOutOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailOutText: {
+    color: '#ffffff',
+    fontSize: 12.5,
+    fontWeight: '800',
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
   thumbnailWrapper: {
     flexDirection: 'row',
-    marginVertical: 12,
+    gap: 10,
+    paddingTop: 12,
   },
   thumbnailBox: {
-    width: 52,
-    height: 52,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#38bdf8',
-    backgroundColor: '#f8fafc',
-    padding: 3,
+    width: 60,
+    height: 64,
+    borderRadius: 12,
+    padding: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
   thumbnailImage: {
     width: '100%',
-    height: '100%',
+    height: 40,
   },
-
-  // Category & Brand Row (Image 1)
+  thumbnailMrpTag: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  detailInfoSectionCard: {
+    marginTop: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+  },
+  detailSubLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginBottom: 4,
+  },
   modalCategoryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     marginBottom: 6,
+    flexWrap: 'wrap',
   },
   modalBrandBadge: {
-    backgroundColor: '#f1f5f9',
     paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingVertical: 3.5,
+    borderRadius: 7,
   },
   modalBrandBadgeText: {
-    color: '#334155',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.4,
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
   },
   modalCategoryDot: {
     color: '#cbd5e1',
@@ -4040,133 +4052,159 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textTransform: 'capitalize',
   },
-
-  // Large Bold Title (Image 1)
+  detailVerifiedBadge: {
+    marginLeft: 'auto',
+    backgroundColor: '#f0fdf4',
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+  },
+  detailVerifiedText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#0c831f',
+  },
   modalProductTitle: {
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '900',
-    lineHeight: 30,
+    lineHeight: 28,
+    letterSpacing: -0.4,
     marginBottom: 4,
   },
-
-  // MRP Variant Pills (Image 1: ₹20 MRP ●, ₹50 MRP)
   modalVariantPillsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginVertical: 8,
+    marginVertical: 6,
   },
   modalVariantPill: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
+    paddingVertical: 7,
+    borderRadius: 11,
     gap: 6,
   },
-  modalVariantPillSelected: {
-    borderWidth: 1.5,
-    borderColor: BRAND_ORANGE,
-    backgroundColor: '#ffffff',
-  },
-  modalVariantPillUnselected: {
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#ffffff',
-  },
   modalVariantPillText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   modalVariantDotFilled: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#ea580c',
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
-
-  // Description Line (Image 1)
   modalDescriptionText: {
-    fontSize: 13.5,
-    lineHeight: 20,
-    marginTop: 4,
-    marginBottom: 8,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 2,
   },
-  modalDivider: {
-    height: 1,
-    marginVertical: 8,
+  modalPricingCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginTop: 12,
+  },
+  modalPricingLabel: {
+    fontSize: 9.5,
+    color: '#94a3b8',
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    marginBottom: 3,
+  },
+  modalPriceBold: {
+    fontSize: 22,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  modalMrpPieceText: {
+    fontSize: 12,
+    color: '#64748b',
+    fontWeight: '600',
+  },
+  detailSaveBadge: {
+    backgroundColor: '#dcfce7',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  detailSaveBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#0c831f',
+  },
+  modalStockValue: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  detailHighlightsGrid: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
+  detailHighlightCell: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+  },
+  detailHighlightLabel: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#64748b',
+  },
+  detailHighlightVal: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  detailSectionPadded: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
   },
 
-  // SPECIFICATIONS Section (Image 1 & 2)
   specificationsSection: {
-    marginTop: 4,
     marginBottom: 14,
   },
   specificationsHeading: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#d66022',
-    letterSpacing: 0.5,
+    fontSize: 14,
+    fontWeight: '900',
+    letterSpacing: -0.2,
     marginBottom: 8,
   },
   specificationsCard: {
     borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 11,
   },
   specificationRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
   specLabel: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '500',
   },
   specValue: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
-
-  // Exact Pricing Card (Image 2: Unit Price ₹220 (MRP: ₹20/piece) | Stock Availability 4005 Units)
-  modalPricingCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    marginBottom: 16,
-  },
-  modalPricingLabel: {
-    fontSize: 11.5,
-    color: '#94a3b8',
-    fontWeight: '600',
-    marginBottom: 3,
-  },
-  modalPriceBold: {
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  modalMrpPieceText: {
-    fontSize: 14.5,
-    color: '#64748b',
-    fontWeight: '600',
-  },
-  modalStockValue: {
-    fontSize: 15.5,
-    fontWeight: '800',
-  },
-
-  // AVAILABLE BULK SLAB OFFERS Ticket Card (Image 2)
   bulkSlabTicketCard: {
     borderWidth: 1,
-    borderRadius: 18,
+    borderRadius: 16,
     padding: 14,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   bulkSlabTicketHeader: {
     flexDirection: 'row',
@@ -4175,9 +4213,49 @@ const styles = StyleSheet.create({
   },
   bulkSlabTicketHeaderText: {
     color: '#d66022',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.4,
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  dockLiveStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    height: 44,
+    paddingHorizontal: 10,
+    gap: 12,
+  },
+  dockLiveStepperBtn: {
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dockLiveStepperSymbol: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  dockLiveStepperQty: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '900',
+    minWidth: 20,
+    textAlign: 'center',
+  },
+  dockViewCartChip: {
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1.5,
+    borderColor: '#0c831f',
+    borderRadius: 12,
+    height: 44,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dockViewCartChipText: {
+    color: '#0c831f',
+    fontSize: 13,
+    fontWeight: '900',
   },
   slabTicketRow: {
     paddingVertical: 4,
@@ -4774,69 +4852,139 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 
-  // Side Brand Rail Styles (Circle Only)
-  brandSideRail: {
-    width: 62,
-    borderRightWidth: 1,
-    alignItems: 'center',
+  // Blinkit Top Horizontal Brand Strip Styles
+  brandTopStrip: {
+    borderBottomWidth: 1,
+    paddingTop: 6,
+    paddingBottom: 2,
   },
-  brandSideRailScroll: {
+  brandTopStripScroll: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    paddingHorizontal: 12,
+  },
+  brandStripItem: {
     alignItems: 'center',
-    gap: 10,
+    width: 54,
+  },
+  brandStripLabel: {
+    fontSize: 10,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  brandStripIndicator: {
+    width: 30,
+    height: 3,
+    borderRadius: 1.5,
+    marginTop: 4,
+  },
+  quickFilterStrip: {
+    borderBottomWidth: 1,
+    paddingVertical: 7,
+  },
+  quickFilterScroll: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+  },
+  quickFilterPill: {
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickFilterText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  catalogStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
     paddingTop: 8,
-    paddingBottom: 110,
-    paddingHorizontal: 6,
+    paddingBottom: 4,
   },
-  brandSideRailDivider: {
-    width: 28,
-    height: 1,
-    marginVertical: 2,
+  catalogStatusLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flex: 1,
+  },
+  catalogMiniBrandLogoWrap: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catalogStatusTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+    flexShrink: 1,
+  },
+  catalogCountBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  catalogCountText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  catalogResetChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  catalogResetChipText: {
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   brandCircleBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 46,
+    height: 46,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 1.5 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.07,
     shadowRadius: 3,
-    elevation: 2.5,
+    elevation: 2,
     position: 'relative',
   },
   brandCircleBtnActive: {
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.22,
     shadowRadius: 5,
     elevation: 4,
   },
   brandCircleInner: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#ffffff',
   },
   brandCircleLogo: {
-    width: 34,
-    height: 34,
-  },
-  brandCircleActiveDot: {
-    position: 'absolute',
-    bottom: -1,
-    right: -1,
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
-    borderWidth: 2,
-    borderColor: '#ffffff',
+    width: 32,
+    height: 32,
   },
   brandGridContentContainer: {
-    paddingHorizontal: 6,
-    paddingTop: 8,
+    paddingHorizontal: 10,
+    paddingTop: 6,
     paddingBottom: 160,
   },
 });

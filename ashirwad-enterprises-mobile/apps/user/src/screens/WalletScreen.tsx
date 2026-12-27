@@ -97,9 +97,18 @@ function getTxTypeDetails(tx: WalletTransaction) {
 // ── Quick Select Amounts matching website UserWallet.jsx ─────────────────────
 const QUICK_AMOUNTS = [100, 200, 500, 1000, 2000, 5000];
 
-export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const WalletScreen: React.FC<{
+  navigation: any;
+  onRegisterStatementTrigger?: (trigger: () => void) => void;
+}> = ({ navigation, onRegisterStatementTrigger }) => {
   const { theme, isDark } = useTheme();
   const { user } = useAuth();
+
+  useEffect(() => {
+    onRegisterStatementTrigger?.(() => {
+      setShowStatementModal(true);
+    });
+  }, [onRegisterStatementTrigger]);
 
   // State with instant 0ms cached initialization
   const cachedWallet = persistentCache.getSync<WalletData>(persistentCache.getUserKey(user?.id, 'wallet_metrics'));
@@ -129,9 +138,16 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [showRazorpayModal, setShowRazorpayModal] = useState(false);
   const [razorpayOptions, setRazorpayOptions] = useState<RazorpayModalOptions | null>(null);
 
+  // Selected Transaction for Full Details Sheet
+  const [selectedTx, setSelectedTx] = useState<WalletTransaction | null>(null);
+
   // Hardware and navigation back press handling for open modal dialogs
   useEffect(() => {
     const onBackPress = () => {
+      if (selectedTx) {
+        setSelectedTx(null);
+        return true;
+      }
       if (showTopupModal) {
         setShowTopupModal(false);
         return true;
@@ -152,7 +168,7 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       unregisterNav?.();
       sub.remove();
     };
-  }, [navigation, showTopupModal, showStatementModal]);
+  }, [navigation, selectedTx, showTopupModal, showStatementModal]);
 
   // Load wallet metrics + transactions
   const loadWalletData = useCallback(async (forceRefresh = false) => {
@@ -412,6 +428,58 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     );
   };
 
+  // Share Single Transaction Receipt
+  const handleShareTransactionReceipt = async (tx: WalletTransaction) => {
+    try {
+      const details = getTxTypeDetails(tx);
+      const isCredit = tx.type === 'credit';
+      const userName = cleanCustomerName(user?.full_name) || 'Valued Commercial Partner';
+      const dateStr = tx.created_at
+        ? new Date(tx.created_at).toLocaleString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : 'Recent';
+      const hasClosing = tx.closing_balance !== undefined && tx.closing_balance !== null;
+      const openingBal = hasClosing
+        ? (isCredit ? Number(tx.closing_balance) - Number(tx.amount || 0) : Number(tx.closing_balance) + Number(tx.amount || 0))
+        : null;
+
+      let receipt = `ASHIRWAD ENTERPRISES — WALLET RECEIPT\n`;
+      receipt += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+      receipt += `Account: ${userName}\n`;
+      receipt += `Transaction ID: ${tx.id || 'N/A'}\n`;
+      receipt += `Type: ${details.label} (${tx.type.toUpperCase()})\n`;
+      receipt += `Status: ${(tx.status || 'completed').toUpperCase()}\n`;
+      receipt += `Amount: ${isCredit ? '+' : '-'}${fmt(tx.amount)}\n`;
+      if (hasClosing && openingBal !== null) {
+        receipt += `Opening Balance: ${fmt(openingBal)}\n`;
+        receipt += `Closing Balance: ${fmt(tx.closing_balance)}\n`;
+      }
+      receipt += `Date & Time: ${dateStr}\n`;
+      receipt += `Reason: ${tx.reason || tx.description || details.label}\n`;
+      if (tx.order_id) {
+        receipt += `Order ID: #${tx.order_id.slice(0, 8).toUpperCase()} (${tx.order_id})\n`;
+      }
+      if (tx.payment_reference || tx.reference_id) {
+        receipt += `Payment / Ref ID: ${tx.payment_reference || tx.reference_id}\n`;
+      }
+      if (tx.initiated_by) {
+        receipt += `Initiated By: ${tx.initiated_by}\n`;
+      }
+      receipt += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+      receipt += `Verified Commercial Wallet Ledger • Ashirwad Connect`;
+
+      await Share.share({
+        title: `Wallet Receipt - ${details.label}`,
+        message: receipt,
+      });
+    } catch (_) {}
+  };
+
   // Export / Share Statement text report
   const handleShareStatement = async () => {
     try {
@@ -492,51 +560,6 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           />
         }
       >
-        {/* ── Top Header Navigation Bar: 3 Horizontal Pills (Matches Reference Image) ── */}
-        <View style={styles.topHeaderBar}>
-          {/* Dashboard Back Pill */}
-          <TouchableOpacity
-            style={[
-              styles.headerPillBtn,
-              { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' },
-            ]}
-            onPress={() => navigation.navigate('Home')}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.headerPillArrow, { color: theme.textPrimary }]}>←</Text>
-            <Text style={[styles.headerPillText, { color: theme.textPrimary }]}>Dashboard</Text>
-          </TouchableOpacity>
-
-          {/* Commercial Wallet Active Pill */}
-          <View
-            style={[
-              styles.headerPillActive,
-              {
-                backgroundColor: isDark ? 'rgba(37, 99, 235, 0.15)' : '#eff6ff',
-                borderColor: isDark ? '#3b82f6' : '#93c5fd',
-              },
-            ]}
-          >
-            <Text style={styles.headerPillActiveIcon}>💳</Text>
-            <Text style={[styles.headerPillActiveText, { color: isDark ? '#93c5fd' : '#1d4ed8' }]}>
-              Commercial Wallet
-            </Text>
-          </View>
-
-          {/* Statement Button Pill */}
-          <TouchableOpacity
-            style={[
-              styles.headerPillBtn,
-              { backgroundColor: isDark ? '#1e293b' : '#ffffff', borderColor: isDark ? '#334155' : '#e2e8f0' },
-            ]}
-            onPress={() => setShowStatementModal(true)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.headerPillDocIcon}>📄</Text>
-            <Text style={[styles.headerPillText, { color: theme.textPrimary }]}>Statement</Text>
-          </TouchableOpacity>
-        </View>
-
         {/* ── Success Notification Banner ── */}
         {!!topupSuccess && (
           <View style={styles.successBanner}>
@@ -560,65 +583,125 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           </View>
         )}
 
-        {/* ── Executive Metal Balance Card (Exact Reference Image Styling) ── */}
+        {/* ── Premium Obsidian Titanium Metal Debit Card ── */}
         <View style={styles.metalCardWrapper}>
           <View style={styles.metalCard}>
-            {/* Ambient Glow Orbs */}
+            {/* Brushed Metal Specular Glint & Geometric Arcs */}
+            <View style={styles.metalTopGlare} />
+            <View style={styles.metalInnerBevel} />
+            <View style={styles.metalDiagonalSheen} />
+            <View style={styles.metalDiagonalSheenSecondary} />
             <View style={styles.ambientGlowTopRight} />
             <View style={styles.ambientGlowBottomLeft} />
+            <View style={styles.metalArcRingOuter} />
+            <View style={styles.metalArcRingInner} />
 
-            {/* Card Header: Realistic EMV Chip & Brand Badge */}
+            {/* Top Card Header: Brushed Gold EMV Chip + Vector NFC + Luxury Metal Brand Lockup */}
             <View style={styles.cardHeaderRow}>
-              {/* Gold EMV Chip & NFC */}
               <View style={styles.chipNfcRow}>
+                {/* Precision Brushed-Gold EMV Contact Chip */}
                 <View style={styles.emvChip}>
-                  <View style={styles.emvChipCore}>
-                    <View style={styles.emvLineH} />
-                    <View style={styles.emvLineV} />
+                  <View style={styles.emvChipShine} />
+                  <View style={styles.emvChipGrid}>
+                    <View style={styles.emvPadLeftTop} />
+                    <View style={styles.emvPadLeftBottom} />
+                    <View style={styles.emvPadRightTop} />
+                    <View style={styles.emvPadRightBottom} />
+                    <View style={styles.emvCenterBridge} />
                   </View>
                 </View>
-                <Text style={styles.nfcIcon}>📡</Text>
+
+                {/* Vector Contactless Tap-to-Pay NFC Symbol */}
+                <View style={styles.nfcWaveBox}>
+                  <View style={styles.nfcArc1} />
+                  <View style={styles.nfcArc2} />
+                  <View style={styles.nfcArc3} />
+                </View>
               </View>
 
-              {/* Ashirwad Commercial Pay Brand Pill with Red Dot */}
-              <View style={styles.brandPill}>
-                <View style={styles.brandRedDot} />
-                <Text style={styles.brandPillText}>ASHIRWAD COMMERCIAL PAY</Text>
+              {/* Ashirwad Commercial Pay Corporate Metal Wordmark */}
+              <View style={styles.brandWordmarkCol}>
+                <View style={styles.brandPill}>
+                  <View style={styles.brandGoldDot} />
+                  <Text style={styles.brandPillText}>ASHIRWAD COMMERCIAL PAY</Text>
+                </View>
+                <Text style={styles.cardEditionText}>TITANIUM METAL • B2B DEBIT</Text>
               </View>
             </View>
 
-            {/* Available Wallet Balance */}
-            <View style={styles.balanceSection}>
-              <Text style={styles.balanceLabel}>AVAILABLE WALLET BALANCE</Text>
-              {loading && !wallet ? (
-                <ActivityIndicator size="large" color="#ffffff" style={{ marginVertical: 12 }} />
-              ) : (
-                <Text style={styles.balanceAmountText}>{fmt(wallet?.balance)}</Text>
-              )}
+            {/* Primary Balance Display + Active Auto-Pay Badge */}
+            <View style={styles.balanceRowHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.balanceLabel}>AVAILABLE WALLET BALANCE</Text>
+                {loading && !wallet ? (
+                  <ActivityIndicator size="large" color="#f3d98b" style={{ marginVertical: 10, alignSelf: 'flex-start' }} />
+                ) : (
+                  <Text style={styles.balanceAmountText} numberOfLines={1} adjustsFontSizeToFit>
+                    {fmt(wallet?.balance)}
+                  </Text>
+                )}
+              </View>
 
-              {/* Full-width Frosted Glass "+ Add Money to Wallet" Button */}
-              <TouchableOpacity
-                style={styles.addMoneyGlassBtn}
-                onPress={() => {
-                  setShowTopupModal(true);
-                  setTopupError('');
-                }}
-                activeOpacity={0.85}
-              >
+              <View style={styles.cardStatusPill}>
+                <View style={styles.activeGreenDot} />
+                <Text style={styles.cardStatusPillText}>ACTIVE</Text>
+              </View>
+            </View>
+
+            {/* Embossed Virtual Account Number & Cardholder Identity Strip */}
+            <View style={styles.embossedDetailsBlock}>
+              <Text style={styles.embossedCardNumber}>
+                {`4592   ••••   ••••   ${(() => {
+                  const digits = String(user?.phone || user?.id || '').replace(/\D/g, '');
+                  if (digits.length >= 4) return digits.slice(-4);
+                  return user?.id ? user.id.slice(-4).toUpperCase() : '0000';
+                })()}`}
+              </Text>
+
+              <View style={styles.cardholderRow}>
+                <View style={{ flex: 1, marginRight: 10 }}>
+                  <Text style={styles.cardMetaLabel}>COMMERCIAL CARDHOLDER</Text>
+                  <Text style={styles.cardholderName} numberOfLines={1}>
+                    {(cleanCustomerName(user?.full_name) || 'COMMERCIAL PARTNER').toUpperCase()}
+                  </Text>
+                </View>
+
+                {/* Overlapping Metallic Network Emblem */}
+                <View style={styles.cardNetworkRight}>
+                  <View style={styles.networkCircles}>
+                    <View style={styles.networkCircleGold} />
+                    <View style={styles.networkCircleCrimson} />
+                  </View>
+                  <Text style={styles.networkWordmark}>A-PAY</Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Sleek Brushed Champagne-Gold Quick Load Button */}
+            <TouchableOpacity
+              style={styles.addMoneyGlassBtn}
+              onPress={() => {
+                setShowTopupModal(true);
+                setTopupError('');
+              }}
+              activeOpacity={0.85}
+            >
+              <View style={styles.addMoneyBtnGlint} />
+              <View style={styles.addMoneyPlusBadge}>
                 <Text style={styles.addMoneyPlusIcon}>+</Text>
-                <Text style={styles.addMoneyBtnLabel}>Add Money to Wallet</Text>
-              </TouchableOpacity>
-            </View>
+              </View>
+              <Text style={styles.addMoneyBtnLabel}>Add Money to Wallet</Text>
+            </TouchableOpacity>
 
-            {/* Card Footer Stacked Details matching reference image */}
-            <View style={styles.cardFooterStacked}>
+            {/* Precision Metal Card Footer */}
+            <View style={styles.cardFooterRow}>
               <View style={styles.verifiedRow}>
                 <View style={styles.activeGreenDot} />
                 <Text style={styles.verifiedText}>Verified Commercial Partner</Text>
               </View>
               <View style={styles.autoDeductRow}>
                 <Text style={styles.lightningIcon}>⚡</Text>
-                <Text style={styles.autoDeductText}>Instant 1-Click Auto-Deduction</Text>
+                <Text style={styles.autoDeductText}>1-Click Auto-Deduct</Text>
               </View>
             </View>
           </View>
@@ -781,10 +864,14 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               const details = getTxTypeDetails(tx);
               const isCredit = tx.type === 'credit';
               const isLast = idx === filteredTransactions.length - 1;
+              const statusText = (tx.status || 'completed').toLowerCase();
+              const paymentRef = tx.payment_reference || (tx.reference_id && tx.reference_id !== tx.order_id ? tx.reference_id : '');
 
               return (
-                <View
+                <TouchableOpacity
                   key={tx.id || String(idx)}
+                  activeOpacity={0.75}
+                  onPress={() => setSelectedTx(tx)}
                   style={[
                     styles.txItemRow,
                     !isLast && { borderBottomColor: isDark ? '#1e293b' : '#f8fafc', borderBottomWidth: 1 },
@@ -826,6 +913,25 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                           {tx.type}
                         </Text>
                       </View>
+                      {statusText !== 'completed' && (
+                        <View
+                          style={[
+                            styles.txTypeBadge,
+                            {
+                              backgroundColor: statusText === 'pending' ? '#fef3c7' : '#fee2e2',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.txTypeBadgeText,
+                              { color: statusText === 'pending' ? '#92400e' : '#991b1b' },
+                            ]}
+                          >
+                            {statusText}
+                          </Text>
+                        </View>
+                      )}
                     </View>
 
                     {/* Reason / Description */}
@@ -835,29 +941,41 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                       </Text>
                     )}
 
-                    {/* Order Reference Badge if linked */}
-                    {!!tx.order_id && (
+                    {/* Order / Payment References if linked */}
+                    {(!!tx.order_id || !!paymentRef) && (
                       <View style={styles.orderRefRow}>
-                        <View style={styles.orderRefBadge}>
-                          <Text style={styles.orderRefText}>
-                            Order: #{tx.order_id.slice(0, 8).toUpperCase()}
-                          </Text>
-                        </View>
+                        {!!tx.order_id && (
+                          <View style={styles.orderRefBadge}>
+                            <Text style={styles.orderRefText}>
+                              Order: #{tx.order_id.slice(0, 8).toUpperCase()}
+                            </Text>
+                          </View>
+                        )}
+                        {!!paymentRef && (
+                          <View style={styles.paymentRefBadge}>
+                            <Text style={styles.paymentRefText} numberOfLines={1}>
+                              Ref: {paymentRef.length > 16 ? `${paymentRef.slice(0, 14)}…` : paymentRef}
+                            </Text>
+                          </View>
+                        )}
                       </View>
                     )}
 
-                    {/* Date and Time */}
-                    <Text style={[styles.txTimestamp, { color: theme.textMuted }]}>
-                      {tx.created_at
-                        ? new Date(tx.created_at).toLocaleString('en-IN', {
-                            day: '2-digit',
-                            month: 'short',
-                            year: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : 'Recent'}
-                    </Text>
+                    {/* Date and Time + Details cue */}
+                    <View style={styles.txFooterMetaRow}>
+                      <Text style={[styles.txTimestamp, { color: theme.textMuted }]}>
+                        {tx.created_at
+                          ? new Date(tx.created_at).toLocaleString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : 'Recent'}
+                      </Text>
+                      <Text style={styles.txDetailsCue}>Details ›</Text>
+                    </View>
                   </View>
 
                   {/* Amount and Closing Balance */}
@@ -876,7 +994,7 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                       </Text>
                     )}
                   </View>
-                </View>
+                </TouchableOpacity>
               );
             })
           )}
@@ -1102,9 +1220,15 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               ) : (
                 statementTransactions.map((tx, idx) => {
                   const isCredit = tx.type === 'credit';
+                  const payRef = tx.payment_reference || (tx.reference_id && tx.reference_id !== tx.order_id ? tx.reference_id : '');
                   return (
-                    <View
+                    <TouchableOpacity
                       key={tx.id || String(idx)}
+                      activeOpacity={0.75}
+                      onPress={() => {
+                        setShowStatementModal(false);
+                        setSelectedTx(tx);
+                      }}
                       style={[
                         styles.statementItemRow,
                         { borderBottomColor: isDark ? '#334155' : '#f1f5f9' },
@@ -1112,7 +1236,7 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                     >
                       <View style={{ flex: 1, marginRight: 10 }}>
                         <Text style={[styles.statementItemTitle, { color: theme.textPrimary }]}>
-                          {tx.reason || tx.description || 'Commercial Adjustment'}
+                          {tx.reason || tx.description || getTxTypeDetails(tx).label}
                         </Text>
                         <Text style={[styles.statementItemDate, { color: theme.textMuted }]}>
                           {tx.created_at ? new Date(tx.created_at).toLocaleString('en-IN') : 'Recent'}
@@ -1120,6 +1244,11 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                         {!!tx.order_id && (
                           <Text style={styles.statementOrderTag}>
                             Order: #{tx.order_id.slice(0, 8).toUpperCase()}
+                          </Text>
+                        )}
+                        {!!payRef && (
+                          <Text style={styles.statementOrderTag}>
+                            Ref: {payRef}
                           </Text>
                         )}
                       </View>
@@ -1132,11 +1261,13 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                         >
                           {isCredit ? '+' : '-'}{fmt(tx.amount)}
                         </Text>
-                        <Text style={[styles.statementItemBal, { color: theme.textMuted }]}>
-                          Bal: {fmt(tx.closing_balance)}
-                        </Text>
+                        {tx.closing_balance !== undefined && tx.closing_balance !== null && (
+                          <Text style={[styles.statementItemBal, { color: theme.textMuted }]}>
+                            Bal: {fmt(tx.closing_balance)}
+                          </Text>
+                        )}
                       </View>
-                    </View>
+                    </TouchableOpacity>
                   );
                 })
               )}
@@ -1154,6 +1285,209 @@ export const WalletScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             </View>
           </View>
         </SafeAreaView>
+      </Modal>
+
+      {/* ── Transaction Details Inspector Modal ── */}
+      <Modal
+        visible={!!selectedTx}
+        transparent
+        statusBarTranslucent
+        animationType="slide"
+        onRequestClose={() => setSelectedTx(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          {selectedTx && (() => {
+            const details = getTxTypeDetails(selectedTx);
+            const isCredit = selectedTx.type === 'credit';
+            const statusStr = (selectedTx.status || 'completed').toLowerCase();
+            const statusBg = statusStr === 'pending' ? '#fef3c7' : statusStr === 'failed' || statusStr === 'reversed' ? '#fee2e2' : '#d1fae5';
+            const statusFg = statusStr === 'pending' ? '#92400e' : statusStr === 'failed' || statusStr === 'reversed' ? '#991b1b' : '#065f46';
+            const hasClosing = selectedTx.closing_balance !== undefined && selectedTx.closing_balance !== null;
+            const openingBalance = hasClosing
+              ? (isCredit
+                  ? Number(selectedTx.closing_balance) - Number(selectedTx.amount || 0)
+                  : Number(selectedTx.closing_balance) + Number(selectedTx.amount || 0))
+              : null;
+            const payRef = selectedTx.payment_reference || (selectedTx.reference_id && selectedTx.reference_id !== selectedTx.order_id ? selectedTx.reference_id : '');
+            const fullDateStr = selectedTx.created_at
+              ? new Date(selectedTx.created_at).toLocaleString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })
+              : 'Recent';
+
+            return (
+              <View style={[styles.txDetailModalCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                {/* Header */}
+                <View style={styles.modalHeaderRow}>
+                  <View style={styles.modalHeaderInfo}>
+                    <View
+                      style={[
+                        styles.txDetailIconCircle,
+                        {
+                          backgroundColor: isCredit ? (isDark ? '#064e3b' : '#ecfdf5') : (isDark ? '#7f1d1d' : '#fef2f2'),
+                          borderColor: isCredit ? (isDark ? '#047857' : '#a7f3d0') : (isDark ? '#991b1b' : '#fecaca'),
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 20 }}>{details.icon}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.modalTitle, { color: theme.textPrimary }]} numberOfLines={1}>
+                        {details.label}
+                      </Text>
+                      <Text style={[styles.modalSub, { color: theme.textMuted }]}>
+                        Commercial Ledger Entry Details
+                      </Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.modalCloseBtn, { backgroundColor: isDark ? '#334155' : '#f1f5f9' }]}
+                    onPress={() => setSelectedTx(null)}
+                  >
+                    <Text style={[styles.modalCloseBtnText, { color: theme.textSecondary }]}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Hero Amount Box */}
+                <View
+                  style={[
+                    styles.txDetailHeroBox,
+                    {
+                      backgroundColor: isCredit ? (isDark ? '#052e16' : '#f0fdf4') : (isDark ? '#450a0a' : '#fef2f2'),
+                      borderColor: isCredit ? (isDark ? '#166534' : '#bbf7d0') : (isDark ? '#991b1b' : '#fecaca'),
+                    },
+                  ]}
+                >
+                  <Text style={[styles.txDetailAmount, { color: isCredit ? '#059669' : '#dc2626' }]}>
+                    {isCredit ? '+' : '-'}{fmt(selectedTx.amount)}
+                  </Text>
+                  <View style={styles.txDetailBadgeRow}>
+                    <View style={[styles.txDetailPill, { backgroundColor: isCredit ? '#d1fae5' : '#fee2e2' }]}>
+                      <Text style={[styles.txDetailPillText, { color: isCredit ? '#065f46' : '#991b1b' }]}>
+                        {selectedTx.type.toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={[styles.txDetailPill, { backgroundColor: statusBg }]}>
+                      <Text style={[styles.txDetailPillText, { color: statusFg }]}>
+                        {statusStr.toUpperCase()}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={[styles.txDetailDate, { color: theme.textMuted }]}>{fullDateStr}</Text>
+                </View>
+
+                {/* Balance Strip (Opening -> Closing) */}
+                {hasClosing && openingBalance !== null && (
+                  <View
+                    style={[
+                      styles.txBalanceFlowBox,
+                      { backgroundColor: isDark ? '#0f172a' : '#f8fafc', borderColor: theme.border },
+                    ]}
+                  >
+                    <View style={styles.txBalanceFlowCol}>
+                      <Text style={[styles.txBalanceFlowLabel, { color: theme.textMuted }]}>Opening Balance</Text>
+                      <Text style={[styles.txBalanceFlowVal, { color: theme.textPrimary }]}>{fmt(openingBalance)}</Text>
+                    </View>
+                    <Text style={[styles.txBalanceFlowArrow, { color: theme.textMuted }]}>→</Text>
+                    <View style={[styles.txBalanceFlowCol, { alignItems: 'flex-end' }]}>
+                      <Text style={[styles.txBalanceFlowLabel, { color: theme.textMuted }]}>Closing Balance</Text>
+                      <Text style={[styles.txBalanceFlowVal, { color: '#059669' }]}>
+                        {fmt(selectedTx.closing_balance)}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+
+                {/* Structured Metadata Rows */}
+                <ScrollView style={styles.txDetailScroll} showsVerticalScrollIndicator={false}>
+                  <View style={[styles.txDetailRow, { borderBottomColor: theme.border }]}>
+                    <Text style={[styles.txDetailKey, { color: theme.textMuted }]}>Reason / Narration</Text>
+                    <Text style={[styles.txDetailVal, { color: theme.textPrimary }]} selectable>
+                      {selectedTx.reason || selectedTx.description || details.label}
+                    </Text>
+                  </View>
+
+                  <View style={[styles.txDetailRow, { borderBottomColor: theme.border }]}>
+                    <Text style={[styles.txDetailKey, { color: theme.textMuted }]}>Transaction ID</Text>
+                    <Text style={[styles.txDetailValMono, { color: theme.textPrimary }]} selectable>
+                      {selectedTx.id || 'N/A'}
+                    </Text>
+                  </View>
+
+                  <View style={[styles.txDetailRow, { borderBottomColor: theme.border }]}>
+                    <Text style={[styles.txDetailKey, { color: theme.textMuted }]}>Category Type</Text>
+                    <Text style={[styles.txDetailVal, { color: theme.textPrimary }]}>
+                      {details.label} ({selectedTx.transaction_type || selectedTx.type})
+                    </Text>
+                  </View>
+
+                  {!!payRef && (
+                    <View style={[styles.txDetailRow, { borderBottomColor: theme.border }]}>
+                      <Text style={[styles.txDetailKey, { color: theme.textMuted }]}>Payment / Gateway Ref</Text>
+                      <Text style={[styles.txDetailValMono, { color: '#004b93' }]} selectable>
+                        {payRef}
+                      </Text>
+                    </View>
+                  )}
+
+                  {!!selectedTx.initiated_by && (
+                    <View style={[styles.txDetailRow, { borderBottomColor: theme.border }]}>
+                      <Text style={[styles.txDetailKey, { color: theme.textMuted }]}>Initiated By</Text>
+                      <Text style={[styles.txDetailVal, { color: theme.textPrimary }]}>
+                        {selectedTx.initiated_by}
+                      </Text>
+                    </View>
+                  )}
+
+                  {!!selectedTx.order_id && (
+                    <View style={[styles.txDetailRow, { borderBottomColor: theme.border }]}>
+                      <Text style={[styles.txDetailKey, { color: theme.textMuted }]}>Linked Order</Text>
+                      <View style={styles.txDetailOrderRow}>
+                        <Text style={[styles.txDetailValMono, { color: theme.textPrimary, flex: 1 }]} selectable>
+                          #{selectedTx.order_id.slice(0, 8).toUpperCase()} ({selectedTx.order_id})
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.txViewOrderBtn}
+                          activeOpacity={0.85}
+                          onPress={() => {
+                            const orderId = selectedTx.order_id;
+                            setSelectedTx(null);
+                            navigation?.navigate?.('TrackOrder', { orderId });
+                          }}
+                        >
+                          <Text style={styles.txViewOrderBtnText}>View Order ➔</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
+                </ScrollView>
+
+                {/* Modal Action Buttons */}
+                <View style={styles.txDetailFooterRow}>
+                  <TouchableOpacity
+                    style={styles.txShareReceiptBtn}
+                    activeOpacity={0.85}
+                    onPress={() => handleShareTransactionReceipt(selectedTx)}
+                  >
+                    <Text style={styles.txShareReceiptBtnText}>📤 Share Receipt</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.txCloseReceiptBtn, { backgroundColor: isDark ? '#334155' : '#f1f5f9' }]}
+                    activeOpacity={0.85}
+                    onPress={() => setSelectedTx(null)}
+                  >
+                    <Text style={[styles.txCloseReceiptBtnText, { color: theme.textPrimary }]}>Close</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })()}
+        </View>
       </Modal>
 
       {/* ── Official Razorpay Modal ── */}
@@ -1179,61 +1513,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     paddingBottom: 160,
-  },
-
-  // Top Header Navigation Bar
-  topHeaderBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-    gap: 6,
-  },
-  headerPillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  headerPillArrow: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  headerPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  headerPillActive: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    shadowColor: '#2563eb',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  headerPillActiveIcon: {
-    fontSize: 13,
-  },
-  headerPillActiveText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  headerPillDocIcon: {
-    fontSize: 13,
   },
 
   // Success and Error Banners
@@ -1306,163 +1585,415 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  // Executive Metal Balance Card
+  // Premium Obsidian Titanium Metal Debit Card
   metalCardWrapper: {
-    marginBottom: 16,
-    shadowColor: '#061c47',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.32,
-    shadowRadius: 20,
-    elevation: 8,
+    marginTop: 2,
+    marginBottom: 18,
+    shadowColor: '#040711',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.42,
+    shadowRadius: 24,
+    elevation: 12,
   },
   metalCard: {
-    backgroundColor: '#062057',
-    borderRadius: 24,
-    padding: 22,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: '#0b101b',
+    borderRadius: 22,
+    padding: 20,
+    borderWidth: 1.2,
+    borderColor: 'rgba(229, 193, 108, 0.36)',
     overflow: 'hidden',
     position: 'relative',
   },
+  metalTopGlare: {
+    position: 'absolute',
+    top: 0,
+    left: 22,
+    right: 22,
+    height: 1.2,
+    backgroundColor: 'rgba(255, 241, 200, 0.52)',
+  },
+  metalInnerBevel: {
+    position: 'absolute',
+    top: 1,
+    left: 1,
+    right: 1,
+    bottom: 1,
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  metalDiagonalSheen: {
+    position: 'absolute',
+    top: -90,
+    left: -20,
+    width: 170,
+    height: 440,
+    backgroundColor: 'rgba(255, 255, 255, 0.032)',
+    transform: [{ rotate: '24deg' }],
+  },
+  metalDiagonalSheenSecondary: {
+    position: 'absolute',
+    top: -60,
+    right: 40,
+    width: 72,
+    height: 420,
+    backgroundColor: 'rgba(229, 193, 108, 0.028)',
+    transform: [{ rotate: '24deg' }],
+  },
   ambientGlowTopRight: {
     position: 'absolute',
-    top: -50,
-    right: -40,
+    top: -70,
+    right: -60,
     width: 220,
     height: 220,
     borderRadius: 110,
-    backgroundColor: 'rgba(0,140,240,0.25)',
+    backgroundColor: 'rgba(212, 175, 55, 0.11)',
   },
   ambientGlowBottomLeft: {
     position: 'absolute',
-    bottom: -50,
-    left: -40,
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    backgroundColor: 'rgba(220,38,38,0.18)',
+    bottom: -75,
+    left: -60,
+    width: 210,
+    height: 210,
+    borderRadius: 105,
+    backgroundColor: 'rgba(37, 99, 235, 0.14)',
+  },
+  metalArcRingOuter: {
+    position: 'absolute',
+    bottom: -95,
+    right: -55,
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    borderWidth: 1,
+    borderColor: 'rgba(229, 193, 108, 0.12)',
+  },
+  metalArcRingInner: {
+    position: 'absolute',
+    bottom: -70,
+    right: -30,
+    width: 160,
+    height: 160,
+    borderRadius: 80,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.07)',
   },
   cardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
+    alignItems: 'flex-start',
+    marginBottom: 18,
   },
   chipNfcRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   emvChip: {
-    width: 38,
-    height: 28,
-    backgroundColor: '#f59e0b',
-    borderRadius: 5,
+    width: 42,
+    height: 30,
+    backgroundColor: '#e2bd64',
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#b45309',
+    borderColor: '#a1771f',
+    overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
+    position: 'relative',
   },
-  emvChipCore: {
-    width: 26,
-    height: 18,
-    borderWidth: 0.75,
-    borderColor: '#78350f',
+  emvChipShine: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '48%',
+    backgroundColor: 'rgba(255, 248, 220, 0.34)',
+  },
+  emvChipGrid: {
+    width: 34,
+    height: 22,
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  emvLineH: {
+  emvPadLeftTop: {
     position: 'absolute',
-    width: '100%',
-    height: 0.75,
-    backgroundColor: '#78350f',
+    top: 0,
+    left: 0,
+    width: 11,
+    height: 10,
+    borderWidth: 0.75,
+    borderColor: 'rgba(113, 63, 18, 0.65)',
+    borderTopLeftRadius: 3,
   },
-  emvLineV: {
+  emvPadLeftBottom: {
     position: 'absolute',
-    height: '100%',
-    width: 0.75,
-    backgroundColor: '#78350f',
+    bottom: 0,
+    left: 0,
+    width: 11,
+    height: 10,
+    borderWidth: 0.75,
+    borderColor: 'rgba(113, 63, 18, 0.65)',
+    borderBottomLeftRadius: 3,
   },
-  nfcIcon: {
-    fontSize: 16,
-    opacity: 0.85,
-    color: '#ffffff',
+  emvPadRightTop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 11,
+    height: 10,
+    borderWidth: 0.75,
+    borderColor: 'rgba(113, 63, 18, 0.65)',
+    borderTopRightRadius: 3,
+  },
+  emvPadRightBottom: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 11,
+    height: 10,
+    borderWidth: 0.75,
+    borderColor: 'rgba(113, 63, 18, 0.65)',
+    borderBottomRightRadius: 3,
+  },
+  emvCenterBridge: {
+    width: 12,
+    height: 14,
+    borderRadius: 3,
+    borderWidth: 0.8,
+    borderColor: 'rgba(113, 63, 18, 0.7)',
+    backgroundColor: 'rgba(217, 179, 86, 0.45)',
+  },
+  nfcWaveBox: {
+    width: 22,
+    height: 22,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    position: 'relative',
+  },
+  nfcArc1: {
+    position: 'absolute',
+    left: 2,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderRightWidth: 1.6,
+    borderTopWidth: 1.6,
+    borderColor: 'rgba(226, 232, 240, 0.65)',
+    transform: [{ rotate: '45deg' }],
+  },
+  nfcArc2: {
+    position: 'absolute',
+    left: 1,
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    borderRightWidth: 1.6,
+    borderTopWidth: 1.6,
+    borderColor: 'rgba(226, 232, 240, 0.78)',
+    transform: [{ rotate: '45deg' }],
+  },
+  nfcArc3: {
+    position: 'absolute',
+    left: 0,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderRightWidth: 1.6,
+    borderTopWidth: 1.6,
+    borderColor: 'rgba(226, 232, 240, 0.92)',
+    transform: [{ rotate: '45deg' }],
+  },
+  brandWordmarkCol: {
+    alignItems: 'flex-end',
   },
   brandPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.26)',
+    borderColor: 'rgba(229, 193, 108, 0.30)',
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4.5,
     borderRadius: 20,
   },
-  brandRedDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: '#ef4444',
+  brandGoldDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#eab308',
   },
   brandPillText: {
-    fontSize: 9.5,
+    fontSize: 9,
     fontWeight: '800',
-    color: '#ffffff',
-    letterSpacing: 0.6,
+    color: '#f5e1a4',
+    letterSpacing: 0.9,
   },
-  balanceSection: {
-    marginBottom: 16,
+  cardEditionText: {
+    fontSize: 7.5,
+    fontWeight: '700',
+    color: '#94a3b8',
+    letterSpacing: 1.2,
+    marginTop: 4,
+    paddingRight: 2,
+  },
+  balanceRowHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 14,
   },
   balanceLabel: {
-    fontSize: 11,
+    fontSize: 9.5,
     fontWeight: '800',
-    color: 'rgba(255,255,255,0.75)',
-    letterSpacing: 0.8,
-    marginBottom: 4,
+    color: '#94a3b8',
+    letterSpacing: 1.3,
+    marginBottom: 3,
   },
   balanceAmountText: {
-    fontSize: 36,
+    fontSize: 33,
     fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: -0.5,
-    lineHeight: 42,
+    color: '#f8fafc',
+    letterSpacing: -0.6,
+    lineHeight: 39,
+    fontVariant: ['tabular-nums'],
+  },
+  cardStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(52, 211, 153, 0.32)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 14,
+    marginTop: 4,
+  },
+  cardStatusPillText: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    color: '#6ee7b7',
+    letterSpacing: 0.9,
+  },
+  embossedDetailsBlock: {
+    marginBottom: 14,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  embossedCardNumber: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#cbd5e1',
+    letterSpacing: 1.6,
+    marginBottom: 10,
+    fontVariant: ['tabular-nums'],
+  },
+  cardholderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+  },
+  cardMetaLabel: {
+    fontSize: 7.5,
+    fontWeight: '700',
+    color: '#64748b',
+    letterSpacing: 1.1,
+    marginBottom: 2,
+  },
+  cardholderName: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#f1f5f9',
+    letterSpacing: 0.9,
+  },
+  cardNetworkRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  networkCircles: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  networkCircleGold: {
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: 'rgba(234, 179, 8, 0.85)',
+  },
+  networkCircleCrimson: {
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: 'rgba(220, 38, 38, 0.78)',
+    marginLeft: -7,
+  },
+  networkWordmark: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    color: '#e2e8f0',
+    letterSpacing: 1,
   },
   addMoneyGlassBtn: {
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    gap: 8,
+    backgroundColor: 'rgba(229, 193, 108, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.32)',
-    paddingVertical: 12,
-    borderRadius: 16,
-    marginTop: 16,
+    borderColor: 'rgba(229, 193, 108, 0.48)',
+    paddingVertical: 11.5,
+    borderRadius: 14,
+    position: 'relative',
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
+    shadowOpacity: 0.25,
     shadowRadius: 8,
     elevation: 3,
   },
+  addMoneyBtnGlint: {
+    position: 'absolute',
+    top: 0,
+    left: 16,
+    right: 16,
+    height: 1,
+    backgroundColor: 'rgba(254, 243, 199, 0.48)',
+  },
+  addMoneyPlusBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#e5c16c',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   addMoneyPlusIcon: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '900',
-    color: '#ffffff',
+    color: '#0b101b',
+    lineHeight: 16,
   },
   addMoneyBtnLabel: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#ffffff',
-    letterSpacing: 0.2,
+    color: '#fef3c7',
+    letterSpacing: 0.3,
   },
-  cardFooterStacked: {
+  cardFooterRow: {
+    marginTop: 14,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.14)',
-    paddingTop: 14,
-    gap: 6,
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+    paddingTop: 11,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   verifiedRow: {
     flexDirection: 'row',
@@ -1470,28 +2001,28 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   activeGreenDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.25,
     backgroundColor: '#10b981',
   },
   verifiedText: {
-    fontSize: 11.5,
+    fontSize: 10.5,
     fontWeight: '700',
-    color: '#f8fafc',
+    color: '#cbd5e1',
   },
   autoDeductRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   lightningIcon: {
-    fontSize: 12,
+    fontSize: 11,
   },
   autoDeductText: {
-    fontSize: 11.5,
+    fontSize: 10.5,
     fontWeight: '700',
-    color: '#6ee7b7',
+    color: '#f3d98b',
   },
 
   // Key Metrics Grid
@@ -1752,22 +2283,45 @@ const styles = StyleSheet.create({
   },
   orderRefRow: {
     flexDirection: 'row',
-    marginTop: 3,
+    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 4,
   },
   orderRefBadge: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#eff6ff',
     paddingHorizontal: 6,
-    paddingVertical: 1.5,
+    paddingVertical: 2,
     borderRadius: 4,
   },
   orderRefText: {
     fontSize: 9.5,
     fontWeight: '700',
-    color: '#334155',
+    color: '#1d4ed8',
+  },
+  paymentRefBadge: {
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  paymentRefText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  txFooterMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
   },
   txTimestamp: {
     fontSize: 10,
-    marginTop: 2,
+  },
+  txDetailsCue: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#2563eb',
   },
   txAmountCol: {
     alignItems: 'flex-end',
@@ -2083,6 +2637,157 @@ const styles = StyleSheet.create({
   },
   shareStatementBtnText: {
     color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  txDetailModalCard: {
+    width: '100%',
+    maxWidth: 460,
+    borderRadius: 20,
+    padding: 18,
+    borderWidth: 1,
+    maxHeight: '86%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.25,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  txDetailIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  txDetailHeroBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    marginTop: 12,
+    marginBottom: 10,
+  },
+  txDetailAmount: {
+    fontSize: 28,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  txDetailBadgeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 6,
+  },
+  txDetailPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 20,
+  },
+  txDetailPillText: {
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  txDetailDate: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 8,
+  },
+  txBalanceFlowBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  txBalanceFlowCol: {
+    flex: 1,
+  },
+  txBalanceFlowLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  txBalanceFlowVal: {
+    fontSize: 14,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  txBalanceFlowArrow: {
+    fontSize: 16,
+    fontWeight: '800',
+    paddingHorizontal: 10,
+  },
+  txDetailScroll: {
+    maxHeight: 240,
+    marginBottom: 14,
+  },
+  txDetailRow: {
+    paddingVertical: 9,
+    borderBottomWidth: 1,
+  },
+  txDetailKey: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 3,
+  },
+  txDetailVal: {
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  txDetailValMono: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
+  txDetailOrderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  txViewOrderBtn: {
+    backgroundColor: '#004b93',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  txViewOrderBtnText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  txDetailFooterRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  txShareReceiptBtn: {
+    flex: 2,
+    backgroundColor: '#004b93',
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  txShareReceiptBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  txCloseReceiptBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  txCloseReceiptBtnText: {
     fontSize: 13,
     fontWeight: '800',
   },

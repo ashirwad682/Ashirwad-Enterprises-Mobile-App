@@ -12,29 +12,26 @@ import {
   Linking,
   Animated,
   Share,
-  Dimensions,
   Easing,
-  Platform,
   Keyboard,
+  BackHandler,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
-import { formatCurrency, formatDate } from '@ashirwad/utils';
+import { formatCurrency } from '@ashirwad/utils';
 import { ordersApi, supabase } from '@ashirwad/api';
 import { useAuth } from '@ashirwad/auth';
 import {
   deliveryRescheduleService,
   DeliveryScheduleResult,
-  DeliveryRevision,
 } from '../services/DeliveryRescheduleService';
+import { useResponsiveLayout } from '../utils/responsive';
+import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
+import { AshirwadGlobalHeader } from '../components/AshirwadGlobalHeader';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-
-// Color Tokens & Gradients
 const PRIMARY_ORANGE = '#FF671F';
 const EMERALD_GREEN = '#10B981';
 const DEEP_NAVY = '#004B93';
 const SLATE_DARK = '#0B1120';
-const CARD_DARK = '#131D31';
 
 interface DeliveryLogItem {
   id: string;
@@ -76,6 +73,7 @@ interface OrderItemEntry {
 
 interface MilestoneStage {
   key: string;
+  shortLabel: string;
   label: string;
   desc: string;
   icon: string;
@@ -88,18 +86,28 @@ interface MilestoneStage {
   statusBadgeText: string;
 }
 
-export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
+export const TrackOrderScreen: React.FC<{
+  route: any;
+  navigation: any;
+  onOpenSidebar?: () => void;
+  onOpenNotifications?: () => void;
+  unreadNotificationsCount?: number;
+  companyName?: string;
+}> = ({
   route,
   navigation,
+  onOpenSidebar,
+  onOpenNotifications,
+  unreadNotificationsCount = 0,
+  companyName = 'ASHIRWAD ENTERPRISES',
 }) => {
-  const { theme, isDark } = useTheme();
+  const { isDark } = useTheme();
   const { user } = useAuth();
+  const responsive = useResponsiveLayout();
   const initialOrderId = route.params?.orderId || '';
 
-  // Order state
   const [currentOrderId, setCurrentOrderId] = useState<string>(initialOrderId);
 
-  // Sync currentOrderId whenever route params change
   useEffect(() => {
     if (route.params?.orderId && route.params.orderId !== currentOrderId) {
       setCurrentOrderId(route.params.orderId);
@@ -112,25 +120,33 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
   const [lastSyncTime, setLastSyncTime] = useState<Date>(new Date());
   const [copiedToast, setCopiedToast] = useState(false);
 
-  // Search state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [showSearchBox, setShowSearchBox] = useState(false);
 
-  // User's recent orders for quick switching
-  const [recentOrders, setRecentOrders] = useState<any[]>([]);
-  const [loadingRecent, setLoadingRecent] = useState(false);
+  useEffect(() => {
+    const onBackPress = () => {
+      if (showSearchBox) {
+        setShowSearchBox(false);
+        return true;
+      }
+      return false;
+    };
+    const unregister = navigation?.registerBackHandler?.(onBackPress);
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => {
+      unregister?.();
+      sub.remove();
+    };
+  }, [navigation, showSearchBox]);
 
-  // Accordion sections
+  const [recentOrders, setRecentOrders] = useState<any[]>([]);
   const [itemsExpanded, setItemsExpanded] = useState(true);
   const [receiptExpanded, setReceiptExpanded] = useState(false);
-
-  // User-Only Automatic Rescheduling Engine states
   const [liveTick, setLiveTick] = useState(0);
   const [rescheduleExpanded, setRescheduleExpanded] = useState(true);
 
-  // Continuous automatic deadline evaluation timer (checks every 25 seconds)
   useEffect(() => {
     const timer = setInterval(() => {
       setLiveTick((t) => t + 1);
@@ -139,33 +155,20 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
   }, []);
 
   // ================= ANIMATIONS =================
-  // 1. Double Breathing Halo around active node
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const pulseOpacity = useRef(new Animated.Value(0.7)).current;
-
-  // 2. Animated Courier / Vehicle bobbing up and down
   const bobAnim = useRef(new Animated.Value(0)).current;
-
-  // 3. Shimmer / Glowing pulse on active card border
-  const glowAnim = useRef(new Animated.Value(0.4)).current;
-
-  // 4. Smooth animated journey progress bar (0 to 1)
   const journeyProgressAnim = useRef(new Animated.Value(0)).current;
-
-  // 5. Screen entrance slide & fade
   const screenFadeAnim = useRef(new Animated.Value(0)).current;
-  const screenSlideAnim = useRef(new Animated.Value(16)).current;
-
+  const screenSlideAnim = useRef(new Animated.Value(14)).current;
   const scrollRef = useRef<ScrollView>(null);
 
-  // Continuous looping animations
   useEffect(() => {
-    // Pulse animation for active milestone node
     const pulseLoop = Animated.loop(
       Animated.parallel([
         Animated.sequence([
           Animated.timing(pulseAnim, {
-            toValue: 1.45,
+            toValue: 1.38,
             duration: 1200,
             easing: Easing.out(Easing.ease),
             useNativeDriver: true,
@@ -184,7 +187,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
             useNativeDriver: true,
           }),
           Animated.timing(pulseOpacity, {
-            toValue: 0.7,
+            toValue: 0.72,
             duration: 1200,
             useNativeDriver: true,
           }),
@@ -192,11 +195,10 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       ])
     );
 
-    // Bouncing vehicle animation
     const bobLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(bobAnim, {
-          toValue: -5,
+          toValue: -4,
           duration: 700,
           easing: Easing.inOut(Easing.quad),
           useNativeDriver: true,
@@ -210,52 +212,32 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       ])
     );
 
-    // Glow loop for active stage border
-    const glowLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(glowAnim, {
-          toValue: 0.95,
-          duration: 1000,
-          useNativeDriver: false,
-        }),
-        Animated.timing(glowAnim, {
-          toValue: 0.35,
-          duration: 1000,
-          useNativeDriver: false,
-        }),
-      ])
-    );
-
     pulseLoop.start();
     bobLoop.start();
-    glowLoop.start();
 
     return () => {
       pulseLoop.stop();
       bobLoop.stop();
-      glowLoop.stop();
     };
-  }, [pulseAnim, pulseOpacity, bobAnim, glowAnim]);
+  }, [pulseAnim, pulseOpacity, bobAnim]);
 
-  // Entrance animation on mount
   useEffect(() => {
     Animated.parallel([
       Animated.timing(screenFadeAnim, {
         toValue: 1,
-        duration: 350,
+        duration: 320,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true,
       }),
       Animated.timing(screenSlideAnim, {
         toValue: 0,
-        duration: 350,
+        duration: 320,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true,
       }),
     ]).start();
   }, [screenFadeAnim, screenSlideAnim]);
 
-  // Helper to parse any date/time safely into UTC ms
   const toTimestampMs = useCallback((val?: string | number | Date | null): number | null => {
     if (!val) return null;
     if (typeof val === 'number') return isNaN(val) ? null : val;
@@ -272,7 +254,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     return isNaN(d.getTime()) ? null : d.getTime();
   }, []);
 
-  // Format Date and Time helper with full precision and timezone safety
   const formatDateTimeDetails = useCallback((val?: string | number | Date | null) => {
     if (!val) return { date: '', time: '', full: '' };
     try {
@@ -315,7 +296,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     }
   }, []);
 
-  // Format clean order reference code
   const formatOrderReference = useCallback((orderData: any) => {
     if (!orderData?.id) return 'ORDER';
     const isPickup = Boolean(orderData.pickup_order) || orderData.shipping_method === 'pickup_drive';
@@ -328,16 +308,13 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     return `${prefix}${orderData.id.slice(0, 8).toUpperCase()}`;
   }, []);
 
-  // Fetch recent orders for user
   const fetchRecentOrders = useCallback(async () => {
     if (!user?.id) {
       setRecentOrders([]);
-      setLoadingRecent(false);
       return;
     }
     try {
-      setLoadingRecent(true);
-      const { data, error } = await supabase
+      const { data } = await supabase
         .from('orders')
         .select('id, created_at, total_amount, status, delivery_status, shipping_method, shipping_fee, pickup_order')
         .eq('user_id', user.id)
@@ -358,88 +335,82 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       }
     } catch (err) {
       console.warn('Failed to load recent orders:', err);
-    } finally {
-      setLoadingRecent(false);
     }
   }, [user?.id, currentOrderId]);
 
-  // Main order loader from database
-  const loadOrderDetails = useCallback(
-    async (targetId: string): Promise<boolean> => {
-      if (!targetId) {
-        setLoading(false);
-        setRefreshing(false);
-        return false;
-      }
+  const loadOrderDetails = useCallback(async (targetId: string): Promise<boolean> => {
+    if (!targetId) {
+      setLoading(false);
+      setRefreshing(false);
+      return false;
+    }
 
-      setSearchError('');
-      try {
-        const data = await ordersApi.getProgress(targetId);
-        if (data && data.id) {
-          if (data.delivery_partner_id && !data.delivery_partner) {
-            try {
-              const { data: partnerRow } = await supabase
-                .from('delivery_partners')
-                .select('id, name, mobile_number, email, profile_photo_url, assigned_area, vehicle_number')
-                .eq('id', data.delivery_partner_id)
-                .maybeSingle();
-              if (partnerRow) data.delivery_partner = partnerRow;
-            } catch (_) {}
-          }
-          if (!data.delivery_address && data.user_id) {
-            try {
-              const { data: addrRow } = await supabase
-                .from('addresses')
-                .select('*')
-                .eq('user_id', data.user_id)
-                .order('is_default', { ascending: false })
-                .limit(1)
-                .maybeSingle();
-              if (addrRow) data.delivery_address = addrRow;
-            } catch (_) {}
-          }
-          if (!data.approved_at && data.user_id && data.id) {
-            try {
-              const shortId = data.id.slice(0, 8).toUpperCase();
-              const { data: notifData } = await supabase
-                .from('notifications')
-                .select('created_at, message')
-                .eq('user_id', data.user_id)
-                .ilike('message', `%${shortId}%`)
-                .ilike('message', '%approved%')
-                .order('created_at', { ascending: true })
-                .limit(1)
-                .maybeSingle();
-
-              if (notifData?.created_at) {
-                data.approved_at = notifData.created_at;
-              }
-            } catch (_) {}
-          }
-          setOrder(data);
-          setCurrentOrderId(data.id);
-          setLastSyncTime(new Date());
-          setRecentOrders((prev) => {
-            if (prev.some((o) => o.id === data.id)) return prev;
-            return [data, ...prev];
-          });
-          return true;
-        } else {
-          setSearchError(`No order found matching "${targetId}".`);
-          return false;
+    setSearchError('');
+    try {
+      const data = await ordersApi.getProgress(targetId);
+      if (data && data.id) {
+        if (data.delivery_partner_id && !data.delivery_partner) {
+          try {
+            const { data: partnerRow } = await supabase
+              .from('delivery_partners')
+              .select('id, name, mobile_number, email, profile_photo_url, assigned_area, vehicle_number')
+              .eq('id', data.delivery_partner_id)
+              .maybeSingle();
+            if (partnerRow) data.delivery_partner = partnerRow;
+          } catch (_) {}
         }
-      } catch (err: any) {
-        console.error('Error fetching order tracking:', err);
-        setSearchError('Failed to fetch tracking data. Please check connection.');
+        if (!data.delivery_address && data.user_id) {
+          try {
+            const { data: addrRow } = await supabase
+              .from('addresses')
+              .select('*')
+              .eq('user_id', data.user_id)
+              .order('is_default', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (addrRow) data.delivery_address = addrRow;
+          } catch (_) {}
+        }
+        if (!data.approved_at && data.user_id && data.id) {
+          try {
+            const shortId = data.id.slice(0, 8).toUpperCase();
+            const { data: notifData } = await supabase
+              .from('notifications')
+              .select('created_at, message')
+              .eq('user_id', data.user_id)
+              .ilike('message', `%${shortId}%`)
+              .ilike('message', '%approved%')
+              .order('created_at', { ascending: true })
+              .limit(1)
+              .maybeSingle();
+
+            if (notifData?.created_at) {
+              data.approved_at = notifData.created_at;
+            }
+          } catch (_) {}
+        }
+        setOrder(data);
+        setCurrentOrderId(data.id);
+        setLastSyncTime(new Date());
+        setRecentOrders((prev) => {
+          if (prev.some((o) => o.id === data.id)) return prev;
+          return [data, ...prev];
+        });
+        return true;
+      } else {
+        setSearchError(`No order found matching "${targetId}".`);
         return false;
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-        setSearchLoading(false);
       }
-    },
-    []
-  );
+    } catch (err: any) {
+      console.error('Error fetching order tracking:', err);
+      setSearchError('Failed to fetch tracking data. Please check connection.');
+      return false;
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+      setSearchLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     fetchRecentOrders();
@@ -457,7 +428,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [order?.id]);
 
-  // Real-time Supabase Subscription for immediate live sync
   useEffect(() => {
     if (!order?.id) return;
 
@@ -498,7 +468,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     };
   }, [order?.id, loadOrderDetails]);
 
-  // Handle Search Execution
   const handleExecuteSearch = async (customQuery?: string) => {
     const q = (customQuery || searchQuery).trim();
     if (!q) {
@@ -515,7 +484,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     }
   };
 
-  // Direct Phone Dialer
   const handleCallPartner = async (phone?: string) => {
     if (!phone) {
       Alert.alert('Unavailable', 'Phone number is not available for this delivery partner.');
@@ -530,7 +498,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       if (canOpen) {
         await Linking.openURL(telUrl);
       } else {
-        // Fallback for iOS Simulator or devices without cellular telephony
         Alert.alert(
           'Direct Call Initiated',
           `On a physical phone, this opens the dialer to call your delivery courier.\n\n(Simulated Dialing: ${formattedPhone})`,
@@ -546,7 +513,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     }
   };
 
-  // Direct SMS / Message Partner
   const handleMessagePartner = async (phone?: string) => {
     if (!phone) {
       Alert.alert('Unavailable', 'Phone number is not available for messaging.');
@@ -561,7 +527,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       if (canOpen) {
         await Linking.openURL(smsUrl);
       } else {
-        // Fallback for iOS Simulator
         Alert.alert(
           'SMS Initiated',
           `On a physical phone, this opens the SMS Messages app to message your courier.\n\n(Simulated SMS: ${formattedPhone})`,
@@ -577,24 +542,21 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     }
   };
 
-  // Share Tracking Summary
   const handleShareTracking = async () => {
     if (!order) return;
     try {
       const ref = formatOrderReference(order);
-      const msg = `⚡ Live Order Tracking - Ashirwad Enterprises\nOrder Ref: ${ref}\nStatus: ${(order.delivery_status || order.status || 'In Transit').toUpperCase()}\nAmount: ₹${Number(order.total_amount || 0).toLocaleString('en-IN')}\nTrack anytime on the Ashirwad App!`;
+      const msg = `Live Order Tracking - Ashirwad Enterprises\nOrder Ref: ${ref}\nStatus: ${(order.delivery_status || order.status || 'In Transit').toUpperCase()}\nAmount: ₹${Number(order.total_amount || 0).toLocaleString('en-IN')}\nTrack anytime on the Ashirwad App!`;
       await Share.share({ message: msg });
     } catch (_) {}
   };
 
-  // Copy Order ID toast
   const handleCopyOrderId = () => {
     if (!order?.id) return;
     setCopiedToast(true);
     setTimeout(() => setCopiedToast(false), 2000);
   };
 
-  // Map raw log event_type to standardized status key
   const mapLogToStageKey = (eventType = ''): string | null => {
     if (!eventType) return null;
     const lower = eventType.toLowerCase().trim();
@@ -609,20 +571,17 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     return lower;
   };
 
-  // ================= USER-ONLY AUTOMATIC DELIVERY RESCHEDULING ENGINE =================
   const deliverySchedule: DeliveryScheduleResult | null = useMemo(() => {
     if (!order) return null;
     return deliveryRescheduleService.computeDeliverySchedule(order, new Date());
   }, [order, liveTick]);
 
-  // Dispatch apology push notification when a new revision occurs on an active order
   useEffect(() => {
     if (order && deliverySchedule?.isRescheduled && !deliverySchedule.isDelivered && !deliverySchedule.isCancelled) {
       deliveryRescheduleService.checkAndNotifyUserReschedules([order]);
     }
   }, [order?.id, deliverySchedule?.revisionCount, deliverySchedule?.isRescheduled]);
 
-  // Unified expectedDelivery details for ETA card & status metrics
   const expectedDelivery = useMemo(() => {
     if (!order || !deliverySchedule) {
       return {
@@ -659,7 +618,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     };
   }, [order, deliverySchedule]);
 
-  // Compute 7 Milestone Stages with Strict Chronological Real Timestamps
   const milestones: MilestoneStage[] = useMemo(() => {
     if (!order) return [];
 
@@ -754,10 +712,15 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
     const outForDeliveryTime = findEarliestLogTime('out_for_delivery') || null;
     const deliveredTime = findEarliestLogTime('delivered') || order.delivered_at || null;
 
+    const isDoneOrder =
+      (order.status || '').toLowerCase() === 'delivered' ||
+      (order.delivery_status || '').toLowerCase() === 'delivered';
+
     const definitions = [
       {
         key: 'pending',
         rank: 0,
+        shortLabel: 'Placed',
         label: 'Order Placed',
         desc: 'Order created and registered with warehouse system',
         icon: '📝',
@@ -766,14 +729,16 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       {
         key: 'approved',
         rank: 1,
+        shortLabel: 'Approved',
         label: 'Approved',
-        desc: 'Validated & confirmed by PepsiCo Distributor',
+        desc: 'Validated & confirmed by Ashirwad Distributor Hub',
         icon: '✅',
         reachedAt: approvedTime,
       },
       {
         key: 'assigned',
         rank: 2,
+        shortLabel: 'Assigned',
         label: 'Driver Assigned',
         desc: partnerName
           ? `Allocated to ${partnerName} for doorstep fulfillment`
@@ -784,6 +749,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       {
         key: 'packed',
         rank: 3,
+        shortLabel: 'Packed',
         label: 'Packed & Sealed',
         desc: 'Inventory picked, quality-checked, and safely boxed',
         icon: '📦',
@@ -792,6 +758,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       {
         key: 'dispatched',
         rank: 4,
+        shortLabel: 'Dispatched',
         label: 'Dispatched from Hub',
         desc: 'Departed central logistics depot en route to destination',
         icon: '🚚',
@@ -800,6 +767,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       {
         key: 'out_for_delivery',
         rank: 5,
+        shortLabel: 'En Route',
         label: 'Out for Delivery',
         desc: partnerName
           ? `${partnerName} is navigating to your registered doorstep`
@@ -810,13 +778,12 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       {
         key: 'delivered',
         rank: 6,
-        label: (order.status || '').toLowerCase() === 'delivered' || (order.delivery_status || '').toLowerCase() === 'delivered'
-          ? 'Delivered Successfully'
-          : `Expected Delivery: ${expectedDelivery.dateFormatted}`,
-        desc: (order.status || '').toLowerCase() === 'delivered' || (order.delivery_status || '').toLowerCase() === 'delivered'
+        shortLabel: 'Delivered',
+        label: isDoneOrder ? 'Delivered Successfully' : `ETA: ${expectedDelivery.dateFormatted}`,
+        desc: isDoneOrder
           ? 'OTP confirmed, goods handed over & receipt acknowledged'
           : `Scheduled arrival: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted} (${expectedDelivery.deliveryHours})`,
-        icon: (order.status || '').toLowerCase() === 'delivered' || (order.delivery_status || '').toLowerCase() === 'delivered' ? '🎉' : '⏱️',
+        icon: isDoneOrder ? '🎉' : '⏱️',
         reachedAt: deliveredTime,
       },
     ];
@@ -830,9 +797,9 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       if (isCancelled) {
         statusBadgeText = 'Cancelled';
       } else if (isCurrent) {
-        statusBadgeText = def.rank === 6 ? 'Completed' : 'Active Now';
+        statusBadgeText = def.rank === 6 ? 'Completed' : 'Active';
       } else if (isCompleted) {
-        statusBadgeText = 'Completed';
+        statusBadgeText = 'Done';
       }
 
       return {
@@ -844,9 +811,8 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
         statusBadgeText,
       };
     });
-  }, [order, formatDateTimeDetails, toTimestampMs]);
+  }, [order, expectedDelivery, formatDateTimeDetails, toTimestampMs]);
 
-  // Compute active rank (0 - 6) and trigger smooth progress bar animation
   const activeMilestoneIndex = useMemo(() => {
     const idx = milestones.findIndex((m) => m.isCurrent);
     if (idx !== -1) return idx;
@@ -859,7 +825,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       const progressFraction = Math.max(0, Math.min(1, activeMilestoneIndex / (milestones.length - 1)));
       Animated.timing(journeyProgressAnim, {
         toValue: progressFraction,
-        duration: 900,
+        duration: 850,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: false,
       }).start();
@@ -900,59 +866,90 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
   const destinationAddress: DestinationAddress | null = order?.delivery_address || null;
   const orderItems: OrderItemEntry[] = Array.isArray(order?.items) ? order.items : [];
 
+  const surfaceBg = isDark ? 'rgba(15, 23, 42, 0.84)' : 'rgba(255, 255, 255, 0.90)';
+  const surfaceBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.96)';
+  const innerTileBg = isDark ? 'rgba(30, 41, 59, 0.65)' : '#f8fafc';
+
   if (loading) {
     return (
-      <View style={[styles.centerLoading, { backgroundColor: isDark ? SLATE_DARK : '#F8FAFC' }]}>
-        <View style={styles.loadingGlowBox}>
-          <ActivityIndicator size="large" color={PRIMARY_ORANGE} />
-          <Text style={[styles.loadingTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-            Connecting to Live Tracking
-          </Text>
-          <Text style={[styles.loadingSubtitle, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-            Syncing order records & live courier dispatch events...
-          </Text>
+      <View style={[styles.container, { backgroundColor: 'transparent' }]}>
+        <BlurredAmbientBackground />
+        <AshirwadGlobalHeader
+          showBack={true}
+          onBack={() => {
+            if (navigation?.canGoBack?.()) navigation.goBack();
+            else navigation?.navigate?.('Orders');
+          }}
+          onOpenSidebar={onOpenSidebar || (() => navigation?.openDrawer?.())}
+          onOpenNotifications={onOpenNotifications || (() => navigation?.navigate?.('Notifications'))}
+          unreadNotificationsCount={unreadNotificationsCount}
+          title="Track Order"
+          subtitle={companyName || 'ASHIRWAD ENTERPRISES'}
+          titleAlign="center"
+          showNotificationBell={true}
+        />
+        <View style={styles.centerLoading}>
+          <View
+            style={[
+              styles.loadingGlowBox,
+              {
+                backgroundColor: surfaceBg,
+                borderColor: surfaceBorder,
+                borderWidth: 1.2,
+              },
+            ]}
+          >
+            <ActivityIndicator size="large" color={PRIMARY_ORANGE} />
+            <Text style={[styles.loadingTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
+              Connecting to Live Tracking
+            </Text>
+            <Text style={[styles.loadingSubtitle, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+              Syncing order records & live courier dispatch events...
+            </Text>
+          </View>
         </View>
       </View>
     );
   }
 
-  // Dynamic status details
   const getStatusDisplayInfo = () => {
     if (isCancelled) {
       return {
         title: 'Order Cancelled',
         tag: 'CANCELLED',
+        accentColor: '#EF4444',
         badgeBg: '#FEE2E2',
         badgeBorder: '#FCA5A5',
         badgeColor: '#B91C1C',
-        etaText: 'This shipment has been cancelled by customer or admin.',
-        etaSub: 'No delivery scheduled',
+        etaText: 'This shipment has been cancelled.',
+        etaSub: 'No active delivery scheduled',
         icon: '✕',
       };
     }
     if (isDelivered) {
       const deliveredDetails = order?.delivered_at ? formatDateTimeDetails(order.delivered_at) : null;
       return {
-        title: 'Successfully Delivered',
+        title: 'Delivered Successfully',
         tag: 'DELIVERED',
+        accentColor: EMERALD_GREEN,
         badgeBg: '#DCFCE7',
         badgeBorder: '#86EFAC',
         badgeColor: '#15803D',
-        etaText: 'Delivered & signed off with OTP verification.',
-        etaSub: deliveredDetails?.full ? `Delivered on ${deliveredDetails.full}` : 'Confirmed Delivery Receipt',
+        etaText: 'Handed over with OTP verification.',
+        etaSub: deliveredDetails?.full ? `Delivered ${deliveredDetails.full}` : 'Confirmed Delivery Receipt',
         icon: '✓',
       };
     }
-    // User-Side Automatic Rescheduled Alert
     if (deliverySchedule?.isRescheduled) {
       return {
-        title: `Rescheduled Delivery Window (Rev #${deliverySchedule.revisionCount})`,
+        title: `Rescheduled Window (Rev #${deliverySchedule.revisionCount})`,
         tag: `REVISED: ${deliverySchedule.currentEstimate.dateFormatted.toUpperCase()}`,
+        accentColor: PRIMARY_ORANGE,
         badgeBg: '#FFF7ED',
         badgeBorder: '#FDBA74',
         badgeColor: '#C2410C',
         etaText: `Revised Delivery: ${deliverySchedule.currentEstimate.fullFormatted}`,
-        etaSub: `Original: ${deliverySchedule.originalEstimate.fullFormatted} • Extended due to operational conditions`,
+        etaSub: `Original: ${deliverySchedule.originalEstimate.fullFormatted}`,
         icon: '⏱️',
       };
     }
@@ -960,58 +957,63 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
       return {
         title: 'Courier En Route',
         tag: 'OUT FOR DELIVERY',
+        accentColor: PRIMARY_ORANGE,
         badgeBg: '#FFEDD5',
         badgeBorder: '#FDBA74',
         badgeColor: '#C2410C',
-        etaText: 'Expected Delivery: Today by 5:00 PM',
-        etaSub: `Normal Delivery Hours: ${expectedDelivery.deliveryHours} • Courier En Route`,
+        etaText: 'Expected Arrival: Today by 5:00 PM',
+        etaSub: `Hours: ${expectedDelivery.deliveryHours} • En Route`,
         icon: '🛵',
       };
     }
     if (deliveryStatus === 'dispatched' || orderStatus === 'dispatched') {
       return {
-        title: 'In Transit from Central Depot',
+        title: 'In Transit from Hub',
         tag: 'DISPATCHED',
+        accentColor: '#2563EB',
         badgeBg: '#EFF6FF',
         badgeBorder: '#93C5FD',
         badgeColor: '#1D4ED8',
-        etaText: `Expected Delivery: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted}`,
-        etaSub: `Normal Delivery Hours: ${expectedDelivery.deliveryHours} • Route In Transit`,
+        etaText: `ETA: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted}`,
+        etaSub: `Window: ${expectedDelivery.deliveryHours} • In Transit`,
         icon: '🚚',
       };
     }
     if (deliveryStatus === 'packed' || orderStatus === 'packed') {
       return {
         title: 'Goods Packed & Verified',
-        tag: 'PACKED & READY',
+        tag: 'PACKED',
+        accentColor: '#7E22CE',
         badgeBg: '#F3E8FF',
         badgeBorder: '#D8B4FE',
         badgeColor: '#7E22CE',
-        etaText: `Expected Delivery: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted}`,
-        etaSub: `Normal Delivery Hours: ${expectedDelivery.deliveryHours} • Ready for Courier Handover`,
+        etaText: `ETA: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted}`,
+        etaSub: `Ready for Courier Handover • ${expectedDelivery.deliveryHours}`,
         icon: '📦',
       };
     }
     if (isApproved) {
       return {
-        title: 'Confirmed by PepsiCo Hub',
-        tag: 'APPROVED & QUEUED',
+        title: 'Confirmed by Hub',
+        tag: 'APPROVED',
+        accentColor: '#0284C7',
         badgeBg: '#E0F2FE',
         badgeBorder: '#7DD3FC',
         badgeColor: '#0369A1',
-        etaText: `Expected Delivery: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted}`,
-        etaSub: `Normal Delivery Hours: ${expectedDelivery.deliveryHours} • ${expectedDelivery.methodLabel}`,
+        etaText: `ETA: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted}`,
+        etaSub: `${expectedDelivery.methodLabel} • ${expectedDelivery.deliveryHours}`,
         icon: '✅',
       };
     }
     return {
       title: 'Order Under Review',
       tag: 'AWAITING APPROVAL',
+      accentColor: '#D97706',
       badgeBg: '#FEF3C7',
       badgeBorder: '#FCD34D',
       badgeColor: '#B45309',
-      etaText: `Estimated Delivery: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted}`,
-      etaSub: `Normal Delivery Hours: ${expectedDelivery.deliveryHours} • Awaiting Hub Approval`,
+      etaText: `Estimated: ${expectedDelivery.dateFormatted} ${expectedDelivery.timeFormatted}`,
+      etaSub: `Awaiting Manager Review • ${expectedDelivery.deliveryHours}`,
       icon: '⏳',
     };
   };
@@ -1029,67 +1031,47 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
         },
       ]}
     >
-      {/* ================= 1. EXECUTIVE TOP APP BAR ================= */}
-      <View
-        style={[
-          styles.topBar,
-          {
-            backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
-            borderBottomColor: isDark ? '#1E293B' : '#E2E8F0',
-          },
-        ]}
-      >
-        <TouchableOpacity
-          style={[styles.backPillBtn, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}
-          onPress={() => {
-            if (navigation.canGoBack()) navigation.goBack();
-            else navigation.navigate('Orders');
-          }}
-          activeOpacity={0.7}
-        >
-          <Text style={[styles.backPillText, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
-            ← Back
-          </Text>
-        </TouchableOpacity>
+      <BlurredAmbientBackground />
 
-        {/* Live Telemetry Radar Pill */}
-        <View style={[styles.radarPill, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5' }]}>
-          <View style={styles.radarDot} />
-          <Text style={[styles.radarPillText, { color: EMERALD_GREEN }]}>
-            LIVE GPS TRACKING
-          </Text>
-        </View>
-
-        <View style={styles.topActionsRow}>
-          <TouchableOpacity
-            style={[styles.iconActionBtn, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}
-            onPress={() => setShowSearchBox((prev) => !prev)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.iconActionGlyph}>{showSearchBox ? '✕' : '🔍'}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.iconActionBtn, { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }]}
-            onPress={handleShareTracking}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.iconActionGlyph}>↗</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      {/* ================= 1. UNIFIED GLOBAL BRAND HEADER ================= */}
+      <AshirwadGlobalHeader
+        showBack={true}
+        onBack={() => {
+          if (navigation?.canGoBack?.()) navigation.goBack();
+          else navigation?.navigate?.('Orders');
+        }}
+        onOpenSidebar={onOpenSidebar || (() => navigation?.openDrawer?.())}
+        onOpenNotifications={onOpenNotifications || (() => navigation?.navigate?.('Notifications'))}
+        unreadNotificationsCount={unreadNotificationsCount}
+        title="Track Order"
+        subtitle={companyName || 'ASHIRWAD ENTERPRISES'}
+        titleAlign="center"
+        showNotificationBell={true}
+        showHomeSearchBar={true}
+        homeSearchQuery={searchQuery}
+        onHomeSearchChange={(q) => {
+          setSearchQuery(q);
+          if (searchError) setSearchError('');
+        }}
+        onHomeSearchSubmit={(q) => handleExecuteSearch(q)}
+        homeSearchPlaceholder="Find Order ID (e.g. SD-041544A4)..."
+        showShareAction={Boolean(order)}
+        onShare={handleShareTracking}
+      />
 
       <ScrollView
         ref={scrollRef}
         style={styles.scrollContainer}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingHorizontal: responsive.horizontalPadding },
+        ]}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled={true}
         scrollEventThrottle={16}
         decelerationRate="normal"
         keyboardShouldPersistTaps="handled"
         overScrollMode="always"
-
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -1103,116 +1085,100 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
           />
         }
       >
-        {/* ================= 2. COLLAPSIBLE ORDER SEARCH MODAL/DRAWER ================= */}
-        {showSearchBox && (
+        {/* Inline Lookup Error / Loading Feedback (triggered via header Find ID search icon) */}
+        {(searchLoading || Boolean(searchError)) && (
           <View
             style={[
               styles.searchDrawerCard,
               {
-                backgroundColor: isDark ? CARD_DARK : '#FFFFFF',
-                borderColor: PRIMARY_ORANGE,
+                padding: 12,
+                backgroundColor: surfaceBg,
+                borderColor: searchError ? '#fca5a5' : PRIMARY_ORANGE,
               },
             ]}
           >
-            <View style={styles.searchHeaderRow}>
-              <Text style={[styles.searchDrawerTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
-                Switch / Locate Any Order
-              </Text>
-              <Text style={[styles.searchDrawerSub, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                Enter full UUID or reference code (e.g. EX-E89DB55E)
-              </Text>
-            </View>
-
-            <View style={styles.searchInputRow}>
-              <TextInput
-                style={[
-                  styles.searchInputField,
-                  {
-                    backgroundColor: isDark ? '#0F172A' : '#F8FAFC',
-                    color: isDark ? '#FFFFFF' : '#0F172A',
-                    borderColor: isDark ? '#334155' : '#CBD5E1',
-                  },
-                ]}
-                placeholder="Paste Order ID or Code..."
-                placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                onSubmitEditing={() => handleExecuteSearch()}
-                returnKeyType="search"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              <TouchableOpacity
-                style={[styles.searchSubmitBtn, { backgroundColor: PRIMARY_ORANGE }]}
-                onPress={() => handleExecuteSearch()}
-                activeOpacity={0.8}
-                disabled={searchLoading}
-              >
-                {searchLoading ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.searchSubmitBtnText}>Track</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-
-            {/* Quick Suggestion Chips */}
-            {recentOrders.length > 0 && (
-              <View style={styles.searchSuggestionsRow}>
-                <Text style={[styles.searchSuggestionsLabel, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                  Recent:
+            {searchLoading ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <ActivityIndicator size="small" color={PRIMARY_ORANGE} />
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: isDark ? '#F8FAFC' : '#0F172A' }}>
+                  Searching shipment telemetry…
                 </Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  {recentOrders.slice(0, 4).map((item) => {
-                    const code = formatOrderReference(item);
-                    return (
-                      <TouchableOpacity
-                        key={item.id}
-                        style={[
-                          styles.searchSuggestionChip,
-                          {
-                            backgroundColor: isDark ? '#1E293B' : '#F1F5F9',
-                            borderColor:
-                              item.id === currentOrderId
-                                ? PRIMARY_ORANGE
-                                : isDark
-                                ? '#334155'
-                                : '#CBD5E1',
-                          },
-                        ]}
-                        onPress={() => {
-                          setSearchQuery(code);
-                          handleExecuteSearch(code);
-                        }}
-                      >
-                        <Text
-                          style={[
-                            styles.searchSuggestionChipText,
-                            {
-                              color:
-                                item.id === currentOrderId
-                                  ? PRIMARY_ORANGE
-                                  : isDark
-                                  ? '#E2E8F0'
-                                  : '#334155',
-                            },
-                          ]}
-                        >
-                          {code}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
+              </View>
+            ) : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Text style={[styles.searchErrorNotice, { flex: 1, marginTop: 0 }]}>
+                  ⚠️ {searchError}
+                </Text>
+                <TouchableOpacity onPress={() => setSearchError('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#dc2626' }}>✕</Text>
+                </TouchableOpacity>
               </View>
             )}
-
-            {searchError ? (
-              <Text style={styles.searchErrorNotice}>⚠️ {searchError}</Text>
-            ) : null}
           </View>
         )}
 
+        {/* ================= 3. QUICK ORDER SWITCHER BAR ================= */}
+        {recentOrders.length > 1 && (
+          <View style={styles.quickSwitchWrapper}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.quickSwitchScroll}
+            >
+              {recentOrders.slice(0, 8).map((item) => {
+                const isSelected = item.id === currentOrderId;
+                const code = formatOrderReference(item);
+                const statusLabel = (item.delivery_status || item.status || 'Pending')
+                  .replace(/_/g, ' ')
+                  .toUpperCase();
+
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    activeOpacity={0.8}
+                    onPress={() => setCurrentOrderId(item.id)}
+                    style={[
+                      styles.quickSwitchPill,
+                      {
+                        backgroundColor: isSelected
+                          ? PRIMARY_ORANGE
+                          : isDark
+                          ? 'rgba(15, 23, 42, 0.85)'
+                          : 'rgba(255, 255, 255, 0.92)',
+                        borderColor: isSelected ? PRIMARY_ORANGE : surfaceBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.quickSwitchRef,
+                        { color: isSelected ? '#FFFFFF' : isDark ? '#F8FAFC' : '#0F172A' },
+                      ]}
+                    >
+                      {code}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.quickSwitchMeta,
+                        {
+                          color: isSelected
+                            ? 'rgba(255,255,255,0.88)'
+                            : isDark
+                            ? '#94A3B8'
+                            : '#64748B',
+                        },
+                      ]}
+                    >
+                      {formatCurrency(item.total_amount || 0)} • {statusLabel}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
 
         {order ? (
           <>
@@ -1221,36 +1187,41 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
               style={[
                 styles.heroContainer,
                 {
-                  backgroundColor: isDark ? CARD_DARK : '#FFFFFF',
-                  borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                  backgroundColor: surfaceBg,
+                  borderColor: surfaceBorder,
                 },
               ]}
             >
-              {/* Gradient Accent Bar at Top of Hero */}
-              <View style={styles.heroAccentBar} />
+              <View
+                style={[
+                  styles.heroTopSpecular,
+                  { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.18)' : '#ffffff' },
+                ]}
+              />
+              <View
+                style={[
+                  styles.heroGlowRight,
+                  { backgroundColor: isDark ? 'rgba(240, 100, 28, 0.12)' : 'rgba(249, 178, 61, 0.12)' },
+                ]}
+              />
 
-              <View style={styles.heroInnerPadding}>
-                {/* Reference + Live Badge Row */}
+              <View style={{ padding: responsive.cardPadding }}>
+                {/* Reference + Status Pill Row (wraps cleanly on compact phones) */}
                 <View style={styles.heroTopMetaRow}>
                   <TouchableOpacity
-                    style={[
-                      styles.orderRefPill,
-                      { backgroundColor: isDark ? '#0F172A' : '#F1F5F9' },
-                    ]}
+                    style={[styles.orderRefPill, { backgroundColor: innerTileBg }]}
                     onPress={handleCopyOrderId}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.orderRefPrefix}>REF:</Text>
+                    <Text style={styles.orderRefPrefix}>REF</Text>
                     <Text
-                      style={[
-                        styles.orderRefValue,
-                        { color: isDark ? '#FFFFFF' : '#0F172A' },
-                      ]}
+                      numberOfLines={1}
+                      style={[styles.orderRefValue, { color: isDark ? '#FFFFFF' : '#0F172A' }]}
                     >
                       {formatOrderReference(order)}
                     </Text>
                     <Text style={styles.orderRefCopyGlyph}>
-                      {copiedToast ? ' ✓ Copied' : ' 📋'}
+                      {copiedToast ? '✓' : '📋'}
                     </Text>
                   </TouchableOpacity>
 
@@ -1263,33 +1234,56 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                       },
                     ]}
                   >
-                    <Text style={[styles.heroStatusText, { color: statusInfo.badgeColor }]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.heroStatusText, { color: statusInfo.badgeColor }]}
+                    >
                       {statusInfo.icon} {statusInfo.tag}
                     </Text>
                   </View>
                 </View>
 
-                {/* Hero Main Headline */}
-                <Text
-                  style={[
-                    styles.heroMainHeadline,
-                    { color: isDark ? '#F8FAFC' : '#0F172A' },
-                  ]}
-                >
-                  {statusInfo.title}
-                </Text>
+                {/* Hero Headline + Step Counter */}
+                <View style={styles.heroHeadlineRow}>
+                  <Text
+                    style={[
+                      styles.heroMainHeadline,
+                      {
+                        fontSize: responsive.ms(20),
+                        color: isDark ? '#F8FAFC' : '#0F172A',
+                      },
+                    ]}
+                  >
+                    {statusInfo.title}
+                  </Text>
+                  {!isCancelled && (
+                    <View style={[styles.stepProgressPill, { backgroundColor: innerTileBg }]}>
+                      <Text style={[styles.stepProgressText, { color: statusInfo.accentColor }]}>
+                        Step {Math.min(activeMilestoneIndex + 1, milestones.length)}/{milestones.length || 7}
+                      </Text>
+                    </View>
+                  )}
+                </View>
 
-                {/* Dynamic ETA Banner with Animated Vehicle */}
+                {/* Dynamic ETA Banner */}
                 <View
                   style={[
                     styles.etaBannerCard,
                     {
                       backgroundColor: deliverySchedule?.isRescheduled
-                        ? isDark ? '#2A1805' : '#FFF7ED'
-                        : isDark ? '#0F172A' : '#FFF7ED',
+                        ? isDark
+                          ? 'rgba(42, 24, 5, 0.85)'
+                          : '#FFF7ED'
+                        : isDark
+                        ? 'rgba(11, 17, 32, 0.72)'
+                        : '#FFF7ED',
                       borderColor: deliverySchedule?.isRescheduled
-                        ? isDark ? '#B45309' : '#FDBA74'
-                        : isDark ? '#334155' : '#FFEDD5',
+                        ? isDark
+                          ? '#B45309'
+                          : '#FDBA74'
+                        : isDark
+                        ? 'rgba(255, 255, 255, 0.1)'
+                        : '#FFEDD5',
                     },
                   ]}
                 >
@@ -1297,9 +1291,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                     style={[
                       styles.etaVehicleIconWrapper,
                       {
-                        backgroundColor: deliverySchedule?.isRescheduled
-                          ? isDark ? '#78350F' : '#FFEDD5'
-                          : isDark ? '#1E293B' : '#FFEDD5',
+                        backgroundColor: isDark ? '#1E293B' : '#FFEDD5',
                         transform: [{ translateY: bobAnim }],
                       },
                     ]}
@@ -1314,15 +1306,21 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                         : '🚚'}
                     </Text>
                   </Animated.View>
+
                   <View style={styles.etaTextCol}>
                     {deliverySchedule?.isRescheduled && !isDelivered && !isCancelled && (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3, flexWrap: 'wrap' }}>
+                      <View style={styles.revisedTagWrap}>
                         <View style={styles.rescheduledBadgeMini}>
                           <Text style={styles.rescheduledBadgeMiniText}>
-                            REVISED SCHEDULE (REV #{deliverySchedule.revisionCount})
+                            REVISED (REV #{deliverySchedule.revisionCount})
                           </Text>
                         </View>
-                        <Text style={[styles.originalPreservedText, { color: isDark ? '#94A3B8' : '#78716C' }]}>
+                        <Text
+                          style={[
+                            styles.originalPreservedText,
+                            { color: isDark ? '#94A3B8' : '#78716C' },
+                          ]}
+                        >
                           Orig: {deliverySchedule.originalEstimate.fullFormatted}
                         </Text>
                       </View>
@@ -1330,7 +1328,10 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                     <Text
                       style={[
                         styles.etaTitleText,
-                        { color: isDark ? '#FDBA74' : '#C2410C' },
+                        {
+                          fontSize: responsive.ms(13),
+                          color: isDark ? '#FDBA74' : '#C2410C',
+                        },
                       ]}
                     >
                       {statusInfo.etaText}
@@ -1341,19 +1342,14 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                         { color: isDark ? '#94A3B8' : '#78716C' },
                       ]}
                     >
-                      {statusInfo.etaSub || `Live status updated at ${formatDateTimeDetails(lastSyncTime).time}`}
+                      {statusInfo.etaSub || `Synced at ${formatDateTimeDetails(lastSyncTime).time}`}
                     </Text>
                   </View>
                 </View>
 
-                {/* 4-Column Quick Metrics Grid */}
-                <View style={styles.metricsGrid}>
-                  <View
-                    style={[
-                      styles.metricTile,
-                      { backgroundColor: isDark ? '#0F172A' : '#F8FAFC' },
-                    ]}
-                  >
+                {/* Responsive 2x2 Metrics Grid (Zero cramped 4-column overlap!) */}
+                <View style={styles.metricsGrid2x2}>
+                  <View style={[styles.metricTile2x2, { backgroundColor: innerTileBg, borderColor: surfaceBorder }]}>
                     <Text style={styles.metricLabel}>TOTAL VALUE</Text>
                     <Text
                       numberOfLines={1}
@@ -1364,52 +1360,31 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                     </Text>
                   </View>
 
-                  <View
-                    style={[
-                      styles.metricTile,
-                      { backgroundColor: isDark ? '#0F172A' : '#F8FAFC' },
-                    ]}
-                  >
+                  <View style={[styles.metricTile2x2, { backgroundColor: innerTileBg, borderColor: surfaceBorder }]}>
                     <Text style={styles.metricLabel}>PACKAGED</Text>
                     <Text
-                      style={[
-                        styles.metricValue,
-                        { color: isDark ? '#E2E8F0' : '#1E293B' },
-                      ]}
+                      numberOfLines={1}
+                      style={[styles.metricValue, { color: isDark ? '#E2E8F0' : '#0F172A' }]}
                     >
                       {orderItems.length || 1} {orderItems.length === 1 ? 'Item' : 'Items'}
                     </Text>
                   </View>
 
-                  <View
-                    style={[
-                      styles.metricTile,
-                      { backgroundColor: isDark ? '#0F172A' : '#F8FAFC' },
-                    ]}
-                  >
+                  <View style={[styles.metricTile2x2, { backgroundColor: innerTileBg, borderColor: surfaceBorder }]}>
                     <Text style={styles.metricLabel}>PAYMENT</Text>
                     <Text
-                      style={[
-                        styles.metricValue,
-                        { color: isDark ? '#E2E8F0' : '#1E293B' },
-                      ]}
+                      numberOfLines={1}
+                      style={[styles.metricValue, { color: isDark ? '#E2E8F0' : '#0F172A' }]}
                     >
                       {(order.payment_method || 'Prepaid').toUpperCase()}
                     </Text>
                   </View>
 
-                  <View
-                    style={[
-                      styles.metricTile,
-                      { backgroundColor: isDark ? '#0F172A' : '#F8FAFC' },
-                    ]}
-                  >
-                    <Text style={styles.metricLabel}>SHIPPING</Text>
+                  <View style={[styles.metricTile2x2, { backgroundColor: innerTileBg, borderColor: surfaceBorder }]}>
+                    <Text style={styles.metricLabel}>DISPATCH MODE</Text>
                     <Text
-                      style={[
-                        styles.metricValue,
-                        { color: isDark ? '#E2E8F0' : '#1E293B' },
-                      ]}
+                      numberOfLines={1}
+                      style={[styles.metricValue, { color: isDark ? '#E2E8F0' : '#0F172A' }]}
                     >
                       {order.shipping_method?.includes('express')
                         ? '⚡ Express'
@@ -1422,38 +1397,42 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
               </View>
             </View>
 
-            {/* ================= 4.5 USER-ONLY DELAY APOLOGY & REVISED SCHEDULE CARD ================= */}
+            {/* ================= 4.5 DELAY APOLOGY & REVISED SCHEDULE NOTICE ================= */}
             {deliverySchedule?.isRescheduled && (
               <View
                 style={[
                   styles.rescheduleCard,
                   {
+                    padding: responsive.cardPadding,
                     backgroundColor: isDark ? '#1C1917' : '#FFFBEB',
                     borderColor: isDark ? '#B45309' : '#FCD34D',
                   },
                 ]}
               >
-                {/* Header */}
                 <View style={styles.rescheduleHeaderRow}>
                   <View style={styles.rescheduleIconCircle}>
-                    <Text style={{ fontSize: 22 }}>📢</Text>
+                    <Text style={{ fontSize: 20 }}>📢</Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <Text style={[styles.rescheduleTitle, { color: isDark ? '#FDE68A' : '#92400E' }]}>
-                        Customer Apology & Schedule Notice
+                    <View style={styles.rescheduleTitleWrap}>
+                      <Text
+                        style={[
+                          styles.rescheduleTitle,
+                          { color: isDark ? '#FDE68A' : '#92400E' },
+                        ]}
+                      >
+                        Delivery Schedule Notice
                       </Text>
                       <View style={styles.userOnlyPill}>
-                        <Text style={styles.userOnlyPillText}>USER ONLY</Text>
+                        <Text style={styles.userOnlyPillText}>CUSTOMER NOTICE</Text>
                       </View>
                     </View>
                     <Text style={[styles.rescheduleSubtitle, { color: isDark ? '#D6D3D1' : '#B45309' }]}>
-                      Automatic delivery revision • {deliverySchedule.methodLabel}
+                      Automatic revision • {deliverySchedule.methodLabel}
                     </Text>
                   </View>
                 </View>
 
-                {/* Apology Quote Box */}
                 <View
                   style={[
                     styles.apologyQuoteBox,
@@ -1468,8 +1447,12 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                   </Text>
                 </View>
 
-                {/* Side-by-Side Comparison */}
-                <View style={styles.scheduleComparisonRow}>
+                <View
+                  style={[
+                    styles.scheduleComparisonRow,
+                    { flexDirection: responsive.isSmallPhone ? 'column' : 'row' },
+                  ]}
+                >
                   <View
                     style={[
                       styles.scheduleCompBox,
@@ -1479,16 +1462,9 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                       },
                     ]}
                   >
-                    <Text style={styles.scheduleCompLabel}>ORIGINAL TARGET (PRESERVED)</Text>
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      style={[styles.scheduleCompValue, { color: isDark ? '#94A3B8' : '#64748B' }]}
-                    >
+                    <Text style={styles.scheduleCompLabel}>ORIGINAL TARGET</Text>
+                    <Text style={[styles.scheduleCompValue, { color: isDark ? '#CBD5E1' : '#475569' }]}>
                       {deliverySchedule.originalEstimate.fullFormatted}
-                    </Text>
-                    <Text style={[styles.scheduleCompMeta, { color: isDark ? '#78716C' : '#94A3B8' }]}>
-                      Immutable baseline
                     </Text>
                   </View>
 
@@ -1502,227 +1478,196 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                     ]}
                   >
                     <Text style={[styles.scheduleCompLabel, { color: '#C2410C' }]}>
-                      {isDelivered ? 'DELIVERED AT' : 'CURRENT REVISED DEADLINE'}
+                      {isDelivered ? 'DELIVERED AT' : 'REVISED DEADLINE'}
                     </Text>
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      style={[styles.scheduleCompValueBold, { color: PRIMARY_ORANGE }]}
-                    >
+                    <Text style={[styles.scheduleCompValueBold, { color: PRIMARY_ORANGE }]}>
                       {isDelivered && deliverySchedule.deliveredDetails
                         ? deliverySchedule.deliveredDetails.full
                         : deliverySchedule.currentEstimate.fullFormatted}
-                    </Text>
-                    <Text style={[styles.scheduleCompMeta, { color: '#EA580C' }]}>
-                      {isDelivered
-                        ? 'Handshake completed'
-                        : `Rev #${deliverySchedule.revisionCount} (${deliverySchedule.shippingMethod === 'express' ? 'Next Day 9:00 PM' : '+2 Days'})`}
                     </Text>
                   </View>
                 </View>
               </View>
             )}
 
-            {/* ================= 4.6 COMPLETE DELIVERY TIMELINE & REVISION HISTORY (USER ONLY) ================= */}
+            {/* ================= 4.6 COMPLETE DELIVERY TIMELINE & REVISION HISTORY ================= */}
             <View
               style={[
                 styles.timelineCard,
                 {
-                  backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
-                  borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                  padding: responsive.cardPadding,
+                  backgroundColor: surfaceBg,
+                  borderColor: surfaceBorder,
                 },
               ]}
             >
-              <View style={styles.timelineHeader}>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <Text style={[styles.timelineMainTitle, { color: isDark ? '#F8FAFC' : BrandColors.navy }]}>
-                      Delivery Timeline & Revision History
+              <View
+                style={[
+                  styles.timelineHeader,
+                  { borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9' },
+                ]}
+              >
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <View style={styles.timelineTitleWrap}>
+                    <Text
+                      style={[
+                        styles.timelineMainTitle,
+                        { color: isDark ? '#F8FAFC' : BrandColors.navy },
+                      ]}
+                    >
+                      Schedule Audit Trail
                     </Text>
                     <View style={styles.auditShieldBadge}>
-                      <Text style={styles.auditShieldText}>AUDIT VERIFIED</Text>
+                      <Text style={styles.auditShieldText}>VERIFIED</Text>
                     </View>
                   </View>
                   <Text style={[styles.timelineSubText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                    Chronological audit trail • Original schedule permanently retained
+                    Original target permanently retained
                   </Text>
                 </View>
-                {deliverySchedule && deliverySchedule.revisions.length > 2 && (
+                {deliverySchedule && deliverySchedule.revisions.length > 0 && (
                   <TouchableOpacity
                     onPress={() => setRescheduleExpanded(!rescheduleExpanded)}
-                    style={styles.expandTimelineBtn}
+                    style={[styles.expandTimelineBtn, { backgroundColor: innerTileBg }]}
                   >
                     <Text style={{ fontSize: 11, fontWeight: '700', color: PRIMARY_ORANGE }}>
-                      {rescheduleExpanded ? 'Compact ▲' : 'All (' + (deliverySchedule.revisions.length + 1) + ') ▼'}
+                      {rescheduleExpanded ? 'Hide ▲' : `All (${deliverySchedule.revisions.length + 1}) ▼`}
                     </Text>
                   </TouchableOpacity>
                 )}
               </View>
 
-              {/* Step-by-Step Chronological Trail */}
               <View style={styles.timelineStepContainer}>
-                {/* 1. Original Estimated Delivery (Never Overwritten) */}
                 <View style={styles.timelineStepRow}>
                   <View style={styles.timelineStepIconCol}>
                     <View style={[styles.timelineStepDot, { backgroundColor: '#3B82F6' }]}>
                       <Text style={{ fontSize: 10, color: '#FFFFFF', fontWeight: '900' }}>0</Text>
                     </View>
-                    {(deliverySchedule?.revisions.length || isDelivered) ? (
+                    {rescheduleExpanded && (deliverySchedule?.revisions.length || isDelivered) ? (
                       <View style={[styles.timelineStepLine, { backgroundColor: isDark ? '#334155' : '#CBD5E1' }]} />
                     ) : null}
                   </View>
                   <View style={styles.timelineStepContent}>
                     <View style={styles.timelineStepHeaderRow}>
                       <Text style={[styles.timelineStepTitle, { color: isDark ? '#E2E8F0' : '#1E293B' }]}>
-                        Original Estimated Delivery
+                        Original Estimate
                       </Text>
                       <View style={[styles.revisionTag, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}>
-                        <Text style={[styles.revisionTagText, { color: '#1D4ED8' }]}>ORIGINAL TARGET</Text>
+                        <Text style={[styles.revisionTagText, { color: '#1D4ED8' }]}>BASELINE</Text>
                       </View>
                     </View>
                     <Text style={[styles.timelineStepTime, { color: isDark ? '#93C5FD' : '#2563EB' }]}>
                       {deliverySchedule?.originalEstimate.fullFormatted || expectedDelivery.fullLabel}
                     </Text>
-                    <Text style={[styles.timelineStepDesc, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                      Initial {deliverySchedule?.methodLabel || 'order'} estimated schedule established at order placement. Preserved permanently for auditing.
-                    </Text>
                   </View>
                 </View>
 
-                {/* 2. Revisions Trail (First Revised Delivery, Second Revised Delivery, ...) */}
-                {deliverySchedule?.revisions.map((rev, index) => {
-                  const isLast = index === (deliverySchedule?.revisions.length || 0) - 1;
-                  const isCurrentActive = rev.isCurrent && !isDelivered;
+                {rescheduleExpanded &&
+                  deliverySchedule?.revisions.map((rev, index) => {
+                    const isLast = index === (deliverySchedule?.revisions.length || 0) - 1;
+                    const isCurrentActive = rev.isCurrent && !isDelivered;
 
-                  return (
-                    <View key={`deliv-rev-step-${rev.revisionNumber}`} style={styles.timelineStepRow}>
-                      <View style={styles.timelineStepIconCol}>
-                        <View
-                          style={[
-                            styles.timelineStepDot,
-                            {
-                              backgroundColor: isCurrentActive ? PRIMARY_ORANGE : '#F59E0B',
-                            },
-                          ]}
-                        >
-                          <Text style={{ fontSize: 10, color: '#FFFFFF', fontWeight: '900' }}>
-                            {rev.revisionNumber}
-                          </Text>
-                        </View>
-                        {(!isLast || isDelivered) ? (
-                          <View style={[styles.timelineStepLine, { backgroundColor: isDark ? '#334155' : '#CBD5E1' }]} />
-                        ) : null}
-                      </View>
-                      <View style={styles.timelineStepContent}>
-                        <View style={styles.timelineStepHeaderRow}>
-                          <Text style={[styles.timelineStepTitle, { color: isDark ? '#E2E8F0' : '#1E293B' }]}>
-                            {rev.label}
-                          </Text>
+                    return (
+                      <View key={`deliv-rev-step-${rev.revisionNumber}`} style={styles.timelineStepRow}>
+                        <View style={styles.timelineStepIconCol}>
                           <View
                             style={[
-                              styles.revisionTag,
-                              isCurrentActive
-                                ? { backgroundColor: '#FFF7ED', borderColor: '#FDBA74' }
-                                : {
-                                    backgroundColor: isDark ? '#334155' : '#F1F5F9',
-                                    borderColor: isDark ? '#475569' : '#E2E8F0',
-                                  },
+                              styles.timelineStepDot,
+                              { backgroundColor: isCurrentActive ? PRIMARY_ORANGE : '#F59E0B' },
                             ]}
                           >
-                            <Text
-                              style={[
-                                styles.revisionTagText,
-                                {
-                                  color: isCurrentActive
-                                    ? '#C2410C'
-                                    : isDark
-                                    ? '#94A3B8'
-                                    : '#64748B',
-                                },
-                              ]}
-                            >
-                              {isCurrentActive ? 'CURRENT ACTIVE DEADLINE' : 'SUPERSEDED'}
+                            <Text style={{ fontSize: 10, color: '#FFFFFF', fontWeight: '900' }}>
+                              {rev.revisionNumber}
                             </Text>
                           </View>
+                          {!isLast || isDelivered ? (
+                            <View style={[styles.timelineStepLine, { backgroundColor: isDark ? '#334155' : '#CBD5E1' }]} />
+                          ) : null}
                         </View>
-                        <Text
-                          style={[
-                            styles.timelineStepTime,
-                            {
-                              color: isCurrentActive
-                                ? PRIMARY_ORANGE
-                                : isDark
-                                ? '#CBD5E1'
-                                : '#475569',
-                              fontWeight: isCurrentActive ? '800' : '600',
-                            },
-                          ]}
-                        >
-                          {rev.revisedDeadline.fullFormatted}
-                        </Text>
-                        <Text style={[styles.timelineStepDesc, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                          {deliverySchedule.shippingMethod === 'express'
-                            ? 'Prior deadline exceeded • Extended to next day at 9:00 PM'
-                            : 'Prior deadline exceeded • Extended by 2 days from latest active date'}
-                        </Text>
+                        <View style={styles.timelineStepContent}>
+                          <View style={styles.timelineStepHeaderRow}>
+                            <Text style={[styles.timelineStepTitle, { color: isDark ? '#E2E8F0' : '#1E293B' }]}>
+                              {rev.label}
+                            </Text>
+                            <View
+                              style={[
+                                styles.revisionTag,
+                                isCurrentActive
+                                  ? { backgroundColor: '#FFF7ED', borderColor: '#FDBA74' }
+                                  : {
+                                      backgroundColor: isDark ? '#334155' : '#F1F5F9',
+                                      borderColor: isDark ? '#475569' : '#E2E8F0',
+                                    },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.revisionTagText,
+                                  {
+                                    color: isCurrentActive
+                                      ? '#C2410C'
+                                      : isDark
+                                      ? '#94A3B8'
+                                      : '#64748B',
+                                  },
+                                ]}
+                              >
+                                {isCurrentActive ? 'ACTIVE' : 'PRIOR'}
+                              </Text>
+                            </View>
+                          </View>
+                          <Text
+                            style={[
+                              styles.timelineStepTime,
+                              {
+                                color: isCurrentActive
+                                  ? PRIMARY_ORANGE
+                                  : isDark
+                                  ? '#CBD5E1'
+                                  : '#475569',
+                                fontWeight: isCurrentActive ? '800' : '600',
+                              },
+                            ]}
+                          >
+                            {rev.revisedDeadline.fullFormatted}
+                          </Text>
+                        </View>
                       </View>
-                    </View>
-                  );
-                })}
+                    );
+                  })}
 
-                {/* 3. Final Step: Successfully Delivered (Stops continuous rescheduling) */}
                 {isDelivered && (
                   <View style={styles.timelineStepRow}>
                     <View style={styles.timelineStepIconCol}>
-                      <View style={[styles.timelineStepDot, { backgroundColor: '#10B981' }]}>
+                      <View style={[styles.timelineStepDot, { backgroundColor: EMERALD_GREEN }]}>
                         <Text style={{ fontSize: 11, color: '#FFFFFF', fontWeight: '900' }}>✓</Text>
                       </View>
                     </View>
                     <View style={styles.timelineStepContent}>
                       <View style={styles.timelineStepHeaderRow}>
                         <Text style={[styles.timelineStepTitle, { color: '#059669' }]}>
-                          Successfully Delivered
+                          Delivered
                         </Text>
                         <View style={[styles.revisionTag, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
-                          <Text style={[styles.revisionTagText, { color: '#047857' }]}>FINAL STATUS</Text>
+                          <Text style={[styles.revisionTagText, { color: '#047857' }]}>FINAL</Text>
                         </View>
                       </View>
                       <Text style={[styles.timelineStepTime, { color: '#059669', fontWeight: '800' }]}>
                         {deliverySchedule?.deliveredDetails?.full || 'Confirmed Delivery Receipt'}
                       </Text>
-                      <Text style={[styles.timelineStepDesc, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                        Automatic rescheduling stopped. Full delivery timeline and all revision records permanently archived for audit.
-                      </Text>
                     </View>
                   </View>
                 )}
-
-                {/* If on schedule with no revisions yet */}
-                {!deliverySchedule?.isRescheduled && !isDelivered && !isCancelled && (
-                  <View style={styles.onScheduleNote}>
-                    <Text style={{ fontSize: 16 }}>⏱️</Text>
-                    <Text style={[styles.onScheduleNoteText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                      Shipment is currently on schedule for {deliverySchedule?.originalEstimate.fullFormatted || expectedDelivery.fullLabel}. The continuous rescheduling engine is monitoring transit conditions.
-                    </Text>
-                  </View>
-                )}
-              </View>
-
-              {/* Separation & Security Guarantee */}
-              <View style={[styles.auditFooter, { borderTopColor: isDark ? '#1E293B' : '#F1F5F9' }]}>
-                <Text style={styles.auditFooterIcon}>🛡️</Text>
-                <Text style={[styles.auditFooterText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                  Customer-Only Privacy: Rescheduled delivery timelines and apology notices are displayed exclusively on your user account. Delivery partners operate under standard dispatch manifests.
-                </Text>
               </View>
             </View>
 
-            {/* ================= AWAITING CONFIRMATION STATE ================= */}
+            {/* ================= AWAITING / CANCELLED BANNERS ================= */}
             {!isCancelled && !isApproved && (
               <View
                 style={[
                   styles.awaitingCard,
                   {
+                    padding: responsive.cardPadding,
                     backgroundColor: isDark ? '#292524' : '#FFFBEB',
                     borderColor: isDark ? '#78350F' : '#FCD34D',
                   },
@@ -1731,33 +1676,23 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                 <View style={styles.awaitingTopRow}>
                   <Text style={styles.awaitingHourglassIcon}>⏳</Text>
                   <View style={{ flex: 1 }}>
-                    <Text
-                      style={[
-                        styles.awaitingTitle,
-                        { color: isDark ? '#FBBF24' : '#D97706' },
-                      ]}
-                    >
-                      Order Awaiting Distributor Verification
+                    <Text style={[styles.awaitingTitle, { color: isDark ? '#FBBF24' : '#D97706' }]}>
+                      Awaiting Distributor Verification
                     </Text>
-                    <Text
-                      style={[
-                        styles.awaitingBody,
-                        { color: isDark ? '#FDE68A' : '#B45309' },
-                      ]}
-                    >
-                      Your order has been recorded into the warehouse ERP and is queued for manager review. Live GPS route and fulfillment tracking will activate as soon as confirmation is granted.
+                    <Text style={[styles.awaitingBody, { color: isDark ? '#FDE68A' : '#B45309' }]}>
+                      Your order is queued for manager review. Live dispatch tracking activates immediately once confirmed.
                     </Text>
                   </View>
                 </View>
               </View>
             )}
 
-            {/* ================= ORDER CANCELLED STATE ================= */}
             {isCancelled && (
               <View
                 style={[
                   styles.cancelledCard,
                   {
+                    padding: responsive.cardPadding,
                     backgroundColor: isDark ? '#450A0A' : '#FEE2E2',
                     borderColor: isDark ? '#991B1B' : '#FCA5A5',
                   },
@@ -1765,40 +1700,30 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
               >
                 <Text style={styles.cancelledIcon}>❌</Text>
                 <View style={{ flex: 1 }}>
-                  <Text
-                    style={[
-                      styles.cancelledTitle,
-                      { color: isDark ? '#F87171' : '#B91C1C' },
-                    ]}
-                  >
+                  <Text style={[styles.cancelledTitle, { color: isDark ? '#F87171' : '#B91C1C' }]}>
                     Shipment Cancelled
                   </Text>
-                  <Text
-                    style={[
-                      styles.cancelledBody,
-                      { color: isDark ? '#FCA5A5' : '#7F1D1D' },
-                    ]}
-                  >
-                    This order transaction has been cancelled. For queries or refund assistance, contact Ashirwad Enterprises priority wholesale support.
+                  <Text style={[styles.cancelledBody, { color: isDark ? '#FCA5A5' : '#7F1D1D' }]}>
+                    This order has been cancelled. Contact Ashirwad Enterprises support for refund or reorder queries.
                   </Text>
                 </View>
               </View>
             )}
 
-            {/* ================= 5. THE ANIMATED FULFILLMENT JOURNEY ================= */}
+            {/* ================= 5. ANIMATED LIVE FULFILLMENT JOURNEY ================= */}
             {!isCancelled && isApproved && (
               <View
                 style={[
                   styles.journeyMasterCard,
                   {
-                    backgroundColor: isDark ? CARD_DARK : '#FFFFFF',
-                    borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                    padding: responsive.cardPadding,
+                    backgroundColor: surfaceBg,
+                    borderColor: surfaceBorder,
                   },
                 ]}
               >
-                {/* Journey Card Header */}
                 <View style={styles.journeyHeaderRow}>
-                  <View>
+                  <View style={{ flex: 1, marginRight: 10 }}>
                     <Text
                       style={[
                         styles.journeyMasterTitle,
@@ -1813,65 +1738,66 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                         { color: isDark ? '#94A3B8' : '#64748B' },
                       ]}
                     >
-                      Real-time animated dispatch & milestone pipeline
+                      Real-time dispatch & milestone pipeline
                     </Text>
                   </View>
                   <View
                     style={[
                       styles.verifiedBadgePill,
-                      { backgroundColor: isDark ? '#064E3B' : '#ECFDF5' },
+                      { backgroundColor: isDark ? 'rgba(6, 78, 59, 0.8)' : '#ECFDF5' },
                     ]}
                   >
                     <Text style={[styles.verifiedBadgeText, { color: EMERALD_GREEN }]}>
-                      ✓ Live Verified
+                      ✓ Verified
                     </Text>
                   </View>
                 </View>
 
-                {/* --- HORIZONTAL STEPPER OVERVIEW WITH ANIMATED FILL --- */}
+                {/* Auto-Fit Horizontal 7-Step Rail */}
                 <View
                   style={[
                     styles.stepperSummaryBox,
                     {
-                      backgroundColor: isDark ? '#0F172A' : '#F8FAFC',
-                      borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                      backgroundColor: innerTileBg,
+                      borderColor: surfaceBorder,
                     },
                   ]}
                 >
-                  {/* Background Track Line */}
-                  <View
-                    style={[
-                      styles.stepperTrackBg,
-                      { backgroundColor: isDark ? '#334155' : '#E2E8F0' },
-                    ]}
-                  />
+                  <View style={styles.stepperRailContainer}>
+                    <View
+                      style={[
+                        styles.stepperTrackBg,
+                        { backgroundColor: isDark ? '#334155' : '#E2E8F0' },
+                      ]}
+                    />
+                    <Animated.View
+                      style={[
+                        styles.stepperTrackFill,
+                        {
+                          width: journeyProgressAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: ['0%', '100%'],
+                          }),
+                          backgroundColor: PRIMARY_ORANGE,
+                        },
+                      ]}
+                    />
+                  </View>
 
-                  {/* Animated Foreground Fill Line */}
-                  <Animated.View
-                    style={[
-                      styles.stepperTrackFill,
-                      {
-                        width: journeyProgressAnim.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: ['0%', '100%'],
-                        }),
-                        backgroundColor: PRIMARY_ORANGE,
-                      },
-                    ]}
-                  />
-
-                  {/* 7 Mini Step Dots */}
                   <View style={styles.stepperNodesRow}>
-                    {milestones.map((st, sIdx) => {
+                    {milestones.map((st) => {
                       const isNodeDone = st.completed;
                       const isNodeCur = st.isCurrent;
 
                       return (
-                        <View key={st.key} style={styles.miniStepCol}>
+                        <View key={st.key} style={styles.miniStepColFlex}>
                           <View
                             style={[
                               styles.miniStepCircle,
                               {
+                                width: responsive.isSmallPhone ? 22 : 24,
+                                height: responsive.isSmallPhone ? 22 : 24,
+                                borderRadius: responsive.isSmallPhone ? 11 : 12,
                                 backgroundColor: isNodeCur
                                   ? PRIMARY_ORANGE
                                   : isNodeDone
@@ -1880,7 +1806,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                                   ? '#1E293B'
                                   : '#E2E8F0',
                                 borderColor: isNodeCur
-                                  ? '#FFF'
+                                  ? '#FFFFFF'
                                   : isNodeDone
                                   ? '#86EFAC'
                                   : isDark
@@ -1895,9 +1821,12 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                           </View>
                           <Text
                             numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.75}
                             style={[
                               styles.miniStepLabel,
                               {
+                                fontSize: responsive.isSmallPhone ? 8 : 9,
                                 color: isNodeCur
                                   ? PRIMARY_ORANGE
                                   : isNodeDone
@@ -1907,11 +1836,11 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                                   : isDark
                                   ? '#64748B'
                                   : '#94A3B8',
-                                fontWeight: isNodeCur ? '800' : '500',
+                                fontWeight: isNodeCur ? '800' : '600',
                               },
                             ]}
                           >
-                            {st.label.split(' ')[0]}
+                            {st.shortLabel}
                           </Text>
                         </View>
                       );
@@ -1919,18 +1848,21 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                   </View>
                 </View>
 
-                {/* --- VERTICAL DETAILED ANIMATED MILESTONE PIPELINE --- */}
+                {/* Vertical Detailed Animated Pipeline */}
                 <View style={styles.timelineVerticalList}>
                   {milestones.map((stage, idx) => {
                     const isLast = idx === milestones.length - 1;
 
                     return (
                       <View key={stage.key} style={styles.timelineStageRow}>
-                        {/* LEFT COLUMN: Node + Connector Beam */}
-                        <View style={styles.nodeColumn}>
-                          {/* Animated Halo on Active Stage */}
-                          {stage.isCurrent && (
-                            <>
+                        <View
+                          style={[
+                            styles.nodeColumn,
+                            { width: responsive.isSmallPhone ? 36 : 40 },
+                          ]}
+                        >
+                          <View style={styles.nodeOrbWrap}>
+                            {stage.isCurrent && (
                               <Animated.View
                                 style={[
                                   styles.activeHaloRing,
@@ -1941,38 +1873,34 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                                   },
                                 ]}
                               />
-                              <View style={[styles.activeInnerRing, { backgroundColor: '#FFEDD5' }]} />
-                            </>
-                          )}
-
-                          {/* Node Icon Circle */}
-                          <View
-                            style={[
-                              styles.nodeCircle,
-                              {
-                                backgroundColor: stage.isCurrent
-                                  ? PRIMARY_ORANGE
-                                  : stage.completed
-                                  ? EMERALD_GREEN
-                                  : isDark
-                                  ? '#1E293B'
-                                  : '#F1F5F9',
-                                borderColor: stage.isCurrent
-                                  ? PRIMARY_ORANGE
-                                  : stage.completed
-                                  ? EMERALD_GREEN
-                                  : isDark
-                                  ? '#334155'
-                                  : '#CBD5E1',
-                              },
-                            ]}
-                          >
-                            <Text style={styles.nodeGlyph}>
-                              {stage.completed && !stage.isCurrent ? '✓' : stage.icon}
-                            </Text>
+                            )}
+                            <View
+                              style={[
+                                styles.nodeCircle,
+                                {
+                                  backgroundColor: stage.isCurrent
+                                    ? PRIMARY_ORANGE
+                                    : stage.completed
+                                    ? EMERALD_GREEN
+                                    : isDark
+                                    ? '#1E293B'
+                                    : '#F1F5F9',
+                                  borderColor: stage.isCurrent
+                                    ? PRIMARY_ORANGE
+                                    : stage.completed
+                                    ? EMERALD_GREEN
+                                    : isDark
+                                    ? '#334155'
+                                    : '#CBD5E1',
+                                },
+                              ]}
+                            >
+                              <Text style={styles.nodeGlyph}>
+                                {stage.completed && !stage.isCurrent ? '✓' : stage.icon}
+                              </Text>
+                            </View>
                           </View>
 
-                          {/* Connector Line between stages */}
                           {!isLast && (
                             <View
                               style={[
@@ -1989,11 +1917,11 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                           )}
                         </View>
 
-                        {/* RIGHT COLUMN: Milestone Card */}
                         <View
                           style={[
                             styles.milestoneCard,
                             {
+                              padding: responsive.isSmallPhone ? 12 : 14,
                               backgroundColor: stage.isCurrent
                                 ? isDark
                                   ? '#1A2438'
@@ -2002,28 +1930,24 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                                 ? isDark
                                   ? '#111C2E'
                                   : '#FAFCFF'
-                                : isDark
-                                ? '#0F172A'
-                                : '#F8FAFC',
+                                : innerTileBg,
                               borderColor: stage.isCurrent
                                 ? PRIMARY_ORANGE
                                 : stage.completed
                                 ? isDark
                                   ? '#1E3A5F'
-                                  : '#E0E7FF'
-                                : isDark
-                                ? '#1E293B'
-                                : '#F1F5F9',
+                                  : '#DBEAFE'
+                                : surfaceBorder,
                             },
                           ]}
                         >
-                          {/* Stage Title + Status Pill */}
                           <View style={styles.stageTitleRow}>
                             <View style={styles.stageTitleLeft}>
                               <Text
                                 style={[
                                   styles.stageTitleText,
                                   {
+                                    fontSize: responsive.ms(14),
                                     color: stage.isCurrent
                                       ? PRIMARY_ORANGE
                                       : stage.completed
@@ -2050,7 +1974,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                                       ? '🛵 IN TRANSIT'
                                       : stage.key === 'dispatched'
                                       ? '🚚 ON HIGHWAY'
-                                      : '⚡ ACTIVE'}
+                                      : '⚡ IN PROGRESS'}
                                   </Text>
                                 </Animated.View>
                               )}
@@ -2078,6 +2002,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                               ]}
                             >
                               <Text
+                                numberOfLines={1}
                                 style={[
                                   styles.stageStatusPillText,
                                   {
@@ -2096,7 +2021,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                             </View>
                           </View>
 
-                          {/* EXACT DATE & TIME BADGE (STRICTLY FROM DATABASE) */}
                           {stage.reachedAt ? (
                             <View
                               style={[
@@ -2105,9 +2029,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                                   backgroundColor: isDark ? '#0B1120' : '#FFFFFF',
                                   borderColor: stage.isCurrent
                                     ? PRIMARY_ORANGE
-                                    : isDark
-                                    ? '#1E293B'
-                                    : '#E2E8F0',
+                                    : surfaceBorder,
                                 },
                               ]}
                             >
@@ -2151,7 +2073,6 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                             </View>
                           ) : null}
 
-                          {/* Stage Narrative Description */}
                           <Text
                             style={[
                               styles.stageDescText,
@@ -2174,8 +2095,9 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                 style={[
                   styles.partnerMasterCard,
                   {
-                    backgroundColor: isDark ? CARD_DARK : '#FFFFFF',
-                    borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                    padding: responsive.cardPadding,
+                    backgroundColor: surfaceBg,
+                    borderColor: surfaceBorder,
                   },
                 ]}
               >
@@ -2209,19 +2131,18 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                         { color: isDark ? '#94A3B8' : '#64748B' },
                       ]}
                     >
-                      📍 {deliveryPartner.assigned_area || 'Patna Central Hub'} Logistics Fleet
+                      📍 {deliveryPartner.assigned_area || 'Patna Central Hub'} Fleet
                     </Text>
                     {deliveryPartner.vehicle_number ? (
                       <View style={styles.vehiclePlatePill}>
                         <Text style={styles.vehiclePlateText}>
-                          🚗 Vehicle: {deliveryPartner.vehicle_number}
+                          🚗 {deliveryPartner.vehicle_number}
                         </Text>
                       </View>
                     ) : null}
                   </View>
                 </View>
 
-                {/* Call & Message Action Buttons */}
                 {deliveryPartner.mobile_number && (
                   <View style={styles.partnerActionsRow}>
                     <TouchableOpacity
@@ -2229,17 +2150,15 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                       onPress={() => handleCallPartner(deliveryPartner.mobile_number)}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.partnerCallBtnText}>
-                        📞 Call Courier
-                      </Text>
+                      <Text style={styles.partnerCallBtnText}>📞 Call Courier</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
                       style={[
                         styles.partnerMsgBtn,
                         {
-                          backgroundColor: isDark ? '#0F172A' : '#F1F5F9',
-                          borderColor: isDark ? '#334155' : '#CBD5E1',
+                          backgroundColor: innerTileBg,
+                          borderColor: surfaceBorder,
                         },
                       ]}
                       onPress={() => handleMessagePartner(deliveryPartner.mobile_number)}
@@ -2258,7 +2177,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                 )}
 
                 <Text style={[styles.partnerPrivacyNote, { color: isDark ? '#64748B' : '#94A3B8' }]}>
-                  🛡️ Contact calls are encrypted and monitored for wholesale logistics safety.
+                  🛡️ Masked logistics contact for verified B2B dispatch safety.
                 </Text>
               </View>
             )}
@@ -2268,8 +2187,9 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
               style={[
                 styles.routeCard,
                 {
-                  backgroundColor: isDark ? CARD_DARK : '#FFFFFF',
-                  borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                  padding: responsive.cardPadding,
+                  backgroundColor: surfaceBg,
+                  borderColor: surfaceBorder,
                 },
               ]}
             >
@@ -2282,7 +2202,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                       { color: isDark ? '#FFFFFF' : '#0F172A' },
                     ]}
                   >
-                    Logistics Route & Delivery Hub
+                    Logistics Route
                   </Text>
                   <Text
                     style={[
@@ -2290,13 +2210,12 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                       { color: isDark ? '#94A3B8' : '#64748B' },
                     ]}
                   >
-                    Origin warehouse to verified merchant delivery gate
+                    Origin depot to registered merchant gate
                   </Text>
                 </View>
               </View>
 
               <View style={styles.routePointsContainer}>
-                {/* Origin */}
                 <View style={styles.routePointRow}>
                   <View style={styles.routePointIconCol}>
                     <View style={[styles.routePointDot, { backgroundColor: DEEP_NAVY }]} />
@@ -2308,7 +2227,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                     />
                   </View>
                   <View style={styles.routePointTextCol}>
-                    <Text style={styles.routePointLabel}>ORIGIN WAREHOUSE</Text>
+                    <Text style={styles.routePointLabel}>ORIGIN DEPOT</Text>
                     <Text
                       style={[
                         styles.routePointName,
@@ -2328,12 +2247,11 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                   </View>
                 </View>
 
-                {/* Destination */}
                 <View style={styles.routePointRow}>
                   <View style={styles.routePointIconCol}>
                     <View style={[styles.routePointDot, { backgroundColor: PRIMARY_ORANGE }]} />
                   </View>
-                  <View style={styles.routePointTextCol}>
+                  <View style={[styles.routePointTextCol, { paddingBottom: 0 }]}>
                     <Text style={styles.routePointLabel}>DESTINATION GATE</Text>
                     <Text
                       style={[
@@ -2357,25 +2275,25 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
               </View>
             </View>
 
-            {/* ================= 8. ORDER ITEMS BREAKDOWN (COLLAPSIBLE) ================= */}
+            {/* ================= 8. ORDER ITEMS BREAKDOWN ================= */}
             {orderItems.length > 0 && (
               <View
                 style={[
                   styles.accordionMasterCard,
                   {
-                    backgroundColor: isDark ? CARD_DARK : '#FFFFFF',
-                    borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                    backgroundColor: surfaceBg,
+                    borderColor: surfaceBorder,
                   },
                 ]}
               >
                 <TouchableOpacity
-                  style={styles.accordionHeaderBtn}
+                  style={[styles.accordionHeaderBtn, { padding: responsive.cardPadding }]}
                   onPress={() => setItemsExpanded((prev) => !prev)}
                   activeOpacity={0.7}
                 >
                   <View style={styles.accordionHeaderLeft}>
                     <Text style={styles.accordionHeaderIcon}>📦</Text>
-                    <View>
+                    <View style={{ flex: 1 }}>
                       <Text
                         style={[
                           styles.accordionHeaderTitle,
@@ -2394,12 +2312,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                       </Text>
                     </View>
                   </View>
-                  <View
-                    style={[
-                      styles.chevronPill,
-                      { backgroundColor: isDark ? '#0F172A' : '#F1F5F9' },
-                    ]}
-                  >
+                  <View style={[styles.chevronPill, { backgroundColor: innerTileBg }]}>
                     <Text
                       style={[
                         styles.chevronText,
@@ -2412,7 +2325,12 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                 </TouchableOpacity>
 
                 {itemsExpanded && (
-                  <View style={styles.accordionBodyContent}>
+                  <View
+                    style={[
+                      styles.accordionBodyContent,
+                      { paddingHorizontal: responsive.cardPadding },
+                    ]}
+                  >
                     {orderItems.map((item, idx) => {
                       const itemName = item.product_name || item.name || 'Product Item';
                       const itemQty = item.quantity || item.qty || 1;
@@ -2445,7 +2363,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                                 { color: isDark ? '#94A3B8' : '#64748B' },
                               ]}
                             >
-                              Quantity: {itemQty} Units × {formatCurrency(itemPrice)}
+                              {itemQty} Units × {formatCurrency(itemPrice)}
                             </Text>
                           </View>
                           <Text
@@ -2464,31 +2382,31 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
               </View>
             )}
 
-            {/* ================= 9. INVOICE & TAX SUMMARY (COLLAPSIBLE) ================= */}
+            {/* ================= 9. INVOICE & TAX SUMMARY ================= */}
             <View
               style={[
                 styles.accordionMasterCard,
                 {
-                  backgroundColor: isDark ? CARD_DARK : '#FFFFFF',
-                  borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                  backgroundColor: surfaceBg,
+                  borderColor: surfaceBorder,
                 },
               ]}
             >
               <TouchableOpacity
-                style={styles.accordionHeaderBtn}
+                style={[styles.accordionHeaderBtn, { padding: responsive.cardPadding }]}
                 onPress={() => setReceiptExpanded((prev) => !prev)}
                 activeOpacity={0.7}
               >
                 <View style={styles.accordionHeaderLeft}>
                   <Text style={styles.accordionHeaderIcon}>🧾</Text>
-                  <View>
+                  <View style={{ flex: 1 }}>
                     <Text
                       style={[
                         styles.accordionHeaderTitle,
                         { color: isDark ? '#FFFFFF' : '#0F172A' },
                       ]}
                     >
-                      Invoice & Financial Breakdown
+                      Invoice & Tax Summary
                     </Text>
                     <Text
                       style={[
@@ -2496,16 +2414,11 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                         { color: isDark ? '#94A3B8' : '#64748B' },
                       ]}
                     >
-                      GST, logistics charge & payable total
+                      GST, shipping & payable total
                     </Text>
                   </View>
                 </View>
-                <View
-                  style={[
-                    styles.chevronPill,
-                    { backgroundColor: isDark ? '#0F172A' : '#F1F5F9' },
-                  ]}
-                >
+                <View style={[styles.chevronPill, { backgroundColor: innerTileBg }]}>
                   <Text
                     style={[
                       styles.chevronText,
@@ -2518,7 +2431,12 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
               </TouchableOpacity>
 
               {receiptExpanded && (
-                <View style={styles.accordionBodyContent}>
+                <View
+                  style={[
+                    styles.accordionBodyContent,
+                    { paddingHorizontal: responsive.cardPadding },
+                  ]}
+                >
                   <View style={styles.invoiceLineRow}>
                     <Text
                       style={[
@@ -2526,7 +2444,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                         { color: isDark ? '#94A3B8' : '#64748B' },
                       ]}
                     >
-                      Order Placed Timestamp
+                      Order Placed
                     </Text>
                     <Text
                       style={[
@@ -2562,7 +2480,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                   {Number(order.discount_total || 0) > 0 && (
                     <View style={styles.invoiceLineRow}>
                       <Text style={[styles.invoiceLabel, { color: EMERALD_GREEN }]}>
-                        Special Volume Discount
+                        Volume Discount
                       </Text>
                       <Text style={[styles.invoiceVal, { color: EMERALD_GREEN }]}>
                         - {formatCurrency(order.discount_total)}
@@ -2578,7 +2496,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                           { color: isDark ? '#94A3B8' : '#64748B' },
                         ]}
                       >
-                        GST (Central + State Tax)
+                        GST Tax
                       </Text>
                       <Text
                         style={[
@@ -2598,7 +2516,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                         { color: isDark ? '#94A3B8' : '#64748B' },
                       ]}
                     >
-                      Logistics / Delivery Surcharge
+                      Shipping Charge
                     </Text>
                     <Text
                       style={[
@@ -2608,7 +2526,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                     >
                       {Number(order.shipping_fee || 0) > 0
                         ? formatCurrency(order.shipping_fee)
-                        : 'FREE EXPRESS'}
+                        : 'FREE'}
                     </Text>
                   </View>
 
@@ -2624,7 +2542,7 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                         { color: isDark ? '#FFFFFF' : '#0F172A' },
                       ]}
                     >
-                      Grand Total Amount
+                      Grand Total
                     </Text>
                     <Text style={[styles.invoiceGrandTotalValue, { color: PRIMARY_ORANGE }]}>
                       {formatCurrency(order.total_amount || 0)}
@@ -2635,13 +2553,12 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
             </View>
           </>
         ) : (
-          /* ================= EMPTY STATE ================= */
           <View
             style={[
               styles.emptyOrderBox,
               {
-                backgroundColor: isDark ? CARD_DARK : '#FFFFFF',
-                borderColor: isDark ? '#1E293B' : '#E2E8F0',
+                backgroundColor: surfaceBg,
+                borderColor: surfaceBorder,
               },
             ]}
           >
@@ -2660,19 +2577,17 @@ export const TrackOrderScreen: React.FC<{ route: any; navigation: any }> = ({
                 { color: isDark ? '#94A3B8' : '#64748B' },
               ]}
             >
-              Please enter an Order ID or tap any order from the top selector carousel to monitor real-time tracking.
+              Tap the search icon above and enter an Order ID or reference code to view real-time tracking.
             </Text>
           </View>
         )}
 
-        {/* BOTTOM SPACING */}
-        <View style={{ height: 60 }} />
+        <View style={{ height: 50 }} />
       </ScrollView>
     </Animated.View>
   );
 };
 
-// ================= STYLESHEET =================
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -2703,73 +2618,111 @@ const styles = StyleSheet.create({
     maxWidth: 260,
   },
 
-  // 1. Top Bar
+  // 1. Clean Top Bar
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 10,
     borderBottomWidth: 1,
+    gap: 10,
   },
-  backPillBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 20,
+  circleNavBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexShrink: 0,
   },
-  backPillText: {
-    fontSize: 13,
+  circleBackChevron: {
+    fontSize: 22,
     fontWeight: '700',
+    marginTop: -2,
   },
-  radarPill: {
+  topCenterCol: {
+    flex: 1,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+  },
+  topHeaderTitle: {
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  liveSubtitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    gap: 6,
+    gap: 5,
+    marginTop: 1,
   },
   radarDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
     backgroundColor: EMERALD_GREEN,
   },
-  radarPillText: {
-    fontSize: 11,
+  liveSubtitleText: {
+    fontSize: 9.5,
     fontWeight: '800',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
   },
   topActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
-  iconActionBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: 'center',
+  consoleToolbarCard: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 18,
+    borderWidth: 1.2,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 12,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  consoleToolbarTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  consolePillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  consolePillBtnText: {
+    fontSize: 11.5,
+    fontWeight: '800',
   },
   iconActionGlyph: {
     fontSize: 15,
+    fontWeight: '700',
   },
 
   scrollContainer: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 16,
     paddingTop: 14,
   },
 
   // 2. Search Drawer Card
   searchDrawerCard: {
-    padding: 16,
     borderRadius: 20,
     borderWidth: 1.5,
-    marginBottom: 16,
+    marginBottom: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08,
@@ -2777,14 +2730,14 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   searchHeaderRow: {
-    marginBottom: 12,
+    marginBottom: 10,
   },
   searchDrawerTitle: {
     fontSize: 15,
     fontWeight: '800',
   },
   searchDrawerSub: {
-    fontSize: 12,
+    fontSize: 11.5,
     marginTop: 2,
   },
   searchInputRow: {
@@ -2793,15 +2746,15 @@ const styles = StyleSheet.create({
   },
   searchInputField: {
     flex: 1,
-    height: 44,
+    height: 42,
     borderWidth: 1,
     borderRadius: 12,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     fontSize: 13,
   },
   searchSubmitBtn: {
-    height: 44,
-    paddingHorizontal: 20,
+    height: 42,
+    paddingHorizontal: 18,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
@@ -2817,234 +2770,218 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontWeight: '600',
   },
-  searchSuggestionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 10,
-    gap: 8,
-  },
-  searchSuggestionsLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  searchSuggestionChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
-    marginRight: 6,
-  },
-  searchSuggestionChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
 
-  // 3. Quick Switch Carousel
+  // 3. Quick Switch Pills
   quickSwitchWrapper: {
-    marginBottom: 16,
-  },
-  quickSwitchHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-    paddingHorizontal: 2,
-  },
-  quickSwitchTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-  },
-  quickSwitchCount: {
-    fontSize: 11,
-    fontWeight: '700',
+    marginBottom: 14,
   },
   quickSwitchScroll: {
-    gap: 10,
-    paddingRight: 10,
+    gap: 8,
+    paddingRight: 8,
   },
-  quickSwitchCard: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    minWidth: 150,
-  },
-  quickSwitchCardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
+  quickSwitchPill: {
+    paddingVertical: 9,
+    paddingHorizontal: 13,
+    borderRadius: 14,
+    borderWidth: 1,
+    minWidth: 132,
   },
   quickSwitchRef: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
-  selectedPillDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#FFFFFF',
-  },
-  quickSwitchCardBottom: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 6,
-  },
-  quickSwitchAmount: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  quickSwitchStatus: {
-    fontSize: 10,
-    fontWeight: '700',
+  quickSwitchMeta: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    marginTop: 2,
   },
 
-  // 4. Hero Live Order Card
+  // 4. Hero Card (Frosted Liquid Glass New UI Parity)
   heroContainer: {
     borderRadius: 24,
-    borderWidth: 1.5,
+    borderWidth: 1.2,
     overflow: 'hidden',
-    marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.1,
-    shadowRadius: 14,
-    elevation: 4,
+    position: 'relative',
+    marginBottom: 14,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 20,
+    elevation: 5,
+  },
+  heroTopSpecular: {
+    position: 'absolute',
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 1.5,
+    opacity: 0.9,
+  },
+  heroGlowRight: {
+    position: 'absolute',
+    right: -30,
+    top: -30,
+    width: 140,
+    height: 140,
+    borderRadius: 70,
   },
   heroAccentBar: {
-    height: 5,
-    backgroundColor: PRIMARY_ORANGE,
+    height: 4,
     width: '100%',
-  },
-  heroInnerPadding: {
-    padding: 18,
   },
   heroTopMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
     marginBottom: 12,
   },
   orderRefPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    gap: 4,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    gap: 5,
+    flexShrink: 1,
   },
   orderRefPrefix: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
     color: '#94A3B8',
+    letterSpacing: 0.5,
   },
   orderRefValue: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
     letterSpacing: 0.3,
   },
   orderRefCopyGlyph: {
     fontSize: 11,
     color: PRIMARY_ORANGE,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   heroStatusPill: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 20,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
     borderWidth: 1,
+    flexShrink: 1,
   },
   heroStatusText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
-    letterSpacing: 0.4,
+    letterSpacing: 0.3,
+  },
+  heroHeadlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
   },
   heroMainHeadline: {
-    fontSize: 22,
     fontWeight: '900',
     letterSpacing: -0.4,
-    marginBottom: 14,
+    flexShrink: 1,
+  },
+  stepProgressPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  stepProgressText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   etaBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
-    borderRadius: 18,
-    borderWidth: 1.2,
-    marginBottom: 16,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginBottom: 14,
     gap: 12,
   },
   etaVehicleIconWrapper: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#FFEDD5',
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     justifyContent: 'center',
     alignItems: 'center',
+    flexShrink: 0,
   },
   etaVehicleGlyph: {
-    fontSize: 22,
+    fontSize: 20,
   },
   etaTextCol: {
     flex: 1,
   },
+  revisedTagWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 3,
+  },
   etaTitleText: {
-    fontSize: 13,
     fontWeight: '800',
     lineHeight: 18,
   },
   etaSyncMetaText: {
     fontSize: 11,
     marginTop: 2,
+    lineHeight: 15,
   },
-  metricsGrid: {
+  metricsGrid2x2: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     gap: 8,
   },
-  metricTile: {
-    flex: 1,
+  metricTile2x2: {
+    width: '48.6%',
     paddingVertical: 10,
-    paddingHorizontal: 8,
+    paddingHorizontal: 12,
     borderRadius: 14,
-    alignItems: 'center',
+    borderWidth: 1,
   },
   metricLabel: {
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: '800',
     color: '#94A3B8',
     letterSpacing: 0.4,
-    marginBottom: 4,
+    marginBottom: 3,
   },
   metricValueBold: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
   },
   metricValue: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 
   // Awaiting & Cancelled Cards
   awaitingCard: {
-    padding: 16,
     borderRadius: 20,
-    borderWidth: 1.5,
-    marginBottom: 16,
+    borderWidth: 1.2,
+    marginBottom: 14,
   },
   awaitingTopRow: {
     flexDirection: 'row',
     gap: 12,
+    alignItems: 'flex-start',
   },
   awaitingHourglassIcon: {
-    fontSize: 24,
+    fontSize: 22,
   },
   awaitingTitle: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '800',
-    marginBottom: 4,
+    marginBottom: 3,
   },
   awaitingBody: {
     fontSize: 12,
@@ -3052,193 +2989,184 @@ const styles = StyleSheet.create({
   },
   cancelledCard: {
     flexDirection: 'row',
-    padding: 16,
     borderRadius: 20,
-    borderWidth: 1.5,
-    marginBottom: 16,
+    borderWidth: 1.2,
+    marginBottom: 14,
     gap: 12,
+    alignItems: 'flex-start',
   },
   cancelledIcon: {
-    fontSize: 24,
+    fontSize: 22,
   },
   cancelledTitle: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '800',
-    marginBottom: 4,
+    marginBottom: 3,
   },
   cancelledBody: {
     fontSize: 12,
     lineHeight: 17,
   },
 
-  // 5. The Animated Fulfillment Journey
+  // 5. Fulfillment Journey
   journeyMasterCard: {
-    borderRadius: 24,
-    borderWidth: 1.5,
-    padding: 18,
-    marginBottom: 16,
+    borderRadius: 22,
+    borderWidth: 1,
+    marginBottom: 14,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
     elevation: 3,
   },
   journeyHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
     gap: 8,
   },
   journeyMasterTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '900',
     letterSpacing: -0.3,
-    flexShrink: 1,
   },
   journeyMasterSub: {
-    fontSize: 12,
+    fontSize: 11.5,
     marginTop: 2,
   },
   verifiedBadgePill: {
     paddingVertical: 5,
     paddingHorizontal: 10,
-    borderRadius: 14,
+    borderRadius: 999,
     flexShrink: 0,
   },
   verifiedBadgeText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
   },
 
-  // Stepper Overview Box
+  // Auto-fit 7-step rail
   stepperSummaryBox: {
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
     paddingVertical: 14,
-    paddingHorizontal: 10,
-    marginBottom: 20,
+    paddingHorizontal: 6,
+    marginBottom: 16,
     position: 'relative',
   },
-  stepperTrackBg: {
+  stepperRailContainer: {
     position: 'absolute',
-    top: 26,
-    left: 24,
-    right: 24,
+    top: 25,
+    left: '7.5%',
+    right: '7.5%',
     height: 3,
+    zIndex: 1,
+  },
+  stepperTrackBg: {
+    ...StyleSheet.absoluteFillObject,
     borderRadius: 2,
   },
   stepperTrackFill: {
     position: 'absolute',
-    top: 26,
-    left: 24,
+    top: 0,
+    left: 0,
     height: 3,
     borderRadius: 2,
   },
   stepperNodesRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    zIndex: 2,
   },
-  miniStepCol: {
+  miniStepColFlex: {
+    flex: 1,
     alignItems: 'center',
-    width: (SCREEN_WIDTH - 84) / 7,
+    paddingHorizontal: 1,
   },
   miniStepCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
     borderWidth: 1.5,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 4,
-    zIndex: 2,
+    marginBottom: 5,
   },
   miniStepIconText: {
-    fontSize: 11,
+    fontSize: 10.5,
     color: '#FFFFFF',
     fontWeight: '800',
   },
   miniStepLabel: {
-    fontSize: 8,
     textAlign: 'center',
   },
 
-  // Vertical Detailed Timeline
+  // Vertical Timeline
   timelineVerticalList: {
-    marginTop: 4,
+    marginTop: 2,
   },
   timelineStageRow: {
     flexDirection: 'row',
-    marginBottom: 14,
+    marginBottom: 12,
   },
   nodeColumn: {
     alignItems: 'center',
-    width: 44,
     marginRight: 10,
+  },
+  nodeOrbWrap: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
     position: 'relative',
   },
   activeHaloRing: {
     position: 'absolute',
-    top: -6,
-    left: 0,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     borderWidth: 2,
-    zIndex: 1,
-  },
-  activeInnerRing: {
-    position: 'absolute',
-    top: -2,
-    left: 4,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    zIndex: 1,
   },
   nodeCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     borderWidth: 2,
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 2,
   },
   nodeGlyph: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#FFFFFF',
     fontWeight: '800',
   },
   connectorLine: {
     width: 2.5,
     flex: 1,
-    marginVertical: 4,
+    marginVertical: 3,
     borderRadius: 2,
   },
   milestoneCard: {
     flex: 1,
-    borderRadius: 18,
-    borderWidth: 1.2,
-    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
   },
   stageTitleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: 8,
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 6,
   },
   stageTitleLeft: {
     flex: 1,
-    marginRight: 8,
+    minWidth: 120,
   },
   stageTitleText: {
-    fontSize: 15,
     fontWeight: '800',
+    lineHeight: 19,
   },
   liveBadgeWrapper: {
-    marginTop: 3,
+    marginTop: 2,
   },
   liveVehicleIcon: {
     fontSize: 10,
@@ -3247,24 +3175,27 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   stageStatusPill: {
-    paddingVertical: 4,
+    paddingVertical: 3.5,
     paddingHorizontal: 8,
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
+    flexShrink: 0,
   },
   stageStatusPillText: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
   },
   dateTimeChipRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 12,
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    borderRadius: 10,
     borderWidth: 1,
-    marginBottom: 8,
+    marginBottom: 6,
     alignSelf: 'flex-start',
+    gap: 6,
   },
   dateTimeBadgeGroup: {
     flexDirection: 'row',
@@ -3272,7 +3203,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   dateTimeGlyph: {
-    fontSize: 12,
+    fontSize: 11.5,
   },
   dateTimeText: {
     fontSize: 11,
@@ -3280,43 +3211,37 @@ const styles = StyleSheet.create({
   },
   dateTimeDivider: {
     width: 1,
-    height: 12,
-    marginHorizontal: 8,
+    height: 11,
   },
   stageDescText: {
     fontSize: 12,
     lineHeight: 17,
   },
 
-  // 6. Delivery Executive Card
+  // 6. Delivery Partner Card
   partnerMasterCard: {
-    borderRadius: 24,
-    borderWidth: 1.5,
-    padding: 18,
-    marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 3,
+    borderRadius: 22,
+    borderWidth: 1,
+    marginBottom: 14,
   },
   partnerTopLayout: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
     marginBottom: 14,
   },
   partnerAvatarCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     backgroundColor: PRIMARY_ORANGE,
     justifyContent: 'center',
     alignItems: 'center',
     position: 'relative',
+    flexShrink: 0,
   },
   partnerAvatarInitial: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
     color: '#FFFFFF',
   },
@@ -3324,9 +3249,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: -2,
     right: -2,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
     backgroundColor: EMERALD_GREEN,
     borderWidth: 2,
     borderColor: '#FFFFFF',
@@ -3334,7 +3259,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   partnerVerifiedCheck: {
-    fontSize: 10,
+    fontSize: 9.5,
     color: '#FFFFFF',
     fontWeight: '900',
   },
@@ -3348,14 +3273,14 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   partnerNameTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '800',
   },
   verifiedPartnerPill: {
     backgroundColor: '#DCFCE7',
     paddingVertical: 2,
     paddingHorizontal: 8,
-    borderRadius: 10,
+    borderRadius: 999,
   },
   verifiedPartnerPillText: {
     fontSize: 10,
@@ -3386,8 +3311,8 @@ const styles = StyleSheet.create({
   },
   partnerCallBtn: {
     flex: 1,
-    height: 44,
-    borderRadius: 14,
+    height: 42,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -3397,9 +3322,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   partnerMsgBtn: {
-    width: 74,
-    height: 44,
-    borderRadius: 14,
+    width: 78,
+    height: 42,
+    borderRadius: 12,
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
@@ -3416,10 +3341,9 @@ const styles = StyleSheet.create({
 
   // 7. Route Card
   routeCard: {
-    borderRadius: 24,
-    borderWidth: 1.5,
-    padding: 18,
-    marginBottom: 16,
+    borderRadius: 22,
+    borderWidth: 1,
+    marginBottom: 14,
   },
   routeHeaderRow: {
     flexDirection: 'row',
@@ -3428,14 +3352,14 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   routeHeaderIcon: {
-    fontSize: 22,
+    fontSize: 20,
   },
   routeHeaderTitle: {
     fontSize: 15,
     fontWeight: '800',
   },
   routeHeaderSub: {
-    fontSize: 12,
+    fontSize: 11.5,
     marginTop: 2,
   },
   routePointsContainer: {
@@ -3445,19 +3369,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   routePointIconCol: {
-    width: 24,
+    width: 20,
     alignItems: 'center',
   },
   routePointDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    marginTop: 2,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginTop: 3,
   },
   routePointLine: {
     width: 2,
-    height: 42,
-    marginVertical: 2,
+    flex: 1,
+    minHeight: 34,
+    marginVertical: 3,
   },
   routePointTextCol: {
     flex: 1,
@@ -3465,7 +3390,7 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
   },
   routePointLabel: {
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: '800',
     color: '#94A3B8',
     letterSpacing: 0.5,
@@ -3478,84 +3403,92 @@ const styles = StyleSheet.create({
   routePointSub: {
     fontSize: 12,
     marginTop: 2,
+    lineHeight: 17,
   },
 
-  // 8 & 9. Accordions (Items & Invoice)
+  // 8 & 9. Accordions
   accordionMasterCard: {
-    borderRadius: 24,
-    borderWidth: 1.5,
+    borderRadius: 22,
+    borderWidth: 1,
     overflow: 'hidden',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   accordionHeaderBtn: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 18,
+    gap: 10,
   },
   accordionHeaderLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
   accordionHeaderIcon: {
-    fontSize: 22,
+    fontSize: 20,
   },
   accordionHeaderTitle: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '800',
   },
   accordionHeaderSub: {
-    fontSize: 12,
+    fontSize: 11.5,
     marginTop: 2,
   },
   chevronPill: {
     paddingVertical: 6,
     paddingHorizontal: 10,
-    borderRadius: 12,
+    borderRadius: 10,
+    flexShrink: 0,
   },
   chevronText: {
     fontSize: 11,
     fontWeight: '700',
   },
   accordionBodyContent: {
-    paddingHorizontal: 18,
-    paddingBottom: 16,
+    paddingBottom: 14,
   },
   itemEntryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 10,
+    gap: 12,
   },
   itemMetaCol: {
     flex: 1,
-    marginRight: 10,
   },
   itemNameText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   itemQtyRateText: {
-    fontSize: 12,
+    fontSize: 11.5,
     marginTop: 2,
   },
   itemTotalAmount: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
+    flexShrink: 0,
   },
   invoiceLineRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    alignItems: 'center',
+    paddingVertical: 7,
+    gap: 12,
   },
   invoiceLabel: {
-    fontSize: 13,
+    flex: 1,
+    fontSize: 12.5,
     fontWeight: '600',
   },
   invoiceVal: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
+    textAlign: 'right',
+    flexShrink: 1,
   },
   invoiceTotalDividerRow: {
     flexDirection: 'row',
@@ -3563,41 +3496,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: 12,
     marginTop: 6,
-    borderTopWidth: 1.2,
+    borderTopWidth: 1,
+    gap: 12,
   },
   invoiceGrandTotalLabel: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '900',
   },
   invoiceGrandTotalValue: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '900',
   },
 
-  // Empty Box
   emptyOrderBox: {
-    padding: 32,
-    borderRadius: 24,
-    borderWidth: 1.5,
+    padding: 28,
+    borderRadius: 22,
+    borderWidth: 1,
     alignItems: 'center',
     marginVertical: 20,
   },
   emptyOrderIcon: {
-    fontSize: 36,
-    marginBottom: 12,
+    fontSize: 34,
+    marginBottom: 10,
   },
   emptyOrderTitle: {
-    fontSize: 17,
+    fontSize: 16.5,
     fontWeight: '800',
     marginBottom: 6,
   },
   emptyOrderSub: {
-    fontSize: 13,
+    fontSize: 12.5,
     textAlign: 'center',
     lineHeight: 18,
   },
 
-  // Rescheduled Mini Badges inside Hero Card
+  // Rescheduled & Timeline Styles
   rescheduledBadgeMini: {
     backgroundColor: '#FFEDD5',
     paddingHorizontal: 7,
@@ -3617,40 +3550,38 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textDecorationLine: 'line-through',
   },
-
-
-  // Rescheduled Notice & Customer Apology Card
   rescheduleCard: {
-    padding: 16,
     borderRadius: 20,
-    borderWidth: 1.5,
-    marginBottom: 16,
-    shadowColor: '#B45309',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    elevation: 3,
+    borderWidth: 1.2,
+    marginBottom: 14,
   },
   rescheduleHeaderRow: {
     flexDirection: 'row',
     gap: 12,
     alignItems: 'flex-start',
-    marginBottom: 14,
+    marginBottom: 12,
   },
   rescheduleIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: '#FEF3C7',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#FDE68A',
+    flexShrink: 0,
+  },
+  rescheduleTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   rescheduleTitle: {
     fontSize: 14,
     fontWeight: '800',
-    letterSpacing: 0.2,
+    flexShrink: 1,
   },
   userOnlyPill: {
     backgroundColor: '#FEF2F2',
@@ -3664,7 +3595,7 @@ const styles = StyleSheet.create({
     fontSize: 8.5,
     fontWeight: '900',
     color: '#B91C1C',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   rescheduleSubtitle: {
     fontSize: 11.5,
@@ -3672,25 +3603,24 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   apologyQuoteBox: {
-    padding: 14,
-    borderRadius: 14,
+    padding: 12,
+    borderRadius: 12,
     borderWidth: 1,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   apologyQuoteText: {
-    fontSize: 12.5,
-    lineHeight: 19,
+    fontSize: 12,
+    lineHeight: 18,
     fontWeight: '600',
     fontStyle: 'italic',
   },
   scheduleComparisonRow: {
-    flexDirection: 'row',
-    gap: 10,
+    gap: 8,
   },
   scheduleCompBox: {
     flex: 1,
-    padding: 12,
-    borderRadius: 14,
+    padding: 10,
+    borderRadius: 12,
     borderWidth: 1,
   },
   scheduleCompLabel: {
@@ -3698,47 +3628,39 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#64748B',
     letterSpacing: 0.4,
-    marginBottom: 4,
+    marginBottom: 3,
   },
   scheduleCompValue: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   scheduleCompValueBold: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '900',
   },
-  scheduleCompMeta: {
-    fontSize: 10,
-    fontWeight: '600',
-    marginTop: 3,
-  },
-
-  // Complete Delivery Timeline & Revision History Card
   timelineCard: {
-    padding: 16,
     borderRadius: 20,
-    borderWidth: 1.2,
-    marginBottom: 16,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
+    borderWidth: 1,
+    marginBottom: 14,
   },
   timelineHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 16,
-    paddingBottom: 12,
+    alignItems: 'center',
+    marginBottom: 14,
+    paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    gap: 8,
+  },
+  timelineTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
   },
   timelineMainTitle: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '800',
-    letterSpacing: 0.2,
   },
   auditShieldBadge: {
     backgroundColor: '#ECFDF5',
@@ -3757,39 +3679,41 @@ const styles = StyleSheet.create({
   timelineSubText: {
     fontSize: 11,
     fontWeight: '500',
-    marginTop: 3,
+    marginTop: 2,
   },
   expandTimelineBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    flexShrink: 0,
   },
   timelineStepContainer: {
-    paddingLeft: 4,
+    paddingLeft: 2,
   },
   timelineStepRow: {
     flexDirection: 'row',
-    minHeight: 64,
+    minHeight: 54,
   },
   timelineStepIconCol: {
-    width: 28,
+    width: 24,
     alignItems: 'center',
-    marginRight: 12,
+    marginRight: 10,
   },
   timelineStepDot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   timelineStepLine: {
     width: 2,
     flex: 1,
-    marginVertical: 4,
+    marginVertical: 3,
   },
   timelineStepContent: {
     flex: 1,
-    paddingBottom: 16,
+    paddingBottom: 12,
   },
   timelineStepHeaderRow: {
     flexDirection: 'row',
@@ -3802,57 +3726,22 @@ const styles = StyleSheet.create({
   timelineStepTitle: {
     fontSize: 13,
     fontWeight: '800',
+    flexShrink: 1,
   },
   revisionTag: {
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
+    flexShrink: 0,
   },
   revisionTagText: {
-    fontSize: 9,
+    fontSize: 8.5,
     fontWeight: '800',
     letterSpacing: 0.3,
   },
   timelineStepTime: {
-    fontSize: 12.5,
+    fontSize: 12,
     marginTop: 1,
-  },
-  timelineStepDesc: {
-    fontSize: 11,
-    lineHeight: 16,
-    marginTop: 3,
-  },
-  onScheduleNote: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    marginVertical: 4,
-  },
-  onScheduleNoteText: {
-    flex: 1,
-    fontSize: 11.5,
-    lineHeight: 16,
-    fontWeight: '500',
-  },
-  auditFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 8,
-    paddingTop: 12,
-    borderTopWidth: 1,
-  },
-  auditFooterIcon: {
-    fontSize: 14,
-  },
-  auditFooterText: {
-    flex: 1,
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: '500',
   },
 });

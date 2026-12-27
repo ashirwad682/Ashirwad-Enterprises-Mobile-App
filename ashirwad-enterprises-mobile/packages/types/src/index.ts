@@ -167,11 +167,14 @@ export interface WalletTransaction {
   reason?: string;
   transaction_type?: string;
   closing_balance?: number;
+  balance_after?: number;
   order_id?: string;
   payment_reference?: string;
   status?: string;
   reference_id?: string;
+  initiated_by?: string;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface WalletData {

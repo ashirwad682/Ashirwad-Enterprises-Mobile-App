@@ -47,6 +47,8 @@ import {
 } from '@ashirwad/api';
 import { AshirwadRazorpayModal, RazorpayModalOptions, RazorpayPaymentSuccessData } from '../components/AshirwadRazorpayModal';
 import { AshirwadGlobalHeader } from '../components/AshirwadGlobalHeader';
+import { CheckoutScreenNewUI } from '../components/CheckoutScreenNewUI';
+
 
 const DEFAULT_PRODUCT_IMAGE =
   'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=500&auto=format&fit=crop&q=60';
@@ -149,22 +151,95 @@ function calculateAdminOfferSavings(offer: any, items: any[], subtotal: number, 
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-// ─── Layer 3: Premium Star & Sparkle Celebration Elements ───
-// Strictly Stars, Sparkles, and Micro Glowing Particles (No flowers or floral items)
+// ─── Layer 3: Premium Star, Sparkle & Celebration Burst Elements ───
 const SPARKLE_BURST_ITEMS = [
-  { symbol: '✦', color: '#f59e0b', size: 16 },
-  { symbol: '✧', color: '#10b981', size: 15 },
-  { symbol: '✨', color: '#ea580c', size: 17 },
-  { symbol: '★', color: '#d97706', size: 14 },
-  { symbol: '✦', color: '#2563eb', size: 16 },
-  { symbol: '✧', color: '#f59e0b', size: 15 },
+  { symbol: '✦', color: '#f59e0b', size: 17 },
+  { symbol: '✧', color: '#10b981', size: 16 },
+  { symbol: '✨', color: '#ea580c', size: 18 },
+  { symbol: '★', color: '#d97706', size: 15 },
+  { symbol: '✦', color: '#2563eb', size: 17 },
+  { symbol: '✧', color: '#f59e0b', size: 16 },
   { symbol: '✨', color: '#10b981', size: 18 },
-  { symbol: '★', color: '#ea580c', size: 14 },
-  { symbol: '✦', color: '#d97706', size: 16 },
-  { symbol: '✧', color: '#3b82f6', size: 15 },
-  { symbol: '✨', color: '#f59e0b', size: 17 },
-  { symbol: '★', color: '#10b981', size: 14 },
+  { symbol: '★', color: '#ea580c', size: 15 },
+  { symbol: '✦', color: '#d97706', size: 17 },
+  { symbol: '✧', color: '#3b82f6', size: 16 },
+  { symbol: '✨', color: '#f59e0b', size: 18 },
+  { symbol: '★', color: '#10b981', size: 15 },
+  { symbol: '✦', color: '#0ea5e9', size: 15 },
+  { symbol: '✧', color: '#10b981', size: 16 },
+  { symbol: '★', color: '#f59e0b', size: 14 },
+  { symbol: '✨', color: '#2563eb', size: 16 },
 ];
+
+const CONFETTI_SHOWER_ITEMS = [
+  { id: 1, x: 10, color: '#10b981', w: 7, h: 12, delay: 40, dur: 2100, spin: '160deg' },
+  { id: 2, x: 20, color: '#f59e0b', w: 6, h: 10, delay: 140, dur: 2300, spin: '-180deg' },
+  { id: 3, x: 31, color: '#2563eb', w: 8, h: 11, delay: 90, dur: 2000, spin: '210deg' },
+  { id: 4, x: 43, color: '#ea580c', w: 6, h: 12, delay: 220, dur: 2400, spin: '-140deg' },
+  { id: 5, x: 56, color: '#10b981', w: 7, h: 10, delay: 60, dur: 2200, spin: '190deg' },
+  { id: 6, x: 67, color: '#fbbf24', w: 6, h: 13, delay: 180, dur: 2500, spin: '-220deg' },
+  { id: 7, x: 78, color: '#3b82f6', w: 8, h: 11, delay: 110, dur: 2150, spin: '175deg' },
+  { id: 8, x: 89, color: '#10b981', w: 6, h: 12, delay: 260, dur: 2350, spin: '-195deg' },
+  { id: 9, x: 15, color: '#fbbf24', w: 5, h: 9, delay: 320, dur: 2450, spin: '150deg' },
+  { id: 10, x: 84, color: '#ea580c', w: 5, h: 9, delay: 290, dur: 2250, spin: '-160deg' },
+];
+
+const ConfettiShowerRibbon: React.FC<{
+  item: (typeof CONFETTI_SHOWER_ITEMS)[number];
+  active: boolean;
+}> = ({ item, active }) => {
+  const dropAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!active) return;
+    dropAnim.setValue(0);
+    const anim = Animated.sequence([
+      Animated.delay(item.delay),
+      Animated.timing(dropAnim, {
+        toValue: 1,
+        duration: item.dur,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [active, dropAnim, item.delay, item.dur]);
+
+  const translateY = dropAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-18, 250],
+  });
+  const translateX = dropAnim.interpolate({
+    inputRange: [0, 0.5, 1],
+    outputRange: [0, item.id % 2 === 0 ? 14 : -14, item.id % 2 === 0 ? -8 : 8],
+  });
+  const opacity = dropAnim.interpolate({
+    inputRange: [0, 0.12, 0.72, 1],
+    outputRange: [0, 0.92, 0.65, 0],
+  });
+  const rotate = dropAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', item.spin],
+  });
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        left: (SCREEN_WIDTH * item.x) / 100,
+        top: 6,
+        width: item.w,
+        height: item.h,
+        borderRadius: 2.5,
+        backgroundColor: item.color,
+        opacity,
+        transform: [{ translateY }, { translateX }, { rotate }],
+      }}
+    />
+  );
+};
 
 interface AmbientParticleItem {
   id: number;
@@ -353,6 +428,11 @@ const PremiumSparklesCelebrationBackground: React.FC<{ active: boolean }> = ({ a
       />
       <View style={styles.ambientGlowHaloInner} />
 
+      {/* Confetti Ribbon Shower */}
+      {CONFETTI_SHOWER_ITEMS.map((confetti) => (
+        <ConfettiShowerRibbon key={`confetti-${confetti.id}`} item={confetti} active={active} />
+      ))}
+
       {/* Layer 3: Animated Stars + Sparkles + Small Glowing Particles */}
       {AMBIENT_PARTICLES.map((particle) => (
         <AmbientSparkleParticle
@@ -365,41 +445,69 @@ const PremiumSparklesCelebrationBackground: React.FC<{ active: boolean }> = ({ a
   );
 };
 
-// ─── Layer 4: Order Success Checkmark & Sparkle Pop ───
+// ─── Layer 4: Order Success Checkmark & Multi-Wave Celebration Pop ───
 const SuccessSparkleCheckmark: React.FC<{ active: boolean }> = ({ active }) => {
   const checkScale = useRef(new Animated.Value(0.2)).current;
   const rippleScale = useRef(new Animated.Value(0.8)).current;
   const rippleOpacity = useRef(new Animated.Value(0)).current;
+  const ripple2Scale = useRef(new Animated.Value(0.8)).current;
+  const ripple2Opacity = useRef(new Animated.Value(0)).current;
   const burstAnim = useRef(new Animated.Value(0)).current;
+  const orbitAnim = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(0)).current;
 
   const triggerBurst = () => {
-    checkScale.setValue(0.3);
-    rippleScale.setValue(0.8);
-    rippleOpacity.setValue(0.7);
+    checkScale.setValue(0.25);
+    rippleScale.setValue(0.75);
+    rippleOpacity.setValue(0.8);
+    ripple2Scale.setValue(0.75);
+    ripple2Opacity.setValue(0);
     burstAnim.setValue(0);
 
     Animated.parallel([
       Animated.spring(checkScale, {
         toValue: 1,
-        friction: 5,
-        tension: 110,
+        friction: 4.5,
+        tension: 120,
         useNativeDriver: true,
       }),
       Animated.timing(rippleScale, {
-        toValue: 2.1,
-        duration: 1100,
+        toValue: 2.25,
+        duration: 1150,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(rippleOpacity, {
         toValue: 0,
-        duration: 1100,
+        duration: 1150,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
+      Animated.sequence([
+        Animated.delay(220),
+        Animated.parallel([
+          Animated.timing(ripple2Opacity, {
+            toValue: 0.65,
+            duration: 120,
+            useNativeDriver: true,
+          }),
+          Animated.timing(ripple2Scale, {
+            toValue: 2.5,
+            duration: 1200,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(ripple2Opacity, {
+            toValue: 0,
+            duration: 1200,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+      ]),
       Animated.timing(burstAnim, {
         toValue: 1,
-        duration: 1500,
+        duration: 1550,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
@@ -407,17 +515,57 @@ const SuccessSparkleCheckmark: React.FC<{ active: boolean }> = ({ active }) => {
   };
 
   useEffect(() => {
-    if (active) {
-      triggerBurst();
-    }
-  }, [active]);
+    if (!active) return;
+    triggerBurst();
+
+    const orbitLoop = Animated.loop(
+      Animated.timing(orbitAnim, {
+        toValue: 1,
+        duration: 7000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      })
+    );
+    const pulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0,
+          duration: 1500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    orbitLoop.start();
+    pulseLoop.start();
+
+    return () => {
+      orbitLoop.stop();
+      pulseLoop.stop();
+    };
+  }, [active, orbitAnim, pulseAnim]);
+
+  const orbitRotate = orbitAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
+  const idleGlowScale = pulseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.98, 1.07],
+  });
 
   return (
     <View style={styles.sparkleBurstCenterWrap}>
-      {/* 12 Radial Stars & Sparkle Particles (No flowers) */}
+      {/* 16 Radial Stars & Sparkle Particles */}
       {SPARKLE_BURST_ITEMS.map((item, index) => {
         const angle = (index * 360 / SPARKLE_BURST_ITEMS.length) * (Math.PI / 180);
-        const distance = 58 + (index % 3) * 20;
+        const distance = 60 + (index % 3) * 20;
         const targetX = Math.cos(angle) * distance;
         const targetY = Math.sin(angle) * distance;
         const rotDir = index % 2 === 0 ? 1 : -1;
@@ -428,14 +576,14 @@ const SuccessSparkleCheckmark: React.FC<{ active: boolean }> = ({ active }) => {
         });
         const translateY = burstAnim.interpolate({
           inputRange: [0, 0.45, 1],
-          outputRange: [0, targetY, targetY + 22],
+          outputRange: [0, targetY, targetY + 24],
         });
         const scale = burstAnim.interpolate({
           inputRange: [0, 0.2, 0.75, 1],
-          outputRange: [0.1, 1.35, 0.9, 0],
+          outputRange: [0.1, 1.4, 0.9, 0],
         });
         const opacity = burstAnim.interpolate({
-          inputRange: [0, 0.08, 0.7, 1],
+          inputRange: [0, 0.08, 0.72, 1],
           outputRange: [0, 1, 0.85, 0],
         });
         const rotate = burstAnim.interpolate({
@@ -471,7 +619,7 @@ const SuccessSparkleCheckmark: React.FC<{ active: boolean }> = ({ active }) => {
         );
       })}
 
-      {/* Outer Glow Wave Ripple Ring */}
+      {/* Dual Staggered Shockwave Ripples */}
       <Animated.View
         pointerEvents="none"
         style={[
@@ -482,8 +630,29 @@ const SuccessSparkleCheckmark: React.FC<{ active: boolean }> = ({ active }) => {
           },
         ]}
       />
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.sparkleCheckRippleRing,
+          {
+            borderColor: '#f59e0b',
+            backgroundColor: 'rgba(245, 158, 11, 0.08)',
+            transform: [{ scale: ripple2Scale }],
+            opacity: ripple2Opacity,
+          },
+        ]}
+      />
 
-      {/* Spring Pop Green Checkmark */}
+      {/* Orbiting Dashed Crown Halo */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.orbitRingHalo,
+          { transform: [{ rotate: orbitRotate }] },
+        ]}
+      />
+
+      {/* Spring Pop Emerald Checkmark + Gentle Breathing Pulse */}
       <TouchableOpacity
         activeOpacity={0.85}
         onPress={triggerBurst}
@@ -492,7 +661,7 @@ const SuccessSparkleCheckmark: React.FC<{ active: boolean }> = ({ active }) => {
         <Animated.View
           style={[
             styles.successCheckOuterRing,
-            { transform: [{ scale: checkScale }] },
+            { transform: [{ scale: Animated.multiply(checkScale, idleGlowScale) }] },
           ]}
         >
           <View style={styles.successCheckCircle}>
@@ -793,8 +962,60 @@ export const CheckoutScreen: React.FC<{
     const [orderSuccessData, setOrderSuccessData] = useState<OrderSuccessData | null>(null);
     const [isGeneratingReceipt, setIsGeneratingReceipt] = useState(false);
 
-    // Drag-to-dismiss gesture for Order Success Modal
+    // Drag-to-dismiss gesture & staggered entrance animations for Order Success Modal
     const successSheetTranslateY = useRef(new Animated.Value(0)).current;
+    const successHeroAnim = useRef(new Animated.Value(0)).current;
+    const successCardsAnim = useRef(new Animated.Value(0)).current;
+    const successFooterAnim = useRef(new Animated.Value(0)).current;
+    const ctaShimmerAnim = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+      if (!showOrderSuccessModal) return;
+      successHeroAnim.setValue(0);
+      successCardsAnim.setValue(0);
+      successFooterAnim.setValue(0);
+      ctaShimmerAnim.setValue(0);
+
+      Animated.stagger(110, [
+        Animated.timing(successHeroAnim, {
+          toValue: 1,
+          duration: 380,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(successCardsAnim, {
+          toValue: 1,
+          duration: 420,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(successFooterAnim, {
+          toValue: 1,
+          duration: 360,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+
+      const shimmerLoop = Animated.loop(
+        Animated.sequence([
+          Animated.delay(1400),
+          Animated.timing(ctaShimmerAnim, {
+            toValue: 1,
+            duration: 1300,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+          Animated.timing(ctaShimmerAnim, {
+            toValue: 0,
+            duration: 0,
+            useNativeDriver: true,
+          }),
+        ])
+      );
+      shimmerLoop.start();
+      return () => shimmerLoop.stop();
+    }, [showOrderSuccessModal, successHeroAnim, successCardsAnim, successFooterAnim, ctaShimmerAnim]);
 
     const handleCloseSuccessModal = () => {
       Animated.timing(successSheetTranslateY, {
@@ -1534,9 +1755,18 @@ export const CheckoutScreen: React.FC<{
         await executeOrderPlacement({ provider: 'wallet', payment_status: 'paid' });
         return;
       }
+      if (amountToChargeOnline < 1) {
+        setShowVehicleLoader(false);
+        Alert.alert(
+          'Minimum Online Amount',
+          'Online Razorpay checkout requires at least ₹1.00. Please choose Cash on Delivery or adjust wallet deduction.'
+        );
+        return;
+      }
 
       setPaymentProcessing(true);
 
+      let lockId: string | null = null;
       try {
         const stockCheckItems = resolvedItems.map((i: any) => ({
           product_id: i.product_id,
@@ -1544,7 +1774,6 @@ export const CheckoutScreen: React.FC<{
         }));
 
         // Acquire atomic 2-minute lock on backend
-        let lockId: string | null = null;
         try {
           const lockRes = await paymentsApi.lockStock(user?.id || 'guest', stockCheckItems, 120);
 
@@ -1643,9 +1872,12 @@ export const CheckoutScreen: React.FC<{
         setShowRazorpayModal(true);
       } catch (err: any) {
         setShowVehicleLoader(false);
-        if (activeLockId) {
-          await paymentsApi.releaseStockLock(activeLockId);
+        const lockToRelease = lockId || activeLockIdRef.current;
+        if (lockToRelease) {
+          await paymentsApi.releaseStockLock(lockToRelease).catch(() => {});
           setActiveLockId(null);
+          setLockExpiresAt(null);
+          setLockSecondsLeft(0);
         }
         Alert.alert(
           'Payment Initiation Failed',
@@ -1992,7 +2224,7 @@ export const CheckoutScreen: React.FC<{
           offer_id: adminOfferSavings > 0 ? (effectiveAdminOffer?.id || null) : null,
           ...(walletDeduction > 0 && {
             wallet_amount_used: walletDeduction,
-            remaining_payable_amount: 0,
+            remaining_payable_amount: remainingPayable,
           }),
           shipping_address: {
             full_name: cleanName,
@@ -2330,852 +2562,71 @@ export const CheckoutScreen: React.FC<{
           territory="Checkout"
         />
 
-        <ScrollView
-          ref={scrollRef}
-          style={styles.scrollArea}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* ─── Active 2-Minute Stock Reservation Banner ─── */}
-          {Boolean(activeLockId && lockSecondsLeft > 0) && (
-            <View style={styles.stockLockTimerBanner}>
-              <View style={styles.stockLockIconBox}>
-                <Text style={{ fontSize: 20 }}>⏱️</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <View style={styles.stockLockHeaderRow}>
-                  <Text style={styles.stockLockTitle}>Inventory Reserved For You</Text>
-                  <View style={styles.stockLockTimerPill}>
-                    <Text style={styles.stockLockTimerText}>🔒 {formattedLockTime}</Text>
-                  </View>
-                </View>
-                <Text style={styles.stockLockSub}>
-                  Your order items are temporarily locked for 2 minutes to prevent overselling. Please complete payment before the timer expires.
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* ─── 1. Shipping Address Card ─── */}
-          <View style={styles.modernCard}>
-            <View style={styles.cardHeader}>
-              <View style={styles.cardTitleGroup}>
-                <View>
-                  <Text style={styles.cardMainHeading}>
-                    {shippingMethod === 'pickup_drive' ? 'Pickup Location' : 'Delivery Address'}
-                  </Text>
-                  <Text style={styles.cardSubHeading}>Commercial destination for dispatch</Text>
-                </View>
-              </View>
-              <View style={styles.verifiedTag}>
-                <Text style={styles.verifiedTagText}>AUTO-SYNCED</Text>
-              </View>
-            </View>
-
-            {shippingMethod === 'pickup_drive' ? (
-              <View style={styles.pickupCallout}>
-                <Text style={styles.pickupCalloutTitle}>🏬 Self-Pickup from Central Depot</Text>
-                <Text style={styles.pickupCalloutText}>
-                  No shipping address required. You can pick up this consignment directly from our Patna Wholesale Depot after order processing.
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.addressDisplayBox}>
-                <View style={styles.addressHeaderRow}>
-                  <Text style={styles.recipientName}>{cleanName}</Text>
-                  <Text style={styles.recipientPhone}>
-                    {user?.phone ? (user.phone.startsWith('+91') ? user.phone : `+91 ${user.phone}`) : 'No phone provided'}
-                  </Text>
-                </View>
-                <Text style={styles.addressLineText}>
-                  {addressLine}, {city}, {state} - {pincode}
-                </Text>
-
-                {/* Serviceability indicator */}
-                <View style={styles.serviceabilityRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.serviceStatusLabel}>State & Express Serviceability</Text>
-                    <Text style={styles.serviceStatusDetail}>
-                      {expressCheckLoading
-                        ? 'Validating pincode with dispatch hub...'
-                        : !isBihar
-                          ? 'Deliveries are currently limited to Bihar region.'
-                          : shippingMethod === 'express'
-                            ? expressServiceable
-                              ? `Live Dispatch Available in ${district || city}`
-                              : expressCheckMessage || 'Express not available at this pincode.'
-                            : 'Standard 3-5 day shipping active.'}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.serviceStatusPill,
-                      !isBihar
-                        ? { backgroundColor: '#fee2e2' }
-                        : (shippingMethod === 'express' && expressServiceable)
-                          ? { backgroundColor: '#dcfce7' }
-                          : { backgroundColor: '#f1f5f9' },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.serviceStatusPillText,
-                        !isBihar
-                          ? { color: '#dc2626' }
-                          : (shippingMethod === 'express' && expressServiceable)
-                            ? { color: '#166534' }
-                            : { color: '#475569' },
-                      ]}
-                    >
-                      {!isBihar ? 'Out of Region' : shippingMethod === 'express' ? (expressServiceable ? 'Express Ready' : 'Standard Only') : 'Serviceable'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            )}
-          </View>
-
-          {/* ─── 2. Delivery Method Card ─── */}
-          <View style={styles.modernCard}>
-            <View style={styles.cardHeader}>
-              <View style={styles.cardTitleGroup}>
-                <View>
-                  <Text style={styles.cardMainHeading}>Delivery Method</Text>
-                  <Text style={styles.cardSubHeading}>Choose distribution speed</Text>
-                </View>
-              </View>
-              {shippingMethod && (
-                <View style={styles.selectedCheckPill}>
-                  <Text style={styles.selectedCheckText}>✓ Selected</Text>
-                </View>
-              )}
-            </View>
-
-            <View style={styles.optionsStack}>
-              {/* Standard Delivery */}
-              <TouchableOpacity
-                onPress={() => isBihar && setShippingMethod('standard')}
-                disabled={!isBihar}
-                activeOpacity={0.8}
-                style={[
-                  styles.methodOptionBox,
-                  shippingMethod === 'standard' ? styles.methodOptionActive : styles.methodOptionNormal,
-                  !isBihar && styles.methodOptionDisabled,
-                ]}
-              >
-                <View style={styles.methodRadioCol}>
-                  <View style={[styles.radioCircle, shippingMethod === 'standard' && styles.radioCircleActive]}>
-                    {shippingMethod === 'standard' && <View style={styles.radioDot} />}
-                  </View>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.methodTitleRow}>
-                    <Text style={styles.methodNameText}>Standard Commercial</Text>
-                    <View style={styles.freeBadge}>
-                      <Text style={styles.freeBadgeText}>FREE</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.methodDescText}>Consolidated bulk delivery in 3–5 business days</Text>
-                </View>
-              </TouchableOpacity>
-
-              {/* Express Delivery */}
-              <TouchableOpacity
-                onPress={() => isBihar && expressServiceable && setShippingMethod('express')}
-                disabled={!isBihar || !expressServiceable}
-                activeOpacity={0.8}
-                style={[
-                  styles.methodOptionBox,
-                  shippingMethod === 'express' ? styles.methodOptionActive : styles.methodOptionNormal,
-                  (!isBihar || !expressServiceable) && styles.methodOptionDisabled,
-                ]}
-              >
-                <View style={styles.methodRadioCol}>
-                  <View style={[styles.radioCircle, shippingMethod === 'express' && styles.radioCircleActive]}>
-                    {shippingMethod === 'express' && <View style={styles.radioDot} />}
-                  </View>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.methodTitleRow}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={styles.methodNameText}>Express Priority</Text>
-                      <View style={styles.lightningBadge}>
-                        <Text style={styles.lightningBadgeText}>⚡ 24H</Text>
-                      </View>
-                    </View>
-                    <Text style={[styles.methodPriceText, isPremium && { color: '#16a34a' }]}>
-                      {isPremium ? 'FREE (VIP)' : '₹500.00'}
-                    </Text>
-                  </View>
-                  <Text style={styles.methodDescText}>Same-day or next morning priority truck dispatch</Text>
-
-                  {expressCheckLoading ? (
-                    <Text style={styles.expressServiceText}>Checking availability...</Text>
-                  ) : expressServiceable ? (
-                    <Text style={[styles.expressServiceText, { color: '#16a34a' }]}>
-                      ✓ Fast delivery available for {pincode}
-                    </Text>
-                  ) : (
-                    <Text style={[styles.expressServiceText, { color: '#dc2626' }]}>
-                      ✕ Not available for this pincode
-                    </Text>
-                  )}
-                </View>
-              </TouchableOpacity>
-
-              {/* Pickup & Drive */}
-              <TouchableOpacity
-                onPress={() => isBihar && setShippingMethod('pickup_drive')}
-                disabled={!isBihar}
-                activeOpacity={0.8}
-                style={[
-                  styles.methodOptionBox,
-                  shippingMethod === 'pickup_drive' ? styles.methodOptionActive : styles.methodOptionNormal,
-                  !isBihar && styles.methodOptionDisabled,
-                ]}
-              >
-                <View style={styles.methodRadioCol}>
-                  <View style={[styles.radioCircle, shippingMethod === 'pickup_drive' && styles.radioCircleActive]}>
-                    {shippingMethod === 'pickup_drive' && <View style={styles.radioDot} />}
-                  </View>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.methodTitleRow}>
-                    <Text style={styles.methodNameText}>Pickup & Drive (Self)</Text>
-                    <View style={styles.freeBadge}>
-                      <Text style={styles.freeBadgeText}>FREE</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.methodDescText}>Pick up directly from nearest Ashirwad warehouse</Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* ─── 3. Payment Method & Wallet Card ─── */}
-          <View style={styles.modernCard}>
-            <View style={styles.cardHeader}>
-              <View style={styles.cardTitleGroup}>
-                <View>
-                  <Text style={styles.cardMainHeading}>Payment Details</Text>
-                  <Text style={styles.cardSubHeading}>Wallet, Online UPI & COD</Text>
-                </View>
-              </View>
-              <View style={styles.secureTrustPill}>
-                <Text style={styles.secureTrustText}>🛡️ 100% SECURE</Text>
-              </View>
-            </View>
-
-            {/* Ashirwad Wallet Balance Integration Box */}
-            {walletBalance > 0 && (
-              <View style={styles.walletIntegrationCard}>
-                <View style={styles.walletHeaderPart}>
-                  <View style={styles.walletIconCircle}>
-                    <Text style={{ fontSize: 18 }}>💰</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.walletHeading}>Ashirwad Business Wallet</Text>
-                    <Text style={styles.walletBalanceSub}>
-                      Available Funds: <Text style={styles.walletBalanceBold}>{formatCurrency(walletBalance)}</Text>
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => {
-                      const nextUse = !useWallet;
-                      setUseWallet(nextUse);
-                      if (nextUse) {
-                        setWalletAmountToUse(Math.min(walletBalance, orderTotal));
-                      }
-                    }}
-                    activeOpacity={0.8}
-                    style={[styles.walletToggleBtn, useWallet && styles.walletToggleBtnActive]}
-                  >
-                    <Text style={[styles.walletToggleBtnText, useWallet && styles.walletToggleBtnTextActive]}>
-                      {useWallet ? '✓ Applied' : '+ Use Balance'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {useWallet && (
-                  <View style={styles.walletAppliedAlert}>
-                    <Text style={styles.walletAppliedText}>
-                      {isFullyPaidByWallet
-                        ? `🎉 Your wallet covers the entire order of ${formatCurrency(orderTotal)}! No external payment needed.`
-                        : `💰 ${formatCurrency(walletDeduction)} applied from wallet. Please select a payment method below for the remaining ${formatCurrency(remainingPayable)}.`}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            )}
-
-            {/* 100% Paid by Wallet State */}
-            {isFullyPaidByWallet ? (
-              <View style={styles.walletFullyPaidCard}>
-                <Text style={styles.walletFullyPaidTitle}>✓ Ready for Instant Confirmation</Text>
-                <Text style={styles.walletFullyPaidSub}>
-                  Your order will be instantly debited from your Ashirwad Wallet upon clicking Place Order.
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.paymentMethodsStack}>
-                {/* Online Payment (Prepaid via Razorpay) */}
-                <TouchableOpacity
-                  onPress={() => setPaymentMethod('online')}
-                  activeOpacity={0.8}
-                  style={[
-                    styles.paymentOptionBox,
-                    paymentMethod === 'online' ? styles.paymentOptionActive : styles.paymentOptionNormal,
-                  ]}
-                >
-                  <View style={styles.methodRadioCol}>
-                    <View style={[styles.radioCircle, paymentMethod === 'online' && styles.radioCircleActive]}>
-                      {paymentMethod === 'online' && <View style={styles.radioDot} />}
-                    </View>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.methodTitleRow}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, flexWrap: 'wrap' }}>
-                        <Text style={styles.methodNameText}>Online Payment (Prepaid)</Text>
-                        <View style={styles.onlineBadge}>
-                          <Text style={styles.onlineBadgeText}>⚡ FASTEST</Text>
-                        </View>
-                      </View>
-                      {isPartiallyPaidByWallet && (
-                        <Text style={styles.paymentDueText}>
-                          {formatCurrency(remainingPayable)}
-                        </Text>
-                      )}
-                    </View>
-                    <Text style={styles.methodDescText}>Instant UPI, NetBanking, RuPay & Corporate Cards</Text>
-                    <View style={styles.paymentTrustRow}>
-                      <View style={styles.trustMiniPill}>
-                        <Text style={styles.trustMiniPillText}>🔒 2-Min Stock Lock</Text>
-                      </View>
-                      <View style={styles.trustMiniPill}>
-                        <Text style={styles.trustMiniPillText}>⚡ Auto-Verified</Text>
-                      </View>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-
-                {/* Cash on Delivery (COD) */}
-                <View
-                  style={[
-                    styles.paymentOptionBox,
-                    paymentMethod === 'cod' ? styles.paymentOptionActive : styles.paymentOptionNormal,
-                    { flexDirection: 'column', gap: 12 },
-                  ]}
-                >
-                  <TouchableOpacity
-                    onPress={() => setPaymentMethod('cod')}
-                    activeOpacity={0.8}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
-                  >
-                    <View style={styles.methodRadioCol}>
-                      <View style={[styles.radioCircle, paymentMethod === 'cod' && styles.radioCircleActive]}>
-                        {paymentMethod === 'cod' && <View style={styles.radioDot} />}
-                      </View>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={styles.methodTitleRow}>
-                        <Text style={styles.methodNameText}>Cash on Delivery (COD)</Text>
-                        <View style={styles.codBadge}>
-                          <Text style={styles.codBadgeText}>COD</Text>
-                        </View>
-                      </View>
-                      <Text style={styles.methodDescText}>Pay driver upon delivery at your commercial store</Text>
-                    </View>
-                  </TouchableOpacity>
-
-                  {/* COD Agreement Box */}
-                  {paymentMethod === 'cod' && (
-                    <View style={styles.codTermsCard}>
-                      <Text style={styles.codTermsTitle}>⚠️ Commercial COD Terms</Text>
-                      <Text style={styles.codTermsText}>
-                        {isPartiallyPaidByWallet
-                          ? `₹${walletDeduction.toFixed(2)} will be debited from wallet now. You must pay the remaining ${formatCurrency(remainingPayable)} in cash upon physical delivery. Repeated COD refusal leads to wholesale account deactivation.`
-                          : 'Wholesale consignments require guaranteed acceptance. Failure to pay upon physical arrival leads to immediate account deactivation.'}
-                      </Text>
-                      <TouchableOpacity
-                        onPress={() => setCodAcknowledged(!codAcknowledged)}
-                        activeOpacity={0.8}
-                        style={styles.codCheckboxRow}
-                      >
-                        <View style={[styles.customCheckbox, codAcknowledged && styles.customCheckboxChecked]}>
-                          {codAcknowledged && <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>✓</Text>}
-                        </View>
-                        <Text style={styles.codCheckboxLabel}>
-                          I agree to pay {formatCurrency(remainingPayable)} in cash upon delivery.
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
-                </View>
-              </View>
-            )}
-          </View>
-
-          {/* ─── 4. Order Items & Bulk Slabs Summary ─── */}
-          <View style={styles.modernCard}>
-            <View style={styles.orderSummaryHeaderRow}>
-              <Text style={[styles.orderSummaryMainTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                Order Summary
-              </Text>
-              <Text style={[styles.orderSummaryEstDeliveryLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                Est. Delivery:{' '}
-                <Text style={[styles.orderSummaryEstDeliveryBold, { color: isDark ? '#ffffff' : '#0f172a' }]}>
-                  {estimatedDeliveryLabel}
-                </Text>
-              </Text>
-            </View>
-
-            {/* Active Admin Promo Banner - Only displayed when offer is actually applied to the order */}
-            {Boolean(effectiveAdminOffer && isOfferEligibleForUser(effectiveAdminOffer, effectiveUser) && adminOfferSavings > 0) && (
-              <View style={styles.adminOfferCard}>
-                <View style={styles.adminOfferIconCircle}>
-                  <Text style={{ fontSize: 18 }}>{isOfferPremiumOnly(effectiveAdminOffer) ? '👑' : '🏷️'}</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.adminOfferHeaderRow}>
-                    <Text style={styles.adminOfferBadge}>
-                      {isOfferPremiumOnly(effectiveAdminOffer) ? 'VIP PROMO APPLIED' : 'SPECIAL PROMO'}
-                    </Text>
-                    <Text style={styles.adminOfferSavingsText}>
-                      Save {formatCurrency(adminOfferSavings)}
-                    </Text>
-                  </View>
-                  <Text style={styles.adminOfferTitleText}>
-                    {effectiveAdminOffer?.title || 'Wholesale Promo'} (
-                    {effectiveAdminOffer?.discount_type === 'percent'
-                      ? `${effectiveAdminOffer?.discount_value}% OFF`
-                      : `₹${effectiveAdminOffer?.discount_value} OFF`}
-                    )
-                  </Text>
-                  <Text style={styles.adminOfferDescText}>
-                    ✓ Applied on products without slab offers ({eligibleItemsCount} eligible {eligibleItemsCount === 1 ? 'item' : 'items'})
-                  </Text>
-                </View>
-              </View>
-            )}
-
-            {/* Items Breakdown */}
-            <View style={styles.itemsListContainer}>
-              {resolvedItems.map((item: any, idx: number) => (
-                <View key={item.product_id || idx} style={styles.itemRowWrapper}>
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => setSelectedProductDetail(item)}
-                    style={[
-                      styles.itemImageWrapper,
-                      {
-                        backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                        borderColor: isDark ? '#334155' : '#e2e8f0',
-                      },
-                    ]}
-                    accessibilityLabel={`View details for ${item.product_name}`}
-                  >
-                    <Image
-                      source={{
-                        uri:
-                          item.image_url ||
-                          item.image ||
-                          item.product?.image_url ||
-                          DEFAULT_PRODUCT_IMAGE,
-                      }}
-                      style={styles.itemProductImage}
-                      resizeMode="contain"
-                    />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => setSelectedProductDetail(item)}
-                    style={{ flex: 1, paddingRight: 8 }}
-                  >
-                    <Text style={[styles.itemTitleText, { color: isDark ? '#f8fafc' : '#0f172a' }]} numberOfLines={1}>
-                      {item.product_name}
-                    </Text>
-                    <Text style={[styles.itemMetaText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                      Qty: {item.qty} × {formatCurrency(item.price)}
-                      {item.mrp > 0 ? ` (MRP ₹${item.mrp})` : ''}
-                    </Text>
-
-                    {/* Bulk Slab Discount Callout */}
-                    {item.hasActiveSlab && (
-                      <View style={styles.slabHighlightCard}>
-                        <Text style={styles.slabRuleText}>
-                          🎉 Bulk Tier: {item.slabRule || formatSlabRuleText(item.slab)}
-                        </Text>
-                        <Text style={styles.slabDetailsText}>
-                          Regular: ₹{item.rawTotal.toLocaleString()} → <Text style={{ color: '#16a34a', fontWeight: '800' }}>Save ₹{item.slabDiscount.toLocaleString()}</Text>
-                        </Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-
-                  <View style={styles.itemPriceCol}>
-                    {item.hasActiveSlab ? (
-                      <>
-                        <Text style={styles.itemPriceStrike}>₹{item.rawTotal.toLocaleString()}</Text>
-                        <Text style={styles.itemPriceFinal}>₹{item.totalAfter.toLocaleString()}</Text>
-                      </>
-                    ) : (
-                      <Text style={styles.itemPriceFinal}>₹{item.rawTotal.toLocaleString()}</Text>
-                    )}
-                  </View>
-                </View>
-              ))}
-            </View>
-
-            {/* Coupon Code Section (Matching Web Checkout & Screenshot) */}
-            <View style={styles.couponContainer}>
-              <Text style={[styles.couponLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                COUPON CODE
-              </Text>
-              <View style={styles.couponInputGroup}>
-                <TextInput
-                  placeholder="ENTER CODE"
-                  placeholderTextColor={isDark ? '#64748b' : '#9ca3af'}
-                  value={coupon}
-                  onChangeText={(text) => {
-                    setCoupon(text.toUpperCase());
-                    if (couponFeedback) setCouponFeedback(null);
-                  }}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  style={[
-                    styles.couponInput,
-                    {
-                      backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                      borderColor: isDark ? '#334155' : '#d1d5db',
-                      color: isDark ? '#f8fafc' : '#0f172a',
-                    },
-                  ]}
-                />
-                <TouchableOpacity
-                  onPress={applyCouponCode}
-                  disabled={applyingCoupon || !coupon.trim()}
-                  activeOpacity={0.8}
-                  style={[
-                    styles.couponApplyBtn,
-                    {
-                      backgroundColor: applyingCoupon
-                        ? '#9ca3af'
-                        : !coupon.trim()
-                          ? isDark ? '#334155' : '#64748b'
-                          : isDark ? '#334155' : '#475569',
-                    },
-                  ]}
-                >
-                  {applyingCoupon ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
-                    <Text style={styles.couponApplyBtnText}>Apply</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-
-              {/* Inline Feedback Alert matching Web Checkout */}
-              {couponFeedback && (
-                <View
-                  style={[
-                    styles.couponFeedbackBox,
-                    couponFeedback.type === 'error'
-                      ? {
-                        backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2',
-                        borderColor: isDark ? '#7f1d1d' : '#fecaca',
-                      }
-                      : {
-                        backgroundColor: isDark ? 'rgba(34, 197, 94, 0.15)' : '#f0fdf4',
-                        borderColor: isDark ? '#14532d' : '#bbf7d0',
-                      },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.couponFeedbackText,
-                      {
-                        color:
-                          couponFeedback.type === 'error'
-                            ? isDark ? '#fca5a5' : '#991b1b'
-                            : isDark ? '#86efac' : '#166534',
-                      },
-                    ]}
-                  >
-                    {couponFeedback.message}
-                  </Text>
-                  {couponDiscount > 0 && (
-                    <TouchableOpacity
-                      onPress={removeCoupon}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <Text style={[styles.couponRemoveText, { color: isDark ? '#fca5a5' : '#dc2626' }]}>
-                        Remove ✕
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              )}
-
-              {/* Horizontal divider below coupon section as shown in screenshot */}
-              <View style={[styles.couponDivider, { backgroundColor: isDark ? '#334155' : '#e5e7eb' }]} />
-            </View>
-
-            {/* Pricing Ledger Breakdown */}
-            <View style={styles.ledgerSection}>
-              <View style={styles.ledgerRow}>
-                <Text style={styles.ledgerLabel}>Gross Subtotal</Text>
-                <Text style={styles.ledgerValue}>{formatCurrency(rawSubtotal)}</Text>
-              </View>
-
-              {totalSlabSavings > 0 && (
-                <View style={styles.ledgerRow}>
-                  <Text style={[styles.ledgerLabel, { color: '#ea580c' }]}>Bulk Slab Discount</Text>
-                  <Text style={[styles.ledgerValue, { color: '#ea580c' }]}>-{formatCurrency(totalSlabSavings)}</Text>
-                </View>
-              )}
-
-              {adminOfferSavings > 0 && (
-                <View style={styles.ledgerRow}>
-                  <Text style={[styles.ledgerLabel, { color: '#16a34a' }]}>Offer Promo Savings</Text>
-                  <Text style={[styles.ledgerValue, { color: '#16a34a' }]}>-{formatCurrency(adminOfferSavings)}</Text>
-                </View>
-              )}
-
-              {couponDiscount > 0 && (
-                <View style={styles.ledgerRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={[styles.ledgerLabel, { color: '#7c3aed' }]}>Coupon Discount</Text>
-                    <Text style={{ fontSize: 11, color: isDark ? '#a78bfa' : '#6b7280', fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                      ({couponDetails?.code || coupon})
-                    </Text>
-                  </View>
-                  <Text style={[styles.ledgerValue, { color: '#7c3aed' }]}>-{formatCurrency(couponDiscount)}</Text>
-                </View>
-              )}
-
-              {(totalSlabSavings > 0 || adminOfferSavings > 0 || couponDiscount > 0) && (
-                <View style={styles.totalSavingsHighlight}>
-                  <Text style={styles.totalSavingsHighlightLabel}>Total Wholesale Savings</Text>
-                  <Text style={styles.totalSavingsHighlightVal}>
-                    -{formatCurrency(totalSlabSavings + adminOfferSavings + couponDiscount)}
-                  </Text>
-                </View>
-              )}
-
-              <View style={styles.ledgerRow}>
-                <Text style={styles.ledgerLabel}>Shipping / Logistics</Text>
-                <Text style={[styles.ledgerValue, shippingFee === 0 && { color: '#16a34a' }]}>
-                  {shippingMethod === 'express' ? (isPremium ? 'FREE (VIP)' : '₹500.00') : 'FREE'}
-                </Text>
-              </View>
-
-              <View style={styles.ledgerRow}>
-                <Text style={styles.ledgerLabel}>GST (5% on products)</Text>
-                <Text style={styles.ledgerValue}>{formatCurrency(gstAmount)}</Text>
-              </View>
-
-              {useWallet && walletDeduction > 0 && (
-                <View style={styles.ledgerRow}>
-                  <Text style={[styles.ledgerLabel, { color: '#d97706' }]}>Wallet Deduction</Text>
-                  <Text style={[styles.ledgerValue, { color: '#d97706' }]}>-{formatCurrency(walletDeduction)}</Text>
-                </View>
-              )}
-
-              <View style={styles.dividerLine} />
-
-              <View style={styles.grandTotalRow}>
-                <View>
-                  <Text style={styles.grandTotalLabel}>
-                    {isFullyPaidByWallet ? 'Net Balance Due' : isPartiallyPaidByWallet ? 'Remaining Amount Payable' : 'Total Amount Payable'}
-                  </Text>
-                  <Text style={styles.taxInclusiveNote}>Includes all wholesale discounts & 5% GST</Text>
-                </View>
-                <Text style={[styles.grandTotalValue, isFullyPaidByWallet && { color: '#16a34a' }]}>
-                  {formatCurrency(remainingPayable)}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={{ height: 100 }} />
-        </ScrollView>
-
-        {/* ─── Fixed Bottom Action Bar ─── */}
-        <View style={styles.fixedBottomBar}>
-          <View style={styles.bottomPriceSummary}>
-            <Text style={styles.bottomPriceSub}>FINAL PAYABLE</Text>
-            <Text style={styles.bottomPriceVal}>{formatCurrency(remainingPayable)}</Text>
-          </View>
-
-          <Animated.View style={{ flex: 1, transform: [{ scale: btnScale }] }}>
-            <TouchableOpacity
-              onPress={handleInitiateOrder}
-              onPressIn={handlePressIn}
-              onPressOut={handlePressOut}
-              disabled={!isFormComplete || isButtonLoading}
-              activeOpacity={0.92}
-              style={[
-                styles.primaryOrderBtn,
-                isFullyPaidByWallet && styles.primaryOrderBtnWallet,
-                !isFormComplete && !isButtonLoading && styles.primaryOrderBtnDisabled,
-                isButtonLoading && styles.primaryOrderBtnLoadingActive,
-              ]}
-            >
-              {/* Ambient Gloss / Shimmer Sheen Layer */}
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  styles.btnShimmerSheen,
-                  {
-                    transform: [
-                      { rotate: '25deg' },
-                      {
-                        translateX: shimmerSweep.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: [-100, 320],
-                        }),
-                      },
-                    ],
-                  },
-                ]}
-              />
-
-              {isButtonLoading ? (
-                <View style={styles.truckBtnLoadingContainer}>
-                  {/* ─── Moving Delivery Track Across Button ─── */}
-                  <View style={styles.truckBtnTrackRow}>
-                    {/* High-Tech Vector Warehouse Depot */}
-                    <VectorDepotNode beaconPulse={beaconPulse} />
-
-                    {/* Modern Illuminated Transit Corridor Track */}
-                    <View
-                      style={styles.truckBtnRoadway}
-                      onLayout={(e) => {
-                        const w = e.nativeEvent.layout.width;
-                        if (w > 30) setTrackAvailableWidth(w - 32);
-                      }}
-                    >
-                      {/* Glowing Waypoint Rail */}
-                      <View style={styles.truckBtnTrackRail}>
-                        <View style={styles.truckBtnTrackRailCenterLine} />
-                        <View style={styles.truckBtnWaypointsRow}>
-                          <View style={styles.truckBtnWaypointDot} />
-                          <View style={styles.truckBtnWaypointDot} />
-                          <View style={styles.truckBtnWaypointDot} />
-                          <View style={styles.truckBtnWaypointDot} />
-                          <View style={styles.truckBtnWaypointDot} />
-                        </View>
-                      </View>
-
-                      {/* Animated Vector Transporter */}
-                      <Animated.View
-                        style={[
-                          styles.truckBtnAnimatedTruck,
-                          {
-                            transform: [
-                              {
-                                translateX: truckProgress.interpolate({
-                                  inputRange: [0, 1],
-                                  outputRange: [0, trackAvailableWidth],
-                                }),
-                              },
-                              { translateY: truckBob },
-                            ],
-                          },
-                        ]}
-                      >
-                        <VectorLogisticsTruck />
-                      </Animated.View>
-                    </View>
-
-                    {/* High-Tech Vector Retail Store / Hub */}
-                    <VectorStoreNode />
-                  </View>
-
-                  {/* ─── Dynamic Live Status Telemetry Row ─── */}
-                  <View style={styles.truckBtnStatusRow}>
-                    <View style={styles.radarBeaconContainer}>
-                      <Animated.View
-                        style={[
-                          styles.radarBeaconWave,
-                          {
-                            transform: [
-                              {
-                                scale: radarPulse.interpolate({
-                                  inputRange: [0, 1],
-                                  outputRange: [0.8, 2.2],
-                                }),
-                              },
-                            ],
-                            opacity: radarPulse.interpolate({
-                              inputRange: [0, 0.7, 1],
-                              outputRange: [0.85, 0.4, 0],
-                            }),
-                          },
-                        ]}
-                      />
-                      <View style={styles.radarBeaconCore} />
-                    </View>
-
-                    <Text style={styles.truckBtnStatusText} numberOfLines={1}>
-                      {checkingStock
-                        ? 'Verifying warehouse stock…'
-                        : paymentProcessing
-                          ? 'Securing 2-minute inventory hold…'
-                          : validationStatusText || 'Placing wholesale order…'}
-                    </Text>
-
-                    <View style={styles.pipelinePillBadge}>
-                      <View style={styles.pipelinePillDot} />
-                      <Text style={styles.pipelinePillText}>256-BIT</Text>
-                    </View>
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.orderBtnInner}>
-                  <View style={styles.orderBtnIconBadge}>
-                    {isFullyPaidByWallet ? (
-                      <VectorWallet size={18} color="#ffffff" />
-                    ) : paymentMethod === 'cod' ? (
-                      <VectorExpressBox size={18} color="#ffffff" />
-                    ) : (
-                      <VectorSecurityLock size={18} color="#ffffff" />
-                    )}
-                  </View>
-                  <View style={styles.orderBtnContent}>
-                    <Text style={styles.primaryOrderBtnText}>
-                      {isFullyPaidByWallet ? 'CONFIRM ORDER' : 'PLACE ORDER'}
-                    </Text>
-                    <Text style={styles.primaryOrderBtnSub} numberOfLines={1}>
-                      {!isFormComplete
-                        ? (!shippingMethod
-                          ? 'Select Delivery Method'
-                          : !isFullyPaidByWallet && !paymentMethod
-                            ? 'Select Payment Method'
-                            : 'Complete Details Above')
-                        : isFullyPaidByWallet
-                          ? '100% Wallet Deducted · Instant'
-                          : paymentMethod === 'online'
-                            ? 'Prepaid · 2-Min Guaranteed Hold'
-                            : 'Cash on Delivery · Verified'}
-                    </Text>
-                  </View>
-                  <View style={styles.orderBtnArrowPill}>
-                    <Animated.Text
-                      style={[
-                        styles.orderBtnArrowIcon,
-                        { transform: [{ translateX: arrowNudge }] },
-                      ]}
-                    >
-                      →
-                    </Animated.Text>
-                  </View>
-                </View>
-              )}
-            </TouchableOpacity>
-          </Animated.View>
-        </View>
+        <CheckoutScreenNewUI
+            cleanName={cleanName}
+            userPhone={user?.phone}
+            isPremium={isPremium}
+            effectiveUser={effectiveUser}
+            isBihar={isBihar}
+            addressLine={addressLine}
+            city={city}
+            state={state}
+            pincode={pincode}
+            district={district}
+            shippingMethod={shippingMethod}
+            onSelectShippingMethod={(method) => setShippingMethod(method)}
+            expressServiceable={expressServiceable}
+            expressCheckLoading={expressCheckLoading}
+            expressCheckMessage={expressCheckMessage}
+            estimatedDeliveryLabel={estimatedDeliveryLabel}
+            activeLockId={activeLockId}
+            lockSecondsLeft={lockSecondsLeft}
+            formattedLockTime={formattedLockTime}
+            walletBalance={walletBalance}
+            useWallet={useWallet}
+            onToggleUseWallet={() => {
+              const nextUse = !useWallet;
+              setUseWallet(nextUse);
+              if (nextUse) {
+                setWalletAmountToUse(Math.min(walletBalance, orderTotal));
+              }
+            }}
+            walletDeduction={walletDeduction}
+            remainingPayable={remainingPayable}
+            isFullyPaidByWallet={isFullyPaidByWallet}
+            isPartiallyPaidByWallet={isPartiallyPaidByWallet}
+            paymentMethod={paymentMethod}
+            onSelectPaymentMethod={(method) => setPaymentMethod(method)}
+            codAcknowledged={codAcknowledged}
+            onToggleCodAcknowledged={() => setCodAcknowledged((prev) => !prev)}
+            resolvedItems={resolvedItems}
+            onSelectProductDetail={(item) => setSelectedProductDetail(item)}
+            effectiveAdminOffer={effectiveAdminOffer}
+            adminOfferSavings={adminOfferSavings}
+            eligibleItemsCount={eligibleItemsCount}
+            coupon={coupon}
+            onChangeCoupon={(text) => {
+              setCoupon(text.toUpperCase());
+              if (couponFeedback) setCouponFeedback(null);
+            }}
+            couponDiscount={couponDiscount}
+            couponDetails={couponDetails}
+            couponFeedback={couponFeedback}
+            applyingCoupon={applyingCoupon}
+            onApplyCoupon={applyCouponCode}
+            onRemoveCoupon={removeCoupon}
+            rawSubtotal={rawSubtotal}
+            totalSlabSavings={totalSlabSavings}
+            shippingFee={shippingFee}
+            gstAmount={gstAmount}
+            orderTotal={orderTotal}
+            isFormComplete={isFormComplete}
+            isButtonLoading={isButtonLoading}
+            checkingStock={checkingStock}
+            paymentProcessing={paymentProcessing}
+            validationStatusText={validationStatusText}
+            onPlaceOrder={handleInitiateOrder}
+          />
 
         {/* ─── Real-Time Insufficient Stock Warning Modal ─── */}
         <Modal
@@ -3524,7 +2975,7 @@ export const CheckoutScreen: React.FC<{
           onDismiss={handleRazorpayDismiss}
         />
 
-        {/* ─── Order Placed Successfully Full Details & Receipt Modal ─── */}
+        {/* ─── Order Placed Successfully Executive Animated Modal ─── */}
         <Modal
           visible={showOrderSuccessModal && Boolean(orderSuccessData)}
           transparent
@@ -3541,19 +2992,38 @@ export const CheckoutScreen: React.FC<{
               style={[
                 styles.orderSuccessContainer,
                 {
+                  backgroundColor: isDark ? '#0b1220' : '#f1f5f9',
                   transform: [{ translateY: successSheetTranslateY }],
                 },
               ]}
             >
-              {/* Top Drag Handle with PanResponder Gesture */}
+              {/* Top Drag Bar + Quick Dismiss */}
               <View
                 {...successPanResponder.panHandlers}
-                style={styles.orderSuccessDragZone}
+                style={[
+                  styles.orderSuccessTopBar,
+                  {
+                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                    borderBottomColor: isDark ? 'rgba(255,255,255,0.09)' : '#e2e8f0',
+                  },
+                ]}
               >
                 <View style={styles.orderSuccessDragHandle} />
+                <TouchableOpacity
+                  onPress={handleCloseSuccessModal}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  style={[
+                    styles.orderSuccessCloseIconBtn,
+                    { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' },
+                  ]}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: isDark ? '#cbd5e1' : '#475569' }}>
+                    ✕
+                  </Text>
+                </TouchableOpacity>
               </View>
 
-              {/* Layer 2 & 3: Ambient Glow & Stars/Sparkles Background */}
+              {/* Layer 2 & 3: Ambient Glow, Confetti Ribbon Shower & Sparkles Background */}
               <PremiumSparklesCelebrationBackground active={showOrderSuccessModal && Boolean(orderSuccessData)} />
 
               <ScrollView
@@ -3563,428 +3033,629 @@ export const CheckoutScreen: React.FC<{
               >
                 {orderSuccessData && (
                   <>
-                    {/* Layer 4: Hero Checkmark with Stars & Sparkles Pop */}
-                    <View style={styles.orderSuccessHero}>
-                      <SuccessSparkleCheckmark active={showOrderSuccessModal && Boolean(orderSuccessData)} />
-                      <Text style={styles.orderSuccessTitle}>
-                        Order Placed Successfully! 🎉
-                      </Text>
-                      <Text style={styles.orderSuccessSubtitle}>
-                        Your wholesale order <Text style={styles.orderSuccessIdHighlight}>{orderSuccessData.formattedOrderId}</Text> has been verified and registered for central depot dispatch.
-                      </Text>
-                    </View>
-
-                    {/* Badges Bar (Order Reference, Payment Method, Delivery Status) */}
-                    <View style={styles.orderSuccessBadgesRow}>
-                      <View style={styles.badgeTopRow}>
-                        <Text style={styles.badgeSectionLabel}>ORDER REFERENCE</Text>
-                        <Text style={styles.badgeOrderNumText}>
-                          {orderSuccessData.formattedOrderId}
+                    {/* Layer 4: Animated Hero Crest + Verification Summary Card */}
+                    <Animated.View
+                      style={{
+                        opacity: successHeroAnim,
+                        transform: [
+                          {
+                            translateY: successHeroAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [22, 0],
+                            }),
+                          },
+                        ],
+                      }}
+                    >
+                      <View style={styles.orderSuccessHero}>
+                        <SuccessSparkleCheckmark active={showOrderSuccessModal && Boolean(orderSuccessData)} />
+                        <View style={styles.heroConfirmedPill}>
+                          <View style={styles.heroConfirmedDot} />
+                          <Text style={styles.heroConfirmedPillText}>ORDER CONFIRMED • DEPOT SYNCED</Text>
+                        </View>
+                        <Text style={[styles.orderSuccessTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                          Order Placed Successfully!
+                        </Text>
+                        <Text style={[styles.orderSuccessSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                          Verified & registered for Patna Central dispatch • Tap checkmark to replay celebration
                         </Text>
                       </View>
 
-                      <View style={styles.badgePillGroup}>
-                        <View
-                          style={[
-                            styles.orderStatusPill,
-                            orderSuccessData.payment.status === 'paid'
-                              ? styles.statusPillPaid
-                              : styles.statusPillPending,
-                          ]}
-                        >
-                          <Text
+                      {/* Focal Order Reference, Amount & 3-Stage Fulfillment Stepper */}
+                      <View
+                        style={[
+                          styles.orderSuccessBadgesRow,
+                          {
+                            backgroundColor: isDark ? '#131c31' : '#ffffff',
+                            borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+                          },
+                        ]}
+                      >
+                        <View style={[styles.badgeTopRow, { borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#f1f5f9' }]}>
+                          <View>
+                            <Text style={[styles.badgeSectionLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              ORDER REFERENCE
+                            </Text>
+                            <Text style={[styles.badgeOrderNumText, { color: isDark ? '#93c5fd' : '#1e40af' }]}>
+                              {orderSuccessData.formattedOrderId}
+                            </Text>
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text style={[styles.badgeSectionLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              TOTAL AMOUNT
+                            </Text>
+                            <Text style={styles.heroTotalAmountText}>
+                              {formatCurrency(orderSuccessData.pricing.orderTotal)}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={styles.badgePillGroup}>
+                          <View
                             style={[
-                              styles.orderStatusPillText,
+                              styles.orderStatusPill,
                               orderSuccessData.payment.status === 'paid'
-                                ? styles.statusPillPaidText
-                                : styles.statusPillPendingText,
+                                ? styles.statusPillPaid
+                                : styles.statusPillPending,
                             ]}
                           >
-                            {orderSuccessData.payment.status === 'paid'
-                              ? (orderSuccessData.payment.isOnline ? '✓ Paid Online' : '✓ Paid (Wallet)')
-                              : '💵 Cash on Delivery'}
-                          </Text>
-                        </View>
-
-                        <View style={styles.orderDeliveryPill}>
-                          <Text style={styles.orderDeliveryPillText}>
-                            {orderSuccessData.pricing.shippingMethod === 'express'
-                              ? '⚡ Express Dispatch'
-                              : orderSuccessData.pricing.shippingMethod === 'pickup_drive'
-                                ? '🏬 Self Pickup'
-                                : '📦 Standard Transit'}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-
-                    {/* Print / Download Payment Receipt Card (Light, Professional & Crisp) */}
-                    <View style={styles.receiptActionCardLight}>
-                      <View style={styles.receiptActionHeader}>
-                        <View style={styles.receiptIconBoxLight}>
-                          <Text style={{ fontSize: 22 }}>🖨️</Text>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.receiptActionTitleLight}>
-                            {orderSuccessData.payment.isOnline ? 'Payment Receipt & Tax Invoice' : 'Wholesale Order Confirmation Slip'}
-                          </Text>
-                          <Text style={styles.receiptActionSubLight}>
-                            {orderSuccessData.payment.isOnline
-                              ? 'Includes Razorpay transaction proof, GSTIN tax breakdown & itemized invoice.'
-                              : 'Official B2B order record with pricing summary & warehouse delivery slip.'}
-                          </Text>
-                        </View>
-                      </View>
-
-                      <TouchableOpacity
-                        activeOpacity={0.85}
-                        onPress={() => handlePrintReceipt(orderSuccessData)}
-                        disabled={isGeneratingReceipt}
-                        style={styles.receiptPrintBtnLight}
-                      >
-                        {isGeneratingReceipt ? (
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                            <ActivityIndicator size="small" color="#ffffff" />
-                            <Text style={styles.receiptPrintBtnTextLight}>Preparing Official PDF...</Text>
+                            <Text
+                              style={[
+                                styles.orderStatusPillText,
+                                orderSuccessData.payment.status === 'paid'
+                                  ? styles.statusPillPaidText
+                                  : styles.statusPillPendingText,
+                              ]}
+                            >
+                              {orderSuccessData.payment.status === 'paid'
+                                ? (orderSuccessData.payment.isOnline ? '✓ Paid Online' : '✓ Paid via Wallet')
+                                : '💵 Cash on Delivery'}
+                            </Text>
                           </View>
-                        ) : (
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                            <Text style={{ fontSize: 16 }}>📄</Text>
-                            <Text style={styles.receiptPrintBtnTextLight}>
-                              Print / Download Payment Receipt (PDF)
+
+                          <View style={styles.orderDeliveryPill}>
+                            <Text style={styles.orderDeliveryPillText}>
+                              {orderSuccessData.pricing.shippingMethod === 'express'
+                                ? '⚡ Express Dispatch'
+                                : orderSuccessData.pricing.shippingMethod === 'pickup_drive'
+                                  ? '🏬 Self Pickup'
+                                  : '📦 Standard Transit'}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* 3-Step Mini Fulfillment Stepper */}
+                        <View
+                          style={[
+                            styles.miniStepperBox,
+                            {
+                              backgroundColor: isDark ? '#0f172a' : '#f8fafc',
+                              borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#e2e8f0',
+                            },
+                          ]}
+                        >
+                          <View style={styles.miniStepItem}>
+                            <View style={[styles.miniStepCircle, { backgroundColor: '#10b981' }]}>
+                              <Text style={styles.miniStepTick}>✓</Text>
+                            </View>
+                            <Text style={[styles.miniStepLabel, { color: '#059669' }]}>Placed</Text>
+                          </View>
+                          <View style={[styles.miniStepConnector, { backgroundColor: '#10b981' }]} />
+                          <View style={styles.miniStepItem}>
+                            <View style={[styles.miniStepCircle, { backgroundColor: '#f59e0b' }]}>
+                              <Text style={styles.miniStepTick}>2</Text>
+                            </View>
+                            <Text style={[styles.miniStepLabel, { color: isDark ? '#fbbf24' : '#b45309' }]}>
+                              Depot Review
+                            </Text>
+                          </View>
+                          <View style={[styles.miniStepConnector, { backgroundColor: isDark ? '#334155' : '#cbd5e1' }]} />
+                          <View style={styles.miniStepItem}>
+                            <View style={[styles.miniStepCircle, { backgroundColor: isDark ? '#334155' : '#cbd5e1' }]}>
+                              <Text style={styles.miniStepTick}>3</Text>
+                            </View>
+                            <Text style={[styles.miniStepLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              Dispatch
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                    </Animated.View>
+
+                    {/* Staggered Detail Cards */}
+                    <Animated.View
+                      style={{
+                        gap: 14,
+                        opacity: successCardsAnim,
+                        transform: [
+                          {
+                            translateY: successCardsAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [26, 0],
+                            }),
+                          },
+                        ],
+                      }}
+                    >
+                      {/* Print / Download Payment Receipt Card */}
+                      <View
+                        style={[
+                          styles.receiptActionCardLight,
+                          isDark && { backgroundColor: 'rgba(30, 58, 138, 0.25)', borderColor: 'rgba(96, 165, 250, 0.35)' },
+                        ]}
+                      >
+                        <View style={styles.receiptActionHeader}>
+                          <View style={[styles.receiptIconBoxLight, isDark && { backgroundColor: 'rgba(37, 99, 235, 0.25)' }]}>
+                            <Text style={{ fontSize: 21 }}>🧾</Text>
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.receiptActionTitleLight, isDark && { color: '#93c5fd' }]}>
+                              {orderSuccessData.payment.isOnline ? 'Payment Receipt & Tax Invoice' : 'Wholesale Order Confirmation Slip'}
+                            </Text>
+                            <Text style={[styles.receiptActionSubLight, isDark && { color: '#cbd5e1' }]}>
+                              {orderSuccessData.payment.isOnline
+                                ? 'Official Razorpay proof, GSTIN tax breakdown & itemized PDF slip.'
+                                : 'Official B2B order record with pricing summary & warehouse slip.'}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          onPress={() => handlePrintReceipt(orderSuccessData)}
+                          disabled={isGeneratingReceipt}
+                          style={styles.receiptPrintBtnLight}
+                        >
+                          {isGeneratingReceipt ? (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                              <ActivityIndicator size="small" color="#ffffff" />
+                              <Text style={styles.receiptPrintBtnTextLight}>Preparing Official PDF...</Text>
+                            </View>
+                          ) : (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                              <Text style={{ fontSize: 15 }}>📄</Text>
+                              <Text style={styles.receiptPrintBtnTextLight}>
+                                Download / Print Receipt (PDF)
+                              </Text>
+                            </View>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+
+                      {/* Payment Details Section */}
+                      <View
+                        style={[
+                          styles.sectionBoxLight,
+                          {
+                            backgroundColor: isDark ? '#131c31' : '#ffffff',
+                            borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+                          },
+                        ]}
+                      >
+                        <View style={styles.sectionHeaderRow}>
+                          <View style={[styles.sectionHeaderIconWrap, isDark && { backgroundColor: '#1e293b' }]}>
+                            <Text style={{ fontSize: 14 }}>💳</Text>
+                          </View>
+                          <Text style={[styles.sectionHeaderTitleLight, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                            Payment Details
+                          </Text>
+                        </View>
+
+                        <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                          <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                            Payment Method
+                          </Text>
+                          <Text style={[styles.detailRowVal, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                            {orderSuccessData.payment.isOnline
+                              ? 'Online Prepaid (Razorpay)'
+                              : orderSuccessData.payment.isWalletOnly
+                                ? 'Ashirwad Wallet (100%)'
+                                : 'Cash on Delivery (COD)'}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                          <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                            Payment Status
+                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <View
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: 4,
+                                backgroundColor: orderSuccessData.payment.status === 'paid' ? '#10b981' : '#ea580c',
+                              }}
+                            />
+                            <Text
+                              style={[
+                                styles.detailRowVal,
+                                {
+                                  color: orderSuccessData.payment.status === 'paid' ? '#10b981' : '#ea580c',
+                                  fontWeight: '800',
+                                },
+                              ]}
+                            >
+                              {orderSuccessData.payment.status === 'paid' ? 'PAID & SETTLED' : 'PENDING ON DELIVERY'}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {orderSuccessData.payment.amountPaidOnline > 0 && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              Online Amount Paid
+                            </Text>
+                            <Text style={[styles.detailRowVal, { color: '#10b981', fontWeight: '800' }]}>
+                              {formatCurrency(orderSuccessData.payment.amountPaidOnline)}
                             </Text>
                           </View>
                         )}
-                      </TouchableOpacity>
-                    </View>
 
-                    {/* Payment Details Section */}
-                    <View style={styles.sectionBoxLight}>
-                      <View style={styles.sectionHeaderRow}>
-                        <View style={styles.sectionHeaderIconWrap}>
-                          <Text style={{ fontSize: 14 }}>💳</Text>
+                        {orderSuccessData.payment.walletAmountUsed > 0 && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              Wallet Amount Used
+                            </Text>
+                            <Text style={[styles.detailRowVal, { color: '#0284c7', fontWeight: '700' }]}>
+                              -{formatCurrency(orderSuccessData.payment.walletAmountUsed)}
+                            </Text>
+                          </View>
+                        )}
+
+                        {orderSuccessData.payment.isCod && orderSuccessData.pricing.remainingPayable > 0 && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              Cash Due on Delivery
+                            </Text>
+                            <Text style={[styles.detailRowVal, { color: '#ea580c', fontWeight: '800' }]}>
+                              {formatCurrency(orderSuccessData.pricing.remainingPayable)}
+                            </Text>
+                          </View>
+                        )}
+
+                        {orderSuccessData.payment.razorpayPaymentId && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              Razorpay Payment ID
+                            </Text>
+                            <View style={[styles.codeSnippetBoxLight, isDark && { backgroundColor: '#0f172a', borderColor: '#334155' }]}>
+                              <Text style={styles.codeSnippetTextLight}>
+                                {orderSuccessData.payment.razorpayPaymentId}
+                              </Text>
+                            </View>
+                          </View>
+                        )}
+
+                        {orderSuccessData.payment.razorpayOrderId && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              Razorpay Order ID
+                            </Text>
+                            <View style={[styles.codeSnippetBoxLight, isDark && { backgroundColor: '#0f172a', borderColor: '#334155' }]}>
+                              <Text style={styles.codeSnippetTextLight}>
+                                {orderSuccessData.payment.razorpayOrderId}
+                              </Text>
+                            </View>
+                          </View>
+                        )}
+
+                        <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
+                          <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                            Transaction Time
+                          </Text>
+                          <Text style={[styles.detailRowVal, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                            {orderSuccessData.placedAt}
+                          </Text>
                         </View>
-                        <Text style={styles.sectionHeaderTitleLight}>Payment Details</Text>
                       </View>
 
-                      <View style={styles.detailRow}>
-                        <Text style={styles.detailRowLabel}>Payment Method</Text>
-                        <Text style={styles.detailRowVal}>
-                          {orderSuccessData.payment.isOnline
-                            ? 'Online Prepaid (Razorpay)'
-                            : orderSuccessData.payment.isWalletOnly
-                              ? 'Ashirwad Wallet (100%)'
-                              : 'Cash on Delivery (COD)'}
+                      {/* Ordered Products Section */}
+                      <View
+                        style={[
+                          styles.sectionBoxLight,
+                          {
+                            backgroundColor: isDark ? '#131c31' : '#ffffff',
+                            borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+                          },
+                        ]}
+                      >
+                        <View style={styles.sectionHeaderRow}>
+                          <View style={[styles.sectionHeaderIconWrap, isDark && { backgroundColor: '#1e293b' }]}>
+                            <Text style={{ fontSize: 14 }}>📦</Text>
+                          </View>
+                          <Text style={[styles.sectionHeaderTitleLight, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                            Ordered Products ({orderSuccessData.items.length})
+                          </Text>
+                        </View>
+
+                        {orderSuccessData.items.map((item, idx) => {
+                          const savings = Math.max(0, item.rawTotal - item.totalAfter);
+                          return (
+                            <View
+                              key={item.product_id || idx}
+                              style={[
+                                styles.successProductRow,
+                                idx < orderSuccessData.items.length - 1 && {
+                                  borderBottomWidth: 1,
+                                  borderBottomColor: isDark ? '#1e293b' : '#f1f5f9',
+                                },
+                              ]}
+                            >
+                              <View style={[styles.successProductImgWrap, isDark && { backgroundColor: '#0f172a', borderColor: '#334155' }]}>
+                                <Image
+                                  source={{ uri: item.image_url || DEFAULT_PRODUCT_IMAGE }}
+                                  style={styles.successProductImg}
+                                  resizeMode="contain"
+                                />
+                              </View>
+                              <View style={{ flex: 1, paddingRight: 8 }}>
+                                <Text style={[styles.successProductNameLight, { color: isDark ? '#f8fafc' : '#0f172a' }]} numberOfLines={2}>
+                                  {item.product_name}
+                                </Text>
+                                <Text style={[styles.successProductMetaLight, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                                  Qty: {item.qty} × {formatCurrency(item.price)}
+                                  {item.mrp && item.mrp > 0 ? ` (MRP ₹${item.mrp})` : ''}
+                                </Text>
+
+                                {savings > 0 && (
+                                  <View style={styles.successSlabChipLight}>
+                                    <Text style={styles.successSlabChipTextLight}>
+                                      🏷️ Bulk Tier Saved {formatCurrency(savings)}
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+
+                              <View style={{ alignItems: 'flex-end' }}>
+                                {savings > 0 && (
+                                  <Text style={styles.successProductPriceStrike}>
+                                    {formatCurrency(item.rawTotal)}
+                                  </Text>
+                                )}
+                                <Text style={[styles.successProductFinalPriceLight, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                                  {formatCurrency(item.totalAfter)}
+                                </Text>
+                              </View>
+                            </View>
+                          );
+                        })}
+                      </View>
+
+                      {/* Delivery Destination Card */}
+                      <View
+                        style={[
+                          styles.sectionBoxLight,
+                          {
+                            backgroundColor: isDark ? '#131c31' : '#ffffff',
+                            borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+                          },
+                        ]}
+                      >
+                        <View style={styles.sectionHeaderRow}>
+                          <View style={[styles.sectionHeaderIconWrap, isDark && { backgroundColor: '#1e293b' }]}>
+                            <Text style={{ fontSize: 14 }}>📍</Text>
+                          </View>
+                          <Text style={[styles.sectionHeaderTitleLight, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                            Delivery Destination
+                          </Text>
+                        </View>
+
+                        <Text style={[styles.addressRecipientNameLight, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                          {orderSuccessData.shippingAddress.fullName || 'Authorized Merchant'}
                         </Text>
+                        <Text style={styles.addressPhoneTextLight}>
+                          📞 {orderSuccessData.shippingAddress.phone || 'N/A'}
+                        </Text>
+                        <Text style={[styles.addressBodyTextLight, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                          {orderSuccessData.shippingAddress.addressLine}
+                        </Text>
+                        <Text style={[styles.addressBodyTextLight, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                          {orderSuccessData.shippingAddress.city}, {orderSuccessData.shippingAddress.state} - {orderSuccessData.shippingAddress.pincode}
+                        </Text>
+
+                        <View style={[styles.etaCalloutBoxLight, isDark && { backgroundColor: 'rgba(37, 99, 235, 0.16)', borderColor: 'rgba(96, 165, 250, 0.35)' }]}>
+                          <Text style={[styles.etaCalloutTextLight, isDark && { color: '#93c5fd' }]}>
+                            {orderSuccessData.pricing.shippingMethod === 'express'
+                              ? '⚡ Fast Track: Expected Delivery within 24–48 Hours'
+                              : orderSuccessData.pricing.shippingMethod === 'pickup_drive'
+                                ? '🏬 Ready for warehouse dock pickup upon distributor approval'
+                                : '🚚 Standard Commercial Dispatch (3–5 Business Days)'}
+                          </Text>
+                        </View>
                       </View>
 
-                      <View style={styles.detailRow}>
-                        <Text style={styles.detailRowLabel}>Payment Status</Text>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <View
-                            style={{
-                              width: 8,
-                              height: 8,
-                              borderRadius: 4,
-                              backgroundColor: orderSuccessData.payment.status === 'paid' ? '#16a34a' : '#ea580c',
-                            }}
-                          />
+                      {/* Financial Ledger Breakdown */}
+                      <View
+                        style={[
+                          styles.sectionBoxLight,
+                          {
+                            backgroundColor: isDark ? '#131c31' : '#ffffff',
+                            borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#e2e8f0',
+                          },
+                        ]}
+                      >
+                        <View style={styles.sectionHeaderRow}>
+                          <View style={[styles.sectionHeaderIconWrap, isDark && { backgroundColor: '#1e293b' }]}>
+                            <Text style={{ fontSize: 14 }}>📊</Text>
+                          </View>
+                          <Text style={[styles.sectionHeaderTitleLight, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
+                            Order Financial Summary
+                          </Text>
+                        </View>
+
+                        <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                          <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                            Subtotal
+                          </Text>
+                          <Text style={[styles.detailRowVal, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                            {formatCurrency(orderSuccessData.pricing.subtotal)}
+                          </Text>
+                        </View>
+
+                        {orderSuccessData.pricing.totalSlabSavings > 0 && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: '#10b981' }]}>
+                              Volume Slab Savings
+                            </Text>
+                            <Text style={[styles.detailRowVal, { color: '#10b981' }]}>
+                              -{formatCurrency(orderSuccessData.pricing.totalSlabSavings)}
+                            </Text>
+                          </View>
+                        )}
+
+                        {orderSuccessData.pricing.adminOfferSavings > 0 && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: '#10b981' }]}>
+                              Offer Promo Savings
+                            </Text>
+                            <Text style={[styles.detailRowVal, { color: '#10b981' }]}>
+                              -{formatCurrency(orderSuccessData.pricing.adminOfferSavings)}
+                            </Text>
+                          </View>
+                        )}
+
+                        {orderSuccessData.pricing.couponDiscount > 0 && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: '#8b5cf6' }]}>
+                              Coupon Discount ({orderSuccessData.pricing.couponCode || 'PROMO'})
+                            </Text>
+                            <Text style={[styles.detailRowVal, { color: '#8b5cf6' }]}>
+                              -{formatCurrency(orderSuccessData.pricing.couponDiscount)}
+                            </Text>
+                          </View>
+                        )}
+
+                        <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                          <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                            Tax (GST 5% Included)
+                          </Text>
+                          <Text style={[styles.detailRowVal, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                            {formatCurrency(orderSuccessData.pricing.gstAmount)}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                          <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                            Shipping & Logistics
+                          </Text>
                           <Text
                             style={[
                               styles.detailRowVal,
-                              {
-                                color: orderSuccessData.payment.status === 'paid' ? '#16a34a' : '#ea580c',
-                                fontWeight: '800',
-                              },
+                              { color: orderSuccessData.pricing.shippingFee === 0 ? '#10b981' : (isDark ? '#f8fafc' : '#0f172a') },
                             ]}
                           >
-                            {orderSuccessData.payment.status === 'paid' ? 'PAID & SETTLED' : 'PENDING ON DELIVERY'}
+                            {orderSuccessData.pricing.shippingFee === 0 ? 'FREE' : formatCurrency(orderSuccessData.pricing.shippingFee)}
                           </Text>
                         </View>
-                      </View>
 
-                      {orderSuccessData.payment.amountPaidOnline > 0 && (
-                        <View style={styles.detailRow}>
-                          <Text style={styles.detailRowLabel}>Online Amount Paid</Text>
-                          <Text style={[styles.detailRowVal, { color: '#16a34a', fontWeight: '800' }]}>
-                            {formatCurrency(orderSuccessData.payment.amountPaidOnline)}
-                          </Text>
-                        </View>
-                      )}
-
-                      {orderSuccessData.payment.walletAmountUsed > 0 && (
-                        <View style={styles.detailRow}>
-                          <Text style={styles.detailRowLabel}>Wallet Amount Used</Text>
-                          <Text style={[styles.detailRowVal, { color: '#0284c7', fontWeight: '700' }]}>
-                            -{formatCurrency(orderSuccessData.payment.walletAmountUsed)}
-                          </Text>
-                        </View>
-                      )}
-
-                      {orderSuccessData.payment.isCod && orderSuccessData.pricing.remainingPayable > 0 && (
-                        <View style={styles.detailRow}>
-                          <Text style={styles.detailRowLabel}>Cash Due on Delivery</Text>
-                          <Text style={[styles.detailRowVal, { color: '#ea580c', fontWeight: '800' }]}>
-                            {formatCurrency(orderSuccessData.pricing.remainingPayable)}
-                          </Text>
-                        </View>
-                      )}
-
-                      {orderSuccessData.payment.razorpayPaymentId && (
-                        <View style={styles.detailRow}>
-                          <Text style={styles.detailRowLabel}>Razorpay Payment ID</Text>
-                          <View style={styles.codeSnippetBoxLight}>
-                            <Text style={styles.codeSnippetTextLight}>
-                              {orderSuccessData.payment.razorpayPaymentId}
+                        {orderSuccessData.pricing.walletDeduction > 0 && (
+                          <View style={[styles.detailRow, { borderBottomColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+                            <Text style={[styles.detailRowLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                              Wallet Balance Used
+                            </Text>
+                            <Text style={[styles.detailRowVal, { color: '#0284c7' }]}>
+                              -{formatCurrency(orderSuccessData.pricing.walletDeduction)}
                             </Text>
                           </View>
-                        </View>
-                      )}
+                        )}
 
-                      {orderSuccessData.payment.razorpayOrderId && (
-                        <View style={styles.detailRow}>
-                          <Text style={styles.detailRowLabel}>Razorpay Order ID</Text>
-                          <View style={styles.codeSnippetBoxLight}>
-                            <Text style={styles.codeSnippetTextLight}>
-                              {orderSuccessData.payment.razorpayOrderId}
-                            </Text>
-                          </View>
-                        </View>
-                      )}
-
-                      <View style={styles.detailRow}>
-                        <Text style={styles.detailRowLabel}>Transaction Time</Text>
-                        <Text style={[styles.detailRowVal, { color: '#475569' }]}>
-                          {orderSuccessData.placedAt}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Ordered Products Section */}
-                    <View style={styles.sectionBoxLight}>
-                      <View style={styles.sectionHeaderRow}>
-                        <View style={styles.sectionHeaderIconWrap}>
-                          <Text style={{ fontSize: 14 }}>📦</Text>
-                        </View>
-                        <Text style={styles.sectionHeaderTitleLight}>
-                          Ordered Products ({orderSuccessData.items.length})
-                        </Text>
-                      </View>
-
-                      {orderSuccessData.items.map((item, idx) => {
-                        const savings = Math.max(0, item.rawTotal - item.totalAfter);
-                        return (
-                          <View
-                            key={item.product_id || idx}
-                            style={[
-                              styles.successProductRow,
-                              idx < orderSuccessData.items.length - 1 && {
-                                borderBottomWidth: 1,
-                                borderBottomColor: '#f1f5f9',
-                              },
-                            ]}
-                          >
-                            <View style={styles.successProductImgWrap}>
-                              <Image
-                                source={{
-                                  uri: item.image_url || DEFAULT_PRODUCT_IMAGE,
-                                }}
-                                style={styles.successProductImg}
-                                resizeMode="contain"
-                              />
-                            </View>
-                            <View style={{ flex: 1, paddingRight: 8 }}>
-                              <Text style={styles.successProductNameLight} numberOfLines={2}>
-                                {item.product_name}
-                              </Text>
-                              <Text style={styles.successProductMetaLight}>
-                                Qty: {item.qty} × {formatCurrency(item.price)}
-                                {item.mrp && item.mrp > 0 ? ` (MRP ₹${item.mrp})` : ''}
-                              </Text>
-
-                              {savings > 0 && (
-                                <View style={styles.successSlabChipLight}>
-                                  <Text style={styles.successSlabChipTextLight}>
-                                    🏷️ Bulk Tier Applied • Saved {formatCurrency(savings)}
-                                  </Text>
-                                </View>
-                              )}
-                            </View>
-
-                            <View style={{ alignItems: 'flex-end' }}>
-                              {savings > 0 && (
-                                <Text style={styles.successProductPriceStrike}>
-                                  {formatCurrency(item.rawTotal)}
-                                </Text>
-                              )}
-                              <Text style={styles.successProductFinalPriceLight}>
-                                {formatCurrency(item.totalAfter)}
-                              </Text>
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-
-                    {/* Delivery Destination Card */}
-                    <View style={styles.sectionBoxLight}>
-                      <View style={styles.sectionHeaderRow}>
-                        <View style={styles.sectionHeaderIconWrap}>
-                          <Text style={{ fontSize: 14 }}>📍</Text>
-                        </View>
-                        <Text style={styles.sectionHeaderTitleLight}>Delivery Destination</Text>
-                      </View>
-
-                      <Text style={styles.addressRecipientNameLight}>
-                        {orderSuccessData.shippingAddress.fullName || 'Authorized Merchant'}
-                      </Text>
-                      <Text style={styles.addressPhoneTextLight}>
-                        📞 {orderSuccessData.shippingAddress.phone || 'N/A'}
-                      </Text>
-                      <Text style={styles.addressBodyTextLight}>
-                        {orderSuccessData.shippingAddress.addressLine}
-                      </Text>
-                      <Text style={styles.addressBodyTextLight}>
-                        {orderSuccessData.shippingAddress.city}, {orderSuccessData.shippingAddress.state} - {orderSuccessData.shippingAddress.pincode}
-                      </Text>
-
-                      <View style={styles.etaCalloutBoxLight}>
-                        <Text style={styles.etaCalloutTextLight}>
-                          {orderSuccessData.pricing.shippingMethod === 'express'
-                            ? '⚡ Fast Track: Expected Delivery within 24–48 Hours'
-                            : orderSuccessData.pricing.shippingMethod === 'pickup_drive'
-                              ? '🏬 Ready for warehouse dock pickup upon distributor approval'
-                              : '🚚 Standard Commercial Dispatch (3–5 Business Days)'}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Financial Ledger Breakdown */}
-                    <View style={styles.sectionBoxLight}>
-                      <View style={styles.sectionHeaderRow}>
-                        <View style={styles.sectionHeaderIconWrap}>
-                          <Text style={{ fontSize: 14 }}>🧾</Text>
-                        </View>
-                        <Text style={styles.sectionHeaderTitleLight}>Order Financial Summary</Text>
-                      </View>
-
-                      <View style={styles.detailRow}>
-                        <Text style={styles.detailRowLabel}>Subtotal</Text>
-                        <Text style={styles.detailRowVal}>
-                          {formatCurrency(orderSuccessData.pricing.subtotal)}
-                        </Text>
-                      </View>
-
-                      {orderSuccessData.pricing.totalSlabSavings > 0 && (
-                        <View style={styles.detailRow}>
-                          <Text style={[styles.detailRowLabel, { color: '#16a34a' }]}>
-                            Volume Slab Savings
+                        <View style={[styles.ledgerTotalRowLight, { borderTopColor: isDark ? '#334155' : '#e2e8f0' }]}>
+                          <Text style={[styles.ledgerTotalLabelLight, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                            Total Order Amount
                           </Text>
-                          <Text style={[styles.detailRowVal, { color: '#16a34a' }]}>
-                            -{formatCurrency(orderSuccessData.pricing.totalSlabSavings)}
+                          <Text style={styles.ledgerTotalValLight}>
+                            {formatCurrency(orderSuccessData.pricing.orderTotal)}
                           </Text>
                         </View>
-                      )}
-
-                      {orderSuccessData.pricing.adminOfferSavings > 0 && (
-                        <View style={styles.detailRow}>
-                          <Text style={[styles.detailRowLabel, { color: '#16a34a' }]}>
-                            Offer Promo Savings
-                          </Text>
-                          <Text style={[styles.detailRowVal, { color: '#16a34a' }]}>
-                            -{formatCurrency(orderSuccessData.pricing.adminOfferSavings)}
-                          </Text>
-                        </View>
-                      )}
-
-                      {orderSuccessData.pricing.couponDiscount > 0 && (
-                        <View style={styles.detailRow}>
-                          <Text style={[styles.detailRowLabel, { color: '#7c3aed' }]}>
-                            Coupon Discount ({orderSuccessData.pricing.couponCode || 'PROMO'})
-                          </Text>
-                          <Text style={[styles.detailRowVal, { color: '#7c3aed' }]}>
-                            -{formatCurrency(orderSuccessData.pricing.couponDiscount)}
-                          </Text>
-                        </View>
-                      )}
-
-                      <View style={styles.detailRow}>
-                        <Text style={styles.detailRowLabel}>Tax (GST 5% Included)</Text>
-                        <Text style={styles.detailRowVal}>
-                          {formatCurrency(orderSuccessData.pricing.gstAmount)}
-                        </Text>
                       </View>
-
-                      <View style={styles.detailRow}>
-                        <Text style={styles.detailRowLabel}>Shipping & Logistics</Text>
-                        <Text
-                          style={[
-                            styles.detailRowVal,
-                            orderSuccessData.pricing.shippingFee === 0 && { color: '#16a34a' },
-                          ]}
-                        >
-                          {orderSuccessData.pricing.shippingFee === 0 ? 'FREE' : formatCurrency(orderSuccessData.pricing.shippingFee)}
-                        </Text>
-                      </View>
-
-                      {orderSuccessData.pricing.walletDeduction > 0 && (
-                        <View style={styles.detailRow}>
-                          <Text style={styles.detailRowLabel}>Wallet Balance Used</Text>
-                          <Text style={[styles.detailRowVal, { color: '#0284c7' }]}>
-                            -{formatCurrency(orderSuccessData.pricing.walletDeduction)}
-                          </Text>
-                        </View>
-                      )}
-
-                      <View style={styles.ledgerTotalRowLight}>
-                        <Text style={styles.ledgerTotalLabelLight}>Total Order Amount</Text>
-                        <Text style={styles.ledgerTotalValLight}>
-                          {formatCurrency(orderSuccessData.pricing.orderTotal)}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Navigation Actions Footer */}
-                    <View style={styles.successActionsContainer}>
-                      <TouchableOpacity
-                        activeOpacity={0.85}
-                        onPress={() => {
-                          const oid = orderSuccessData.orderId;
-                          setShowOrderSuccessModal(false);
-                          navigation.navigate('TrackOrder', { orderId: oid });
-                        }}
-                        style={styles.successTrackBtnLight}
-                      >
-                        <Text style={styles.successTrackBtnTextLight}>Track Order 🚚</Text>
-                      </TouchableOpacity>
-
-                      <View style={styles.successSecondaryActionsRow}>
-                        <TouchableOpacity
-                          activeOpacity={0.8}
-                          onPress={() => {
-                            setShowOrderSuccessModal(false);
-                            navigation.navigate('Orders');
-                          }}
-                          style={styles.successSecondaryBtnLight}
-                        >
-                          <Text style={styles.successSecondaryBtnTextLight}>View All Orders</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          activeOpacity={0.8}
-                          onPress={() => {
-                            setShowOrderSuccessModal(false);
-                            navigation.navigate('Products');
-                          }}
-                          style={styles.successSecondaryBtnOutline}
-                        >
-                          <Text style={styles.successSecondaryBtnOutlineText}>Continue Shopping</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
+                    </Animated.View>
                   </>
                 )}
               </ScrollView>
+
+              {/* Docked Animated Bottom Action Bar */}
+              {orderSuccessData && (
+                <Animated.View
+                  style={[
+                    styles.orderSuccessFooterDock,
+                    {
+                      backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                      borderTopColor: isDark ? 'rgba(255,255,255,0.1)' : '#e2e8f0',
+                      opacity: successFooterAnim,
+                      transform: [
+                        {
+                          translateY: successFooterAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [18, 0],
+                          }),
+                        },
+                      ],
+                    },
+                  ]}
+                >
+                  <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => {
+                      const oid = orderSuccessData.orderId;
+                      setShowOrderSuccessModal(false);
+                      navigation.navigate('TrackOrder', { orderId: oid });
+                    }}
+                    style={styles.successTrackBtnLight}
+                  >
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.ctaShimmerStreak,
+                        {
+                          transform: [
+                            {
+                              translateX: ctaShimmerAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [-180, SCREEN_WIDTH + 60],
+                              }),
+                            },
+                            { skewX: '-22deg' },
+                          ],
+                        },
+                      ]}
+                    />
+                    <Text style={styles.successTrackBtnTextLight}>Track Order Live →</Text>
+                  </TouchableOpacity>
+
+                  <View style={styles.successSecondaryActionsRow}>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        setShowOrderSuccessModal(false);
+                        navigation.navigate('Orders');
+                      }}
+                      style={[
+                        styles.successSecondaryBtnLight,
+                        isDark && { backgroundColor: '#131c31', borderColor: '#334155' },
+                      ]}
+                    >
+                      <Text style={[styles.successSecondaryBtnTextLight, isDark && { color: '#f8fafc' }]}>
+                        📋 View All Orders
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        setShowOrderSuccessModal(false);
+                        navigation.navigate('Products');
+                      }}
+                      style={[
+                        styles.successSecondaryBtnOutline,
+                        isDark && { backgroundColor: 'rgba(234, 88, 12, 0.14)' },
+                      ]}
+                    >
+                      <Text style={styles.successSecondaryBtnOutlineText}>🛍️ Shop More</Text>
+                    </TouchableOpacity>
+                  </View>
+                </Animated.View>
+              )}
             </Animated.View>
           </View>
         </Modal>
@@ -5637,20 +5308,40 @@ const styles = StyleSheet.create({
   },
   orderSuccessBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
     justifyContent: 'flex-end',
   },
   orderSuccessContainer: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#f1f5f9',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    maxHeight: '92%',
-    paddingBottom: Platform.OS === 'ios' ? 24 : 16,
+    maxHeight: '94%',
+    overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    elevation: 20,
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    elevation: 22,
+  },
+  orderSuccessTopBar: {
+    width: '100%',
+    paddingTop: 12,
+    paddingBottom: 10,
+    paddingHorizontal: 18,
+    borderBottomWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  orderSuccessCloseIconBtn: {
+    position: 'absolute',
+    right: 16,
+    top: 8,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   orderSuccessDragZone: {
     width: '100%',
@@ -5660,7 +5351,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   orderSuccessDragHandle: {
-    width: 48,
+    width: 46,
     height: 5,
     borderRadius: 3,
     backgroundColor: '#cbd5e1',
@@ -5730,17 +5421,93 @@ const styles = StyleSheet.create({
   },
   sparkleCheckRippleRing: {
     position: 'absolute',
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    borderWidth: 2,
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    borderWidth: 2.2,
     borderColor: '#34d399',
     backgroundColor: 'rgba(52, 211, 153, 0.15)',
     zIndex: 0,
   },
+  orbitRingHalo: {
+    position: 'absolute',
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(16, 185, 129, 0.55)',
+    zIndex: 1,
+  },
   orderSuccessHero: {
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingTop: 6,
+    paddingBottom: 14,
+  },
+  heroConfirmedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#ecfdf5',
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    marginBottom: 8,
+  },
+  heroConfirmedDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#10b981',
+  },
+  heroConfirmedPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#047857',
+    letterSpacing: 0.6,
+  },
+  heroTotalAmountText: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#059669',
+    letterSpacing: -0.3,
+  },
+  miniStepperBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    gap: 6,
+  },
+  miniStepItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  miniStepCircle: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniStepTick: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  miniStepLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  miniStepConnector: {
+    flex: 1,
+    height: 2,
+    borderRadius: 1,
   },
   successCheckOuterRing: {
     width: 76,
@@ -6243,22 +6010,38 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: '#16a34a',
   },
-  // Bottom Buttons
+  // Bottom Docked CTA Footer
+  orderSuccessFooterDock: {
+    borderTopWidth: 1,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: Platform.OS === 'ios' ? 28 : 16,
+    gap: 9,
+  },
   successActionsContainer: {
     marginTop: 4,
     gap: 10,
   },
   successTrackBtnLight: {
     backgroundColor: '#ea580c',
-    height: 52,
-    borderRadius: 14,
+    height: 50,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+    position: 'relative',
     shadowColor: '#ea580c',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 4,
+  },
+  ctaShimmerStreak: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 58,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
   },
   successTrackBtn: {
     backgroundColor: '#ea580c',

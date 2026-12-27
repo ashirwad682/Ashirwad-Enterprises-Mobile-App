@@ -1,8 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
-  Image,
   ScrollView,
   StyleSheet,
   Animated,
@@ -14,35 +13,99 @@ import {
   Linking,
   Platform,
   BackHandler,
+  AppState,
+  Easing,
+  SafeAreaView,
+  StatusBar,
 } from 'react-native';
-import { useTheme, BrandColors } from '@ashirwad/theme';
-import { AshirwadLiquidBackground } from '@ashirwad/ui';
-import { useAuth, BiometricService, BiometricCapabilities, DEV_TEST_ACCOUNTS, DevTestAccount } from '@ashirwad/auth';
-import { supabase, userApi, API_BASE_URL } from '@ashirwad/api';
-import { getLiveDeviceLocation, isExpoLocationAvailable } from '../services/liveLocationService';
+import { useTheme } from '@ashirwad/theme';
+import * as WebBrowser from 'expo-web-browser';
+import {
+  useAuth,
+  BiometricService,
+  BiometricCapabilities,
+  AppLockService,
+  DEV_TEST_ACCOUNTS,
+  DevTestAccount,
+  safeStore,
+  SECURE_KEY_REVOKED_NOTICE,
+} from '@ashirwad/auth';
+import { supabase, supabaseAuth, API_BASE_URL, WEBSITE_BASE_URL } from '@ashirwad/api';
+import {
+  LiveLocationResult,
+  requestStrictDeviceGpsLocation,
+  watchDeviceGpsLocation,
+  getLocationPermissionState,
+  clearCachedDeviceLocation,
+} from '../services/liveLocationService';
 import { AshirwadPolicyModal } from '../components/AshirwadPolicyModal';
 import { AshirwadDevAuthModal } from '../components/AshirwadDevAuthModal';
+import { AshirwadPinModal } from '../components/AshirwadPinModal';
+import { AnimatedAuthBackground } from '../components/AnimatedAuthBackground';
+import { AshirwadFestiveLogo } from '../components/AshirwadFestiveLogo';
+
+const processedOAuthCallbacks = new Set<string>();
+const STORE_REMEMBER_PREF = 'ashirwad_remember_me_pref';
+const STORE_REMEMBER_EMAIL = 'ashirwad_remembered_user_email';
+
+WebBrowser.maybeCompleteAuthSession();
+
+async function probeMobileAuthBridge(timeoutMs = 1500): Promise<boolean> {
+  try {
+    let timer: any;
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    });
+    const fetchPromise = fetch(`${WEBSITE_BASE_URL}/mobile-auth-bridge.json?ts=${Date.now()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        return await res.json().catch(() => null);
+      })
+      .catch(() => null);
+
+    const json: any = await Promise.race([fetchPromise, timeoutPromise]);
+    if (timer) clearTimeout(timer);
+    return Boolean(json?.mobileAuthBridge === true);
+  } catch (_) {
+    return false;
+  }
+}
 
 export const LoginScreen: React.FC<{
   navigation?: any;
   initialMode?: 'login' | 'register';
+  initialOAuthUrl?: string | null;
+  onConsumeOAuthUrl?: () => void;
   onLoginSuccess?: () => void;
   onBackToWelcome?: () => void;
 }> = ({
   navigation,
   initialMode = 'login',
+  initialOAuthUrl = null,
+  onConsumeOAuthUrl,
   onLoginSuccess,
   onBackToWelcome,
 }) => {
-  const { theme, isDark } = useTheme();
-  const { verifyCredentials, completeAuthenticatedLogin, loginWithSupabase, loginUser, updateUser } = useAuth();
+  const { isDark } = useTheme();
+  const { verifyCredentials, completeAuthenticatedLogin, loginUser } = useAuth();
 
   // Biometric Authentication States
   const [biometricCaps, setBiometricCaps] = useState<BiometricCapabilities | null>(null);
   const [showBiometricEnrollModal, setShowBiometricEnrollModal] = useState(false);
-  const [pendingAuthData, setPendingAuthData] = useState<{ user: any; token: string; locationData: any } | null>(null);
+  const [pendingAuthData, setPendingAuthData] = useState<{
+    user: any;
+    token: string;
+    refreshToken?: string;
+    locationData: any;
+  } | null>(null);
   const [biometricPromptLoading, setBiometricPromptLoading] = useState(false);
   const [biometricModalError, setBiometricModalError] = useState<string | null>(null);
+  const [showPostEnrollPinModal, setShowPostEnrollPinModal] = useState(false);
 
   useEffect(() => {
     BiometricService.getCapabilities().then(setBiometricCaps).catch(() => {});
@@ -50,45 +113,87 @@ export const LoginScreen: React.FC<{
 
   // Mode: 'login' | 'register'
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
-
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
 
-  // Login Form States (clean placeholder experience, no hardcoded defaults)
+  // Login Form States + Remember Me Persistence (Website Parity)
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const isProcessingOAuthRef = useRef(false);
 
-  // ✦ Input Focus States for Professional Glowing Focus Rings
+  const isProcessingOAuthRef = useRef(false);
+  const oauthCallbackReceivedRef = useRef(false);
+  const oauthCompletedRef = useRef(false);
+  const waitingExternalBrowserRef = useRef(false);
+  const passwordInputRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const notice = await safeStore.getItemAsync(SECURE_KEY_REVOKED_NOTICE);
+        if (active && notice) {
+          setLoginError(notice);
+          await safeStore.deleteItemAsync(SECURE_KEY_REVOKED_NOTICE).catch(() => {});
+        }
+      } catch (_) {}
+
+      try {
+        const pref = await safeStore.getItemAsync(STORE_REMEMBER_PREF);
+        const shouldRemember = pref !== 'false';
+        if (active) setRememberMe(shouldRemember);
+        if (shouldRemember) {
+          const savedEmail = await safeStore.getItemAsync(STORE_REMEMBER_EMAIL);
+          if (active && savedEmail) {
+            setEmail(savedEmail);
+            setTimeout(() => {
+              passwordInputRef.current?.focus();
+            }, 260);
+          }
+        }
+      } catch (_) {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleRememberMe = async () => {
+    const next = !rememberMe;
+    setRememberMe(next);
+    try {
+      await safeStore.setItemAsync(STORE_REMEMBER_PREF, next ? 'true' : 'false');
+      if (next && email.trim()) {
+        await safeStore.setItemAsync(STORE_REMEMBER_EMAIL, email.trim().toLowerCase());
+      } else if (!next) {
+        await safeStore.deleteItemAsync(STORE_REMEMBER_EMAIL);
+      }
+    } catch (_) {}
+  };
+
+  // Focus States
   const [emailFocused, setEmailFocused] = useState(false);
   const [passwordFocused, setPasswordFocused] = useState(false);
+  const [regNameFocused, setRegNameFocused] = useState(false);
   const [regEmailFocused, setRegEmailFocused] = useState(false);
   const [regPasswordFocused, setRegPasswordFocused] = useState(false);
 
-  // ✦ Live Location & Security Telemetry States (Required for Login)
-  const [locationStatus, setLocationStatus] = useState<'prompt' | 'requesting' | 'granted' | 'denied'>('requesting');
-  const [locationData, setLocationData] = useState<{
-    city: string;
-    state: string;
-    country: string;
-    latitude: number;
-    longitude: number;
-    label: string;
-  }>({
-    city: 'Patna',
-    state: 'Bihar',
-    country: 'India',
-    latitude: 25.5941,
-    longitude: 85.1376,
-    label: 'Patna, Bihar, India',
-  });
-  const [showLocationDialog, setShowLocationDialog] = useState(false);
+  // Strict Hardware GPS Location Verification States (Website Login.jsx Parity)
+  const [locationStatus, setLocationStatus] = useState<'requesting' | 'granted' | 'denied'>('requesting');
+  const [locationData, setLocationData] = useState<LiveLocationResult | null>(null);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [canAskLocationAgain, setCanAskLocationAgain] = useState(true);
+  const [isUpdatingLocation, setIsUpdatingLocation] = useState(false);
 
-  // ✦ Forgot Password States (Matching Website Login.jsx & ResetPassword.jsx)
+  const isLocationGranted =
+    locationStatus === 'granted' &&
+    Boolean(locationData?.latitude && locationData?.longitude && locationData?.is_gps);
+
+  // Forgot Password States
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotStep, setForgotStep] = useState<'request' | 'sent'>('request');
@@ -101,18 +206,18 @@ export const LoginScreen: React.FC<{
   const [forgotModalError, setForgotModalError] = useState<string | null>(null);
   const [forgotModalSuccess, setForgotModalSuccess] = useState<string | null>(null);
 
-  // In-line Login alerts (Matching Website)
+  // Inline Login Alerts
   const [loginError, setLoginError] = useState<string | null>(null);
   const [resetSent, setResetSent] = useState(false);
-  const [resetLoading, setResetLoading] = useState(false);
 
   // Register Form States
   const [regFullName, setRegFullName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
-  const [regStep, setRegStep] = useState<'form' | 'otp' | 'success'>('form');
+  const [regStep, setRegStep] = useState<'form' | 'otp'>('form');
   const [regOtp, setRegOtp] = useState('');
+  const [regError, setRegError] = useState<string | null>(null);
   const [resendCountdown, setResendCountdown] = useState(0);
 
   // Policy Compliance in Registration
@@ -121,7 +226,7 @@ export const LoginScreen: React.FC<{
   const [agreedToPolicies, setAgreedToPolicies] = useState(false);
   const [activePolicyModal, setActivePolicyModal] = useState<'terms' | 'privacy' | null>(null);
 
-  // Local Dev Auth Modal & Quick Switcher
+  // Hidden QA / Dev Auth Modal (Accessible via long-press on circular brand logo only)
   const [showDevAuthModal, setShowDevAuthModal] = useState(false);
 
   const handleSelectDevRole = (account: DevTestAccount, autoLogin: boolean = true) => {
@@ -130,7 +235,6 @@ export const LoginScreen: React.FC<{
     setEmail(targetEmail);
     setPassword(targetPass);
     setMode('login');
-    setLocationStatus('granted');
     setShowDevAuthModal(false);
 
     if (autoLogin) {
@@ -140,7 +244,7 @@ export const LoginScreen: React.FC<{
     }
   };
 
-  // Android Hardware Back Button Support (Dismiss Modals -> Reg to Login -> Back to Welcome)
+  // Back Button Handling
   useEffect(() => {
     const handleBack = () => {
       if (activePolicyModal) {
@@ -157,10 +261,6 @@ export const LoginScreen: React.FC<{
       }
       if (showBiometricEnrollModal) {
         handleSkipBiometricEnrollment();
-        return true;
-      }
-      if (showLocationDialog) {
-        setShowLocationDialog(false);
         return true;
       }
       if (mode === 'register') {
@@ -189,7 +289,6 @@ export const LoginScreen: React.FC<{
     showDevAuthModal,
     showForgotModal,
     showBiometricEnrollModal,
-    showLocationDialog,
     mode,
     regStep,
     onBackToWelcome,
@@ -202,7 +301,7 @@ export const LoginScreen: React.FC<{
     try {
       const result = await verifyCredentials(loginEmail, loginPass, locationData);
       if (!result.success || !result.user || !result.token) {
-        setLoginError(result.error || 'Failed to authenticate local test account.');
+        setLoginError(result.error || 'Failed to authenticate account.');
         setLoading(false);
         return;
       }
@@ -214,33 +313,59 @@ export const LoginScreen: React.FC<{
         locationData,
       });
       setLoading(false);
-      onLoginSuccess && onLoginSuccess();
+      onLoginSuccess?.();
     } catch (err: any) {
       setLoginError(err?.message || 'Login failed.');
       setLoading(false);
     }
   };
 
-  // Animated entrance
+  // Entrance & Subtle Pulsing Animations
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(20)).current;
+  const slideAnim = useRef(new Animated.Value(16)).current;
+  const haloPulseAnim = useRef(new Animated.Value(0)).current;
+  const scrollViewRef = useRef<ScrollView>(null);
 
   useEffect(() => {
+    fadeAnim.setValue(0.85);
+    slideAnim.setValue(8);
     Animated.parallel([
       Animated.timing(fadeAnim, {
         toValue: 1,
-        duration: 500,
+        duration: 360,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(slideAnim, {
         toValue: 0,
-        duration: 500,
+        duration: 360,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
     ]).start();
-  }, [mode]);
+  }, [mode, regStep]);
 
-  // Countdown timer for OTP
+  useEffect(() => {
+    const haloLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(haloPulseAnim, {
+          toValue: 1,
+          duration: 2400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(haloPulseAnim, {
+          toValue: 0,
+          duration: 2400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    haloLoop.start();
+    return () => haloLoop.stop();
+  }, [haloPulseAnim]);
+
   useEffect(() => {
     let interval: any;
     if (resendCountdown > 0) {
@@ -249,77 +374,135 @@ export const LoginScreen: React.FC<{
     return () => clearInterval(interval);
   }, [resendCountdown]);
 
-  // ✦ Resolve live device location and update local state
-  const resolveAndApplyLocation = async () => {
-    setLocationStatus('requesting');
-    try {
-      const loc = await getLiveDeviceLocation(true);
-      if (loc) {
-        setLocationData({
-          city: loc.city,
-          state: loc.state,
-          country: loc.country,
-          latitude: loc.latitude,
-          longitude: loc.longitude,
-          label: loc.label,
-        });
-        setLocationStatus('granted');
-        return loc;
-      }
-    } catch (e) {
-      console.warn('[LoginScreen] Live location resolution notice:', e);
+  // =========================================================================
+  // STRICT HARDWARE GPS LOCATION VERIFICATION (Website Login.jsx Parity)
+  // =========================================================================
+  const requestLocation = useCallback(async (isBackground = false, promptIfNeeded = true) => {
+    if (!isBackground) {
+      setLocationStatus('requesting');
+      setLocationError(null);
+    } else {
+      setIsUpdatingLocation(true);
     }
-    setLocationStatus('granted');
+
+    const res = await requestStrictDeviceGpsLocation(promptIfNeeded);
+    setCanAskLocationAgain(res.canAskAgain);
+
+    if (res.ok && res.location && res.location.is_gps) {
+      setLocationData(res.location);
+      setLocationStatus('granted');
+      setLocationError(null);
+      setIsUpdatingLocation(false);
+      return res.location;
+    }
+
+    setLocationData(null);
+    setLocationStatus('denied');
+    setLocationError(
+      res.error || 'Device location access is required to sign in.'
+    );
+    setIsUpdatingLocation(false);
     return null;
-  };
-
-  // ✦ Request Live Device Location with permission
-  const requestLocationPermission = async (forcePrompt = false) => {
-    if (forcePrompt) {
-      setShowLocationDialog(true);
-      return;
-    }
-    await resolveAndApplyLocation();
-  };
-
-  // ✦ On App Startup: Ask for location permission and resolve live location immediately
-  useEffect(() => {
-    let isMounted = true;
-    const initStartupLocation = async () => {
-      // 1. Check if native location module is available and requires permission
-      if (isExpoLocationAvailable()) {
-        try {
-          const Location = require('expo-location');
-          const { status: currentStatus } = await Location.getForegroundPermissionsAsync();
-          if (currentStatus !== 'granted') {
-            if (isMounted) {
-              setShowLocationDialog(true);
-            }
-            return;
-          }
-        } catch (_) {}
-      }
-
-      // 2. Already granted or running network fallback: resolve live location
-      if (isMounted) {
-        await resolveAndApplyLocation();
-      }
-    };
-
-    initStartupLocation();
-    return () => {
-      isMounted = false;
-    };
   }, []);
 
+  useEffect(() => {
+    let isMounted = true;
+
+    requestLocation(false, true);
+
+    const cleanupWatch = watchDeviceGpsLocation(
+      (newLoc) => {
+        if (!isMounted) return;
+        if (newLoc && newLoc.latitude && newLoc.longitude && newLoc.is_gps) {
+          setLocationData(newLoc);
+          setLocationStatus('granted');
+          setLocationError(null);
+          setCanAskLocationAgain(true);
+        }
+      },
+      () => {
+        if (!isMounted) return;
+        clearCachedDeviceLocation();
+        setLocationData(null);
+        setLocationStatus('denied');
+      }
+    );
+
+    const appStateSub = AppState.addEventListener('change', async (nextState) => {
+      if (nextState === 'active' && isMounted) {
+        const perm = await getLocationPermissionState();
+        setCanAskLocationAgain(perm.canAskAgain);
+        if (perm.status === 'granted') {
+          requestLocation(true, false);
+        } else if (perm.status === 'denied') {
+          clearCachedDeviceLocation();
+          setLocationData(null);
+          setLocationStatus('denied');
+        }
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      cleanupWatch();
+      appStateSub.remove();
+    };
+  }, [requestLocation]);
+
+  const handleLocationRetryPress = async () => {
+    const perm = await getLocationPermissionState();
+    if (perm.status === 'denied' && !perm.canAskAgain) {
+      Alert.alert(
+        'Enable Location in Settings',
+        'Location access is disabled for Ashirwad Connect. Allow "While Using the App" in Settings to verify your device.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) },
+        ]
+      );
+      return;
+    }
+    await requestLocation(false, true);
+  };
+
+  const resolveActiveLocation = async (): Promise<LiveLocationResult | null> => {
+    if (locationData && locationData.latitude && locationData.longitude && locationData.is_gps) {
+      return locationData;
+    }
+    const perm = await getLocationPermissionState();
+    if (perm.status === 'denied' && !perm.canAskAgain) {
+      await handleLocationRetryPress();
+      return null;
+    }
+    const fresh = await requestLocation(false, true);
+    return fresh;
+  };
+
   // =========================================================================
-  // LOGIN HANDLERS (Fast & Location-Gated)
+  // LOGIN HANDLERS
   // =========================================================================
   const handleLogin = async () => {
     setLoginError(null);
 
     const trimmedInput = email.trim();
     const trimmedPassword = password.trim();
+    const isDevAccount =
+      trimmedInput.toLowerCase().endsWith('@ashirwad.local') ||
+      trimmedInput.toLowerCase() === 'warehouse.test';
+
+    let activeLoc: LiveLocationResult | null = locationData;
+    if (!isLocationGranted && !isDevAccount) {
+      setLoading(true);
+      activeLoc = await resolveActiveLocation();
+      if (!activeLoc || !activeLoc.latitude || !activeLoc.is_gps) {
+        setLoading(false);
+        setLoginError(
+          'Accurate hardware GPS location is strictly required to sign in. Please allow location access.'
+        );
+        return;
+      }
+      setLoading(false);
+    }
 
     if (!trimmedInput) {
       setLoginError('Please enter your registered email address or mobile number.');
@@ -327,22 +510,7 @@ export const LoginScreen: React.FC<{
     }
 
     let finalEmail = trimmedInput.toLowerCase();
-    const isDevAccount = finalEmail.endsWith('@ashirwad.local') || finalEmail === 'warehouse.test';
 
-    // ✦ Gating: Require live location permission before login (bypassed for local dev accounts on test device)
-    if (locationStatus !== 'granted' && !isDevAccount) {
-      Alert.alert(
-        'Location Permission Required',
-        'Commercial security protocols require verified live location access before signing in. Please grant location permission to proceed.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Grant Permission', onPress: () => requestLocationPermission(true) },
-        ]
-      );
-      return;
-    }
-
-    // Check if user entered a 10-digit mobile number or without @
     const isPhoneNumber = /^[0-9+]{10,13}$/.test(trimmedInput.replace(/[\s-]/g, ''));
     if (isPhoneNumber) {
       setLoading(true);
@@ -357,18 +525,17 @@ export const LoginScreen: React.FC<{
         if (phoneUser?.email) {
           finalEmail = phoneUser.email.toLowerCase().trim();
         } else {
-          setLoginError(`No account found with mobile number ${cleanPhone}. Please use your registered email address or tap the + @ helper below.`);
+          setLoginError(
+            `No account found with mobile number ${cleanPhone}. Please enter your registered email address.`
+          );
           setLoading(false);
           return;
         }
-      } catch (err: any) {
-        // Fallback to direct validation
-      }
+      } catch (_) {}
     } else if (!isDevAccount) {
-      // Basic email format validation
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(finalEmail)) {
-        setLoginError('Email must include @ and a domain (e.g. partner@business.com). Tap + @ or domain chips below to insert.');
+        setLoginError('Please enter a valid email address.');
         return;
       }
     }
@@ -386,39 +553,42 @@ export const LoginScreen: React.FC<{
     setLoading(true);
     setLoginError(null);
     try {
-      // 1. Verify credentials against Supabase Auth & public.users table
-      const result = await verifyCredentials(finalEmail, trimmedPassword, locationData);
+      const result = await verifyCredentials(finalEmail, trimmedPassword, activeLoc);
       if (!result.success || !result.user || !result.token) {
-        setLoginError(result.error || 'Invalid email or password. Please check and try again.');
+        setLoginError(result.error || 'Invalid email or password. Please try again.');
         setLoading(false);
         return;
       }
 
-      const { user, token } = result;
+      try {
+        if (rememberMe) {
+          await safeStore.setItemAsync(STORE_REMEMBER_PREF, 'true');
+          await safeStore.setItemAsync(STORE_REMEMBER_EMAIL, finalEmail);
+        } else {
+          await safeStore.setItemAsync(STORE_REMEMBER_PREF, 'false');
+          await safeStore.deleteItemAsync(STORE_REMEMBER_EMAIL);
+        }
+      } catch (_) {}
 
-      // 2. Check if device supports biometric authentication
+      const { user, token, refreshToken } = result;
       const caps = biometricCaps || (await BiometricService.getCapabilities());
 
       if (!caps.available) {
-        // Biometric hardware not supported or not enrolled on device:
-        // Authenticate with password directly
         await completeAuthenticatedLogin({
           user,
           token,
+          refreshToken,
           authMethod: 'password_only',
           biometricType: 'none',
-          locationData,
+          locationData: activeLoc,
         });
         setLoading(false);
-        onLoginSuccess && onLoginSuccess();
+        onLoginSuccess?.();
         return;
       }
 
-      // 3. Device supports biometric: check if user is already enrolled
       const isEnrolled = await BiometricService.isUserEnrolled(user.id);
-
       if (isEnrolled) {
-        // User already enrolled: prompt biometric verification before establishing session
         setLoading(false);
         const bioResult = await BiometricService.authenticate({
           promptMessage: `Verify your identity with ${caps.displayName}`,
@@ -429,27 +599,25 @@ export const LoginScreen: React.FC<{
           await completeAuthenticatedLogin({
             user,
             token,
+            refreshToken,
             authMethod: 'password_biometric',
             biometricType: caps.biometricType,
-            locationData,
+            locationData: activeLoc,
           });
           setLoading(false);
-          onLoginSuccess && onLoginSuccess();
+          onLoginSuccess?.();
           return;
         } else {
-          // Biometric verification failed or was cancelled: do NOT authenticate or establish session
           setLoginError(
             bioResult.cancelled
-              ? `${caps.displayName} verification was cancelled. Please try again or re-enter your password.`
-              : `${caps.displayName} verification failed. Please try again or enter your password.`
+              ? `${caps.displayName} verification was cancelled. Please try again.`
+              : `${caps.displayName} verification failed. Please try again.`
           );
           return;
         }
       } else {
-        // Credentials verified, biometric available on device, but user not enrolled yet:
-        // Ask user to enable biometric login
         setLoading(false);
-        setPendingAuthData({ user, token, locationData });
+        setPendingAuthData({ user, token, refreshToken, locationData: activeLoc });
         setBiometricModalError(null);
         setShowBiometricEnrollModal(true);
         return;
@@ -461,7 +629,6 @@ export const LoginScreen: React.FC<{
     }
   };
 
-  // Biometric Enrollment Confirmation Handler
   const handleConfirmBiometricEnrollment = async () => {
     if (!pendingAuthData) return;
     setBiometricPromptLoading(true);
@@ -474,16 +641,26 @@ export const LoginScreen: React.FC<{
 
       if (bioResult.success) {
         await BiometricService.setUserEnrollment(pendingAuthData.user.id, true);
+        await AppLockService.setUseBiometrics(pendingAuthData.user.id, true);
+        await AppLockService.setEnabled(pendingAuthData.user.id, true);
+        setShowBiometricEnrollModal(false);
+
+        const lockCfg = await AppLockService.getConfig(pendingAuthData.user.id);
+        if (!lockCfg.hasPin) {
+          setShowPostEnrollPinModal(true);
+          return;
+        }
+
         await completeAuthenticatedLogin({
           user: pendingAuthData.user,
           token: pendingAuthData.token,
+          refreshToken: pendingAuthData.refreshToken,
           authMethod: 'password_biometric',
           biometricType: caps.biometricType,
           locationData: pendingAuthData.locationData,
         });
-        setShowBiometricEnrollModal(false);
         setPendingAuthData(null);
-        onLoginSuccess && onLoginSuccess();
+        onLoginSuccess?.();
       } else {
         setBiometricModalError(
           bioResult.cancelled
@@ -492,13 +669,12 @@ export const LoginScreen: React.FC<{
         );
       }
     } catch (err: any) {
-      setBiometricModalError(err?.message || 'Biometric authentication failed. Please try again or skip.');
+      setBiometricModalError(err?.message || 'Biometric authentication failed.');
     } finally {
       setBiometricPromptLoading(false);
     }
   };
 
-  // Biometric Enrollment Skip Handler
   const handleSkipBiometricEnrollment = async () => {
     if (!pendingAuthData) return;
     setBiometricPromptLoading(true);
@@ -506,13 +682,14 @@ export const LoginScreen: React.FC<{
       await completeAuthenticatedLogin({
         user: pendingAuthData.user,
         token: pendingAuthData.token,
+        refreshToken: pendingAuthData.refreshToken,
         authMethod: 'password_only',
         biometricType: 'none',
         locationData: pendingAuthData.locationData,
       });
       setShowBiometricEnrollModal(false);
       setPendingAuthData(null);
-      onLoginSuccess && onLoginSuccess();
+      onLoginSuccess?.();
     } catch (err: any) {
       setBiometricModalError(err?.message || 'Failed to complete login.');
     } finally {
@@ -520,50 +697,119 @@ export const LoginScreen: React.FC<{
     }
   };
 
-  // Google Sign-In: Direct redirect to Google OAuth flow (no mock/dummy accounts)
+  // =========================================================================
+  // GOOGLE OAUTH HANDLER (Resilient PKCE + Website Bridge + Direct Scheme)
+  // =========================================================================
   const handleGoogleSignInClick = async () => {
+    if (googleLoading || isProcessingOAuthRef.current) return;
+
     setLoginError(null);
-    if (locationStatus !== 'granted') {
-      Alert.alert(
-        'Location Permission Required',
-        'Commercial security protocols require verified live location access before signing in. Please grant location permission to proceed.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Grant Permission', onPress: () => requestLocationPermission(true) },
-        ]
-      );
-      return;
+    setGoogleLoading(true);
+    oauthCallbackReceivedRef.current = false;
+    oauthCompletedRef.current = false;
+    waitingExternalBrowserRef.current = false;
+    for (const prevUrl of Array.from(processedOAuthCallbacks)) {
+      if (!prevUrl.startsWith('code:')) {
+        processedOAuthCallbacks.delete(prevUrl);
+      }
     }
 
-    setGoogleLoading(true);
     try {
+      let resolvedLoc = locationData;
+      if (!isLocationGranted) {
+        resolvedLoc = await resolveActiveLocation();
+        if (!resolvedLoc || !resolvedLoc.latitude || !resolvedLoc.is_gps) {
+          setLoginError(
+            'Accurate device GPS location is required to sign in with Google. Please allow location access.'
+          );
+          setGoogleLoading(false);
+          return;
+        }
+      }
+
+      await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
+
       const redirectUri = 'ashirwad://auth/callback';
 
-      const { data, error } = await supabase.auth.signInWithOAuth({
+      const { data, error } = await supabaseAuth.auth.signInWithOAuth({
         provider: 'google',
         options: {
           redirectTo: redirectUri,
           skipBrowserRedirect: true,
+          queryParams: {
+            prompt: 'select_account',
+            access_type: 'offline',
+          },
         },
       });
 
-      if (error) {
-        setLoginError(error.message || 'Google authentication could not be initiated.');
+      if (error || !data?.url) {
+        setLoginError(error?.message || 'Google authentication could not be initiated.');
         setGoogleLoading(false);
         return;
       }
 
-      if (data?.url) {
-        const canOpen = await Linking.canOpenURL(data.url).catch(() => true);
+      // Check whether the deployed website hosts MobileAuthBridge cleanly
+      let launchUrl = data.url;
+      const hasBridge = await probeMobileAuthBridge(1400);
+      if (hasBridge) {
+        launchUrl = `${WEBSITE_BASE_URL}/mobile-auth?redirect=${encodeURIComponent(
+          redirectUri
+        )}&oauth_url=${encodeURIComponent(data.url)}`;
+      }
+
+      try {
+        const authResult = await WebBrowser.openAuthSessionAsync(launchUrl, redirectUri);
+
+        if (authResult?.type === 'success' && authResult?.url) {
+          await processOAuthCallbackUrl(authResult.url, resolvedLoc);
+          return;
+        }
+
+        if (authResult?.type === 'cancel') {
+          await new Promise((r) => setTimeout(r, 200));
+          if (!oauthCallbackReceivedRef.current && !isProcessingOAuthRef.current && !oauthCompletedRef.current) {
+            await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
+            setGoogleLoading(false);
+            setLoginError(
+              hasBridge
+                ? 'Google sign-in was cancelled. You can try again anytime.'
+                : 'Google sign-in could not return to the app. Ensure "ashirwad://auth/callback" is added to Supabase Redirect URLs or deploy the website mobile-auth bridge.'
+            );
+          }
+          return;
+        }
+
+        await new Promise((r) => setTimeout(r, 500));
+        if (!oauthCallbackReceivedRef.current && !isProcessingOAuthRef.current && !oauthCompletedRef.current) {
+          const { data: sessionSnap } = await supabaseAuth.auth
+            .getSession()
+            .catch(() => ({ data: { session: null } }));
+          if (sessionSnap?.session?.user && sessionSnap?.session?.access_token) {
+            await verifyAndCompleteLogin(
+              sessionSnap.session.user,
+              sessionSnap.session.access_token,
+              resolvedLoc,
+              sessionSnap.session.refresh_token
+            );
+            return;
+          }
+          setGoogleLoading(false);
+          setLoginError(
+            hasBridge
+              ? 'Google sign-in did not complete. Please try again.'
+              : 'Google sign-in could not return automatically to the app. Add "ashirwad://auth/callback" in Supabase Redirect URLs.'
+          );
+        }
+      } catch (_browserErr) {
+        const canOpen = await Linking.canOpenURL(launchUrl).catch(() => false);
         if (canOpen) {
-          await Linking.openURL(data.url);
+          waitingExternalBrowserRef.current = true;
+          await Linking.openURL(launchUrl);
         } else {
           setLoginError('Cannot open browser for Google authentication.');
           setGoogleLoading(false);
         }
-      } else {
-        setLoginError('Google sign-in URL could not be generated.');
-        setGoogleLoading(false);
       }
     } catch (err: any) {
       setLoginError(err?.message || 'Google sign-in encountered an error.');
@@ -572,50 +818,8 @@ export const LoginScreen: React.FC<{
   };
 
   // =========================================================================
-  // FORGOT PASSWORD HANDLERS (Matching Website Logic)
+  // FORGOT PASSWORD HANDLERS
   // =========================================================================
-  const handleForgotPassword = async () => {
-    setLoginError(null);
-    setResetSent(false);
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail) {
-      setLoginError('Please enter your email to reset password.');
-      return;
-    }
-
-    setResetLoading(true);
-    try {
-      // ✦ Step 1: Check if email is registered in public.users table (matching website /api/auth/check-email)
-      const { data: user, error: checkErr } = await supabase
-        .from('users')
-        .select('id, email, role')
-        .eq('email', trimmedEmail)
-        .maybeSingle();
-
-      if (!user) {
-        setLoginError('Email address is not registered.');
-        setResetLoading(false);
-        return;
-      }
-
-      // ✦ Step 2: Send reset request via Supabase Auth
-      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
-        redirectTo: 'ashirwad://reset-password',
-      });
-
-      if (resetErr) {
-        setLoginError(resetErr.message || 'Failed to send reset email.');
-      } else {
-        setResetSent(true);
-        setForgotEmail(trimmedEmail);
-      }
-    } catch (err: any) {
-      setLoginError(err.message || 'Failed to send reset email.');
-    } finally {
-      setResetLoading(false);
-    }
-  };
-
   const handleOpenForgotPassword = () => {
     const trimmed = email.trim().toLowerCase();
     setForgotEmail(trimmed);
@@ -634,27 +838,53 @@ export const LoginScreen: React.FC<{
     setForgotModalSuccess(null);
 
     if (!trimmed) {
-      setForgotModalError('Please enter your registered commercial email address.');
+      setForgotModalError('Please enter your registered email address.');
       return;
     }
 
     setForgotLoading(true);
     try {
-      // Check if email exists in public.users table
-      const { data: user } = await supabase
-        .from('users')
-        .select('id, email')
-        .eq('email', trimmed)
-        .maybeSingle();
+      let emailRegistered = false;
+      try {
+        let timer: any;
+        const timeoutP = new Promise<null>((r) => {
+          timer = setTimeout(() => r(null), 3000);
+        });
+        const checkRes: any = await Promise.race([
+          fetch(`${API_BASE_URL}/api/auth/check-email`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: trimmed }),
+          }).catch(() => null),
+          timeoutP,
+        ]);
+        if (timer) clearTimeout(timer);
 
-      if (!user) {
-        setForgotModalError('Email address is not registered.');
-        setForgotLoading(false);
-        return;
+        if (checkRes && checkRes.ok) {
+          emailRegistered = true;
+        } else if (checkRes && (checkRes.status === 404 || checkRes.status === 400)) {
+          const errJson = await checkRes.json().catch(() => ({}));
+          setForgotModalError(errJson.error || 'Email address is not registered.');
+          setForgotLoading(false);
+          return;
+        }
+      } catch (_) {}
+
+      if (!emailRegistered) {
+        const { data: user } = await supabase
+          .from('users')
+          .select('id, email')
+          .eq('email', trimmed)
+          .maybeSingle();
+
+        if (!user) {
+          setForgotModalError('Email address is not registered.');
+          setForgotLoading(false);
+          return;
+        }
       }
 
-      // Send reset request via Supabase Auth
-      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(trimmed, {
+      const { error: resetErr } = await supabaseAuth.auth.resetPasswordForEmail(trimmed, {
         redirectTo: 'ashirwad://reset-password',
       });
 
@@ -666,7 +896,7 @@ export const LoginScreen: React.FC<{
         setResetSent(true);
       }
     } catch (err: any) {
-      setForgotModalError(err.message || 'Password reset instructions failed to dispatch.');
+      setForgotModalError(err?.message || 'Password reset instructions failed to dispatch.');
     } finally {
       setForgotLoading(false);
     }
@@ -695,60 +925,64 @@ export const LoginScreen: React.FC<{
 
     setForgotLoading(true);
     try {
-      // 1. Verify recovery OTP token
-      const { error: otpErr } = await supabase.auth.verifyOtp({
+      const { error: otpErr } = await supabaseAuth.auth.verifyOtp({
         email: forgotEmail.trim().toLowerCase(),
         token: forgotOtp.trim(),
         type: 'recovery',
       });
 
       if (otpErr) {
-        // Fallback check
-        await supabase.auth.verifyOtp({
-          email: forgotEmail.trim().toLowerCase(),
-          token: forgotOtp.trim(),
-          type: 'email',
-        }).catch(() => {});
+        await supabaseAuth.auth
+          .verifyOtp({
+            email: forgotEmail.trim().toLowerCase(),
+            token: forgotOtp.trim(),
+            type: 'email',
+          })
+          .catch(() => {});
       }
 
-      // 2. Update user password in Supabase Auth (matching ResetPassword.jsx)
-      const { error: updateError } = await supabase.auth.updateUser({
+      const { error: updateError } = await supabaseAuth.auth.updateUser({
         password: forgotNewPass.trim(),
       });
 
       if (updateError) {
-        setForgotModalError(updateError.message || 'Failed to update password. Please request a fresh reset link.');
+        setForgotModalError(
+          updateError.message || 'Failed to update password. Please request a fresh reset link.'
+        );
       } else {
-        setForgotModalSuccess('🎉 Password updated successfully! Redirecting to login...');
+        setForgotModalSuccess('Password updated! Redirecting to login...');
         setTimeout(() => {
           setShowForgotModal(false);
           setEmail(forgotEmail.trim().toLowerCase());
           setPassword(forgotNewPass.trim());
           setResetSent(false);
           setLoginError(null);
-        }, 1500);
+        }, 1400);
       }
     } catch (err: any) {
-      setForgotModalError(err.message || 'Failed to update password.');
+      setForgotModalError(err?.message || 'Failed to update password.');
     } finally {
       setForgotLoading(false);
     }
   };
 
-  // Complete Google OAuth login with strict server-side DB validation
-  const verifyAndCompleteLogin = async (authUser: any, token: string) => {
+  const verifyAndCompleteLogin = async (
+    authUser: any,
+    token: string,
+    overrideLocation?: any,
+    refreshToken?: string
+  ) => {
     setGoogleLoading(true);
     setLoginError(null);
     try {
-      const userEmail = (authUser.email || '').toLowerCase().trim();
+      const userEmail = (authUser?.email || '').toLowerCase().trim();
       if (!userEmail) {
-        await supabase.auth.signOut().catch(() => {});
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
         setLoginError('Could not retrieve email from Google account.');
         setGoogleLoading(false);
         return;
       }
 
-      // 1. Check if user exists in public.users
       let dbUser: any = null;
       if (authUser.id) {
         const { data } = await supabase
@@ -762,63 +996,124 @@ export const LoginScreen: React.FC<{
         const { data } = await supabase
           .from('users')
           .select('*')
-          .eq('email', userEmail)
+          .ilike('email', userEmail)
           .maybeSingle();
         dbUser = data;
       }
 
-      // Requirement: Only registered users can log in. Do not create user automatically during login.
-      if (!dbUser) {
-        await supabase.auth.signOut().catch(() => {});
-        setLoginError('This Google account is not registered. Please use a registered account or contact the administrator.');
-        setGoogleLoading(false);
-        return;
+      const googleName = (
+        authUser?.user_metadata?.full_name ||
+        authUser?.user_metadata?.name ||
+        userEmail.split('@')[0] ||
+        'Partner'
+      ).trim();
+      const googlePhoto =
+        authUser?.user_metadata?.avatar_url || authUser?.user_metadata?.picture || null;
+
+      if (!dbUser && authUser?.id) {
+        try {
+          await fetch(`${API_BASE_URL}/api/auth/profile`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: authUser.id,
+              email: userEmail,
+              full_name: googleName,
+            }),
+          }).catch(() => {});
+
+          const { data: createdRow } = await supabase
+            .from('users')
+            .select('*')
+            .eq('id', authUser.id)
+            .maybeSingle();
+          dbUser = createdRow;
+
+          if (!dbUser) {
+            const { data: upserted } = await supabase
+              .from('users')
+              .upsert(
+                [
+                  {
+                    id: authUser.id,
+                    email: userEmail,
+                    full_name: googleName,
+                    role: 'user',
+                    is_verified: false,
+                    is_premium: false,
+                    can_order: false,
+                    profile_photo_url: googlePhoto,
+                  },
+                ],
+                { onConflict: 'id' }
+              )
+              .select('*')
+              .maybeSingle();
+            dbUser = upserted;
+          }
+        } catch (_) {}
       }
 
-      // Check account active state
-      if (dbUser.is_blocked) {
-        await supabase.auth.signOut().catch(() => {});
+      if (dbUser?.is_blocked) {
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
         setLoginError('Your account has been deactivated or blocked. Please contact support.');
         setGoogleLoading(false);
         return;
       }
 
-      // Role authorization: customer portal only permits role 'user'
-      const role = (dbUser.role || '').toLowerCase().trim();
+      const role = (dbUser?.role || 'user').toLowerCase().trim();
       if (role !== 'user') {
-        await supabase.auth.signOut().catch(() => {});
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
         setLoginError('Access denied. This application is exclusively for retail & wholesale customers.');
         setGoogleLoading(false);
         return;
       }
 
-      const rawName = dbUser.full_name || authUser.user_metadata?.full_name || userEmail.split('@')[0];
+      const rawName = dbUser?.full_name || googleName;
+      const finalLocation = overrideLocation || locationData || (await resolveActiveLocation());
 
-      // Successful login
-      await loginUser(token, {
-        id: dbUser.id || authUser.id,
-        email: userEmail,
-        full_name: rawName,
-        phone: dbUser.phone || authUser.user_metadata?.phone || '',
-        role: 'user',
-        is_verified: dbUser.is_verified ?? true,
-        is_premium: dbUser.is_premium ?? false,
-        shop_name: dbUser.shop_name || 'Ashirwad Partner Store',
-        shop_address: dbUser.shop_address || 'Patna, Bihar',
-        created_at: dbUser.created_at || new Date().toISOString(),
-      }, undefined, 'google_oauth');
+      const ok = await loginUser(
+        token,
+        {
+          id: dbUser?.id || authUser.id,
+          email: userEmail,
+          full_name: rawName,
+          phone: dbUser?.phone || authUser?.user_metadata?.phone || '',
+          role: 'user',
+          is_verified: dbUser?.is_verified ?? false,
+          is_premium: dbUser?.is_premium ?? false,
+          can_order: dbUser?.can_order ?? dbUser?.is_verified ?? false,
+          profile_photo_url: dbUser?.profile_photo_url || googlePhoto || undefined,
+          shop_name: dbUser?.shop_name || 'Ashirwad Partner Store',
+          shop_address: dbUser?.shop_address || 'Patna, Bihar',
+          gstin: dbUser?.gstin || '',
+          created_at: dbUser?.created_at || authUser?.created_at || new Date().toISOString(),
+        },
+        undefined,
+        'google_oauth',
+        finalLocation,
+        refreshToken
+      );
 
-      onLoginSuccess && onLoginSuccess();
+      if (ok) {
+        oauthCompletedRef.current = true;
+        onLoginSuccess?.();
+      }
     } catch (err: any) {
-      setLoginError(err?.message || 'Failed to authenticate user profile.');
+      setLoginError(err?.message || 'Failed to authenticate Google account.');
     } finally {
       setGoogleLoading(false);
     }
   };
 
-  // Process incoming OAuth callback deep link URLs (supports PKCE code & implicit token flows)
-  const processOAuthCallbackUrl = async (url: string) => {
-    if (!url) return;
+  const processOAuthCallbackUrl = async (url: string, overrideLocation?: any) => {
+    if (!url || oauthCompletedRef.current) return;
+
+    const isResetOnly =
+      url.startsWith('ashirwad://reset-password') &&
+      !url.includes('code=') &&
+      !url.includes('access_token=');
+    if (isResetOnly) return;
 
     const isAuthUrl =
       url.startsWith('ashirwad://') ||
@@ -826,23 +1121,25 @@ export const LoginScreen: React.FC<{
       url.includes('auth/callback') ||
       url.includes('code=') ||
       url.includes('access_token=') ||
-      url.includes('error=');
+      (url.startsWith('ashirwad://') && url.includes('error='));
 
     if (!isAuthUrl) return;
+    if (processedOAuthCallbacks.has(url)) return;
 
-    // Separate query string and hash fragment safely
+    oauthCallbackReceivedRef.current = true;
+    waitingExternalBrowserRef.current = false;
+
     let queryPart = '';
     let hashPart = '';
-
     const hashIndex = url.indexOf('#');
     const queryIndex = url.indexOf('?');
 
     if (queryIndex !== -1) {
-      queryPart = hashIndex !== -1 && hashIndex > queryIndex
-        ? url.substring(queryIndex + 1, hashIndex)
-        : url.substring(queryIndex + 1);
+      queryPart =
+        hashIndex !== -1 && hashIndex > queryIndex
+          ? url.substring(queryIndex + 1, hashIndex)
+          : url.substring(queryIndex + 1);
     }
-
     if (hashIndex !== -1) {
       hashPart = url.substring(hashIndex + 1);
     }
@@ -850,50 +1147,56 @@ export const LoginScreen: React.FC<{
     const queryParams = new URLSearchParams(queryPart);
     const hashParams = new URLSearchParams(hashPart);
 
-    // 1. Check for OAuth errors
     const errorParam = queryParams.get('error') || hashParams.get('error');
     const errorDescription = queryParams.get('error_description') || hashParams.get('error_description');
 
     if (errorParam) {
+      processedOAuthCallbacks.add(url);
+      isProcessingOAuthRef.current = false;
+      await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
       const errLower = (errorDescription || errorParam).toLowerCase();
-      if (errLower.includes('access_denied') || errLower.includes('cancelled') || errLower.includes('user cancelled')) {
-        console.log('[GoogleAuth] User cancelled OAuth flow');
-        setGoogleLoading(false);
-        return;
+      if (
+        errLower.includes('access_denied') ||
+        errLower.includes('cancelled') ||
+        errLower.includes('user cancelled')
+      ) {
+        setLoginError('Google sign-in was cancelled. You can try again anytime.');
+      } else {
+        setLoginError(errorDescription || 'Google authentication failed. Please try again.');
       }
-      setLoginError(errorDescription || 'Google authentication was cancelled or failed.');
       setGoogleLoading(false);
       return;
     }
 
-    // 2. PKCE flow: Check for authorization code (?code=...)
     const code = queryParams.get('code') || hashParams.get('code');
     if (code) {
-      if (isProcessingOAuthRef.current) {
-        console.log('[GoogleAuth] Already processing OAuth code, skipping duplicate execution');
-        return;
-      }
+      const codeKey = `code:${code}`;
+      if (processedOAuthCallbacks.has(codeKey) || isProcessingOAuthRef.current) return;
+      processedOAuthCallbacks.add(url);
+      processedOAuthCallbacks.add(codeKey);
       isProcessingOAuthRef.current = true;
       setGoogleLoading(true);
       setLoginError(null);
 
       try {
-        console.log('[GoogleAuth] Exchanging authorization code for session...');
-        const { data: sessionData, error: sessErr } = await supabase.auth.exchangeCodeForSession(code);
-
+        const { data: sessionData, error: sessErr } = await supabaseAuth.auth.exchangeCodeForSession(code);
         if (sessErr || !sessionData?.session?.user) {
-          console.error('[GoogleAuth] Exchange code error:', sessErr);
-          setLoginError(sessErr?.message || 'Unable to exchange authentication code for session.');
+          await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
+          setLoginError(
+            sessErr?.message || 'Unable to verify Google authentication code. Please try again.'
+          );
           setGoogleLoading(false);
-          isProcessingOAuthRef.current = false;
           return;
         }
-
-        console.log('[GoogleAuth] Code exchange successful for user:', sessionData.session.user.email);
-        await verifyAndCompleteLogin(sessionData.session.user, sessionData.session.access_token);
+        await verifyAndCompleteLogin(
+          sessionData.session.user,
+          sessionData.session.access_token,
+          overrideLocation,
+          sessionData.session.refresh_token
+        );
       } catch (err: any) {
-        console.error('[GoogleAuth] Unexpected error during code exchange:', err);
-        setLoginError(err?.message || 'Google authentication failed.');
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
+        setLoginError(err?.message || 'Google authentication failed. Please try again.');
         setGoogleLoading(false);
       } finally {
         isProcessingOAuthRef.current = false;
@@ -901,45 +1204,46 @@ export const LoginScreen: React.FC<{
       return;
     }
 
-    // 3. Implicit flow: Check for access_token & refresh_token (#access_token=...&refresh_token=...)
     const accessToken = hashParams.get('access_token') || queryParams.get('access_token');
     const refreshToken = hashParams.get('refresh_token') || queryParams.get('refresh_token');
 
     if (accessToken) {
-      if (isProcessingOAuthRef.current) {
-        return;
-      }
+      if (isProcessingOAuthRef.current) return;
+      processedOAuthCallbacks.add(url);
       isProcessingOAuthRef.current = true;
       setGoogleLoading(true);
       setLoginError(null);
 
       try {
+        let resolvedUser: any = null;
+        let resolvedToken = accessToken;
+        let resolvedRefresh = refreshToken || undefined;
+
         if (refreshToken) {
-          const { data: sessionData, error: sessErr } = await supabase.auth.setSession({
+          const { data: sessionData, error: sessErr } = await supabaseAuth.auth.setSession({
             access_token: accessToken,
             refresh_token: refreshToken,
           });
-
-          if (sessErr || !sessionData?.user) {
-            setLoginError('Unable to complete Google authentication session.');
-            setGoogleLoading(false);
-            isProcessingOAuthRef.current = false;
-            return;
+          if (!sessErr && sessionData?.user) {
+            resolvedUser = sessionData.user;
+            resolvedToken = sessionData.session?.access_token || accessToken;
+            resolvedRefresh = sessionData.session?.refresh_token || refreshToken;
           }
-
-          await verifyAndCompleteLogin(sessionData.user, accessToken);
-        } else {
-          const { data: userData, error: userErr } = await supabase.auth.getUser(accessToken);
-          if (userErr || !userData?.user) {
-            setLoginError('Unable to verify Google user.');
-            setGoogleLoading(false);
-            isProcessingOAuthRef.current = false;
-            return;
-          }
-          await verifyAndCompleteLogin(userData.user, accessToken);
         }
+        if (!resolvedUser) {
+          const { data: userData, error: userErr } = await supabaseAuth.auth.getUser(accessToken);
+          if (userErr || !userData?.user) {
+            await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
+            setLoginError('Unable to verify Google account session. Please try again.');
+            setGoogleLoading(false);
+            return;
+          }
+          resolvedUser = userData.user;
+        }
+        await verifyAndCompleteLogin(resolvedUser, resolvedToken, overrideLocation, resolvedRefresh);
       } catch (err: any) {
-        setLoginError(err?.message || 'Google authentication failed.');
+        await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
+        setLoginError(err?.message || 'Google authentication failed. Please try again.');
         setGoogleLoading(false);
       } finally {
         isProcessingOAuthRef.current = false;
@@ -947,51 +1251,56 @@ export const LoginScreen: React.FC<{
     }
   };
 
-  // Google OAuth Deep Link & Auth State Subscription
+  useEffect(() => {
+    if (initialOAuthUrl) {
+      processOAuthCallbackUrl(initialOAuthUrl);
+      onConsumeOAuthUrl?.();
+    }
+  }, [initialOAuthUrl]);
+
   useEffect(() => {
     const handleUrlEvent = (event: { url: string }) => {
-      if (event?.url) {
-        processOAuthCallbackUrl(event.url);
-      }
+      if (event?.url) processOAuthCallbackUrl(event.url);
     };
-
     const sub = Linking.addEventListener('url', handleUrlEvent);
 
-    Linking.getInitialURL().then((url) => {
-      if (url) {
-        processOAuthCallbackUrl(url);
-      }
-    });
-
-    const { data: authSub } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'SIGNED_IN' && session?.user && !isProcessingOAuthRef.current && !loading) {
-        await verifyAndCompleteLogin(session.user, session.access_token);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && waitingExternalBrowserRef.current) {
+        setTimeout(() => {
+          if (
+            waitingExternalBrowserRef.current &&
+            !oauthCallbackReceivedRef.current &&
+            !isProcessingOAuthRef.current &&
+            !oauthCompletedRef.current
+          ) {
+            waitingExternalBrowserRef.current = false;
+            setGoogleLoading(false);
+            setLoginError('Google sign-in was cancelled or closed before completion.');
+          }
+        }, 800);
       }
     });
 
     return () => {
       sub.remove();
-      authSub?.subscription?.unsubscribe();
+      appStateSub.remove();
     };
-  }, [loading]);
+  }, []);
 
   // =========================================================================
   // REGISTRATION HANDLERS
   // =========================================================================
   const handleSendRegistrationCode = async () => {
+    setRegError(null);
     if (!hasReadTerms || !hasReadPrivacy) {
-      Alert.alert(
-        'Compliance Review Required',
-        'You must open and review both the Terms & Conditions and Privacy Policy before creating your account.'
+      setRegError(
+        'Please open and accept both the Terms & Conditions and Privacy Policy before creating your account.'
       );
       return;
     }
 
     if (!agreedToPolicies) {
-      Alert.alert(
-        'Agreement Required',
-        'Please check the agreement box to accept the Terms & Conditions and Privacy Policy.'
-      );
+      setRegError('Please check the confirmation box to accept Terms & Privacy Policy.');
       return;
     }
 
@@ -1000,18 +1309,22 @@ export const LoginScreen: React.FC<{
     const trimmedPass = regPassword.trim();
 
     if (!trimmedName || !trimmedEmail || !trimmedPass) {
-      Alert.alert('Validation Error', 'All registration fields are required.');
+      setRegError('Full name, business email, and password are all required.');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setRegError('Please enter a valid business email address.');
       return;
     }
 
     if (trimmedPass.length < 6) {
-      Alert.alert('Validation Error', 'Password must be at least 6 characters.');
+      setRegError('Password must be at least 6 characters.');
       return;
     }
 
     setLoading(true);
     try {
-      // Check if email already registered in Supabase
       const { data: existingUser } = await supabase
         .from('users')
         .select('id')
@@ -1019,12 +1332,11 @@ export const LoginScreen: React.FC<{
         .maybeSingle();
 
       if (existingUser) {
-        Alert.alert('Account Exists', 'An account with this email already exists. Please log in instead.');
+        setRegError('An account with this email already exists. Please sign in instead.');
         setLoading(false);
         return;
       }
 
-      // Dispatch OTP via official backend emailer using the website email template
       const otpRes = await fetch(`${API_BASE_URL}/api/auth/send-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1036,23 +1348,19 @@ export const LoginScreen: React.FC<{
         throw new Error(otpResult.error || 'Failed to dispatch verification code.');
       }
 
-      // Transition to OTP step with 60s countdown
       setResendCountdown(60);
       setRegStep('otp');
-      Alert.alert(
-        'Verification Code Sent ✉️',
-        `A 6-digit verification code has been dispatched to ${trimmedEmail}. Please check your inbox and spam folder.`
-      );
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Failed to send verification code.');
+      setRegError(err.message || 'Failed to send verification code.');
     } finally {
       setLoading(false);
     }
   };
 
   const handleVerifyRegistrationOtp = async () => {
-    if (!regOtp || regOtp.length !== 6) {
-      Alert.alert('Validation Error', 'Please enter the 6-digit OTP code.');
+    setRegError(null);
+    if (!regOtp || regOtp.trim().length !== 6) {
+      setRegError('Please enter the 6-digit OTP code dispatched to your email.');
       return;
     }
 
@@ -1062,7 +1370,6 @@ export const LoginScreen: React.FC<{
       const trimmedName = regFullName.trim();
       const trimmedPass = regPassword.trim();
 
-      // Step 1: Verify OTP with backend (same as website Register.jsx)
       const otpRes = await fetch(`${API_BASE_URL}/api/auth/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1071,11 +1378,12 @@ export const LoginScreen: React.FC<{
 
       const otpVerifyData = await otpRes.json().catch(() => ({}));
       if (!otpRes.ok) {
-        throw new Error(otpVerifyData.error || 'Invalid or expired OTP. Please check the code and try again.');
+        throw new Error(
+          otpVerifyData.error || 'Invalid or expired OTP. Please check the code and try again.'
+        );
       }
 
-      // Step 2: Create Supabase Auth user (matches website Register.jsx)
-      const { data: authData, error: authError } = await supabase.auth.signUp({
+      const { data: authData, error: authError } = await supabaseAuth.auth.signUp({
         email: trimmedEmail,
         password: trimmedPass,
         options: {
@@ -1092,7 +1400,6 @@ export const LoginScreen: React.FC<{
         throw new Error('No account ID returned from authentication service.');
       }
 
-      // Step 3: Create profile in backend (matches website Register.jsx)
       try {
         await fetch(`${API_BASE_URL}/api/auth/profile`, {
           method: 'POST',
@@ -1103,24 +1410,19 @@ export const LoginScreen: React.FC<{
             full_name: trimmedName,
           }),
         });
-      } catch (profileErr) {
-        console.warn('Backend profile creation note:', profileErr);
-      }
+      } catch (_) {}
 
-      // Step 4: Auto-confirm email in auth so user can immediately login (matches website Register.jsx)
       try {
         await fetch(`${API_BASE_URL}/api/auth/confirm-email`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userId }),
         });
-      } catch (confirmErr) {
-        console.warn('Backend confirm-email note:', confirmErr);
-      }
+      } catch (_) {}
 
       Alert.alert(
-        'Registration Complete! 🎉',
-        'Your commercial account has been successfully verified and created. You can now sign in.',
+        'Registration Complete!',
+        'Your commercial account has been verified and created. You can now sign in.',
         [
           {
             text: 'Sign In Now',
@@ -1130,487 +1432,420 @@ export const LoginScreen: React.FC<{
               setMode('login');
               setRegStep('form');
               setRegOtp('');
+              setRegError(null);
             },
           },
         ]
       );
     } catch (err: any) {
-      Alert.alert('Registration Error', err.message || 'Failed to complete registration.');
+      setRegError(err.message || 'Failed to complete registration.');
     } finally {
       setLoading(false);
     }
   };
 
-  return (
-    <AshirwadLiquidBackground>
-      <ScrollView
-        style={[styles.container, { backgroundColor: 'transparent' }]}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        nestedScrollEnabled={true}
-        scrollEventThrottle={16}
-        decelerationRate="normal"
-        overScrollMode="always"
-      >
-        <Animated.View
+  const getPasswordStrength = (pw: string) => {
+    if (!pw) return { level: 0, label: '', color: '#94a3b8' };
+    let score = 0;
+    if (pw.length >= 6) score += 1;
+    if (pw.length >= 8) score += 1;
+    if (/[A-Z]/.test(pw) && /[0-9]/.test(pw)) score += 1;
+    if (/[^A-Za-z0-9]/.test(pw)) score += 1;
+    if (score <= 1) return { level: 1, label: 'Weak', color: '#ef4444' };
+    if (score === 2) return { level: 2, label: 'Fair', color: '#f59e0b' };
+    if (score === 3) return { level: 3, label: 'Strong', color: '#10b981' };
+    return { level: 4, label: 'Very Strong', color: '#059669' };
+  };
+  const pwStrength = getPasswordStrength(regPassword);
+
+  const glassCardBg = isDark ? 'rgba(15, 23, 42, 0.82)' : 'rgba(255, 255, 255, 0.92)';
+  const glassCardBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.98)';
+  const inputBg = isDark ? 'rgba(30, 41, 59, 0.78)' : '#f8fafc';
+  const inputBorder = isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0';
+  const inkPrimary = isDark ? '#f8fafc' : '#0f172a';
+  const inkSecondary = isDark ? '#cbd5e1' : '#475569';
+  const inkMuted = isDark ? '#94a3b8' : '#64748b';
+
+  const canSubmitReg = Boolean(
+    agreedToPolicies &&
+      hasReadTerms &&
+      hasReadPrivacy &&
+      regFullName.trim() &&
+      regEmail.trim() &&
+      regPassword.trim().length >= 6
+  );
+
+  const isDevEmailOverride =
+    email.trim().toLowerCase().endsWith('@ashirwad.local') ||
+    email.trim().toLowerCase() === 'warehouse.test';
+
+  // Sleek Compact Hardware GPS Strip (Website Parity)
+  const renderLocationTelemetryCard = () => {
+    if (locationStatus === 'requesting' && !isLocationGranted) {
+      return (
+        <View
           style={[
-            styles.mainCard,
+            styles.locStrip,
             {
-              opacity: fadeAnim,
-              transform: [{ translateY: slideAnim }],
+              backgroundColor: isDark ? 'rgba(30, 58, 138, 0.34)' : '#eff6ff',
+              borderColor: isDark ? 'rgba(96, 165, 250, 0.4)' : '#bfdbfe',
             },
           ]}
         >
-          {/* ✦ Executive Top Navigation Bar */}
-          <View style={styles.topNavRow}>
-            {onBackToWelcome ? (
-              <TouchableOpacity
-                style={[
-                  styles.backToWelcomeBtn,
-                  {
-                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.85)' : 'rgba(255, 255, 255, 0.92)',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)',
-                  },
-                ]}
-                onPress={onBackToWelcome}
-                activeOpacity={0.7}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Text style={[styles.backArrowIcon, { color: isDark ? '#93c5fd' : '#2563eb' }]}>‹</Text>
-                <Text style={[styles.backToWelcomeText, { color: isDark ? '#e2e8f0' : '#1e293b' }]}>
-                  Welcome
-                </Text>
-              </TouchableOpacity>
-            ) : (
-              <View style={{ width: 80 }} />
-            )}
+          <ActivityIndicator size="small" color={isDark ? '#93c5fd' : '#2563eb'} />
+          <Text style={[styles.locStripTitle, { color: isDark ? '#bfdbfe' : '#1d4ed8' }]}>
+            Detecting live hardware GPS...
+          </Text>
+        </View>
+      );
+    }
 
-            {/* B2B Live Security Status Beacon */}
-            <View
-              style={[
-                styles.topSecurityPill,
-                {
-                  backgroundColor: isDark ? 'rgba(30, 41, 59, 0.85)' : 'rgba(255, 255, 255, 0.92)',
-                  borderColor: isDark ? 'rgba(34, 197, 94, 0.3)' : 'rgba(34, 197, 94, 0.25)',
-                },
-              ]}
-            >
-              <View style={styles.securityPulseDot} />
-              <Text style={[styles.topSecurityText, { color: isDark ? '#86efac' : '#15803d' }]}>
-                BIHAR B2B NETWORK
-              </Text>
-            </View>
-          </View>
-
-          {/* =================================================================
-              HEADER & BRAND TITLE (Executive Enterprise Polish)
-             ================================================================= */}
-          <View style={styles.headerSection}>
-            {/* Executive Golden Halo Brand Emblem */}
-            <View style={styles.brandLogoOuterRing}>
-              <View style={styles.brandLogoInnerContainer}>
-                <Image
-                  source={require('../../assets/ashirwad_icon.png')}
-                  style={styles.brandLogoImg}
-                  resizeMode="cover"
-                />
-              </View>
-            </View>
-
-            <Text style={[styles.brandTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-              ASHIRWAD ENTERPRISES
+    if (!isLocationGranted || !locationData) {
+      return (
+        <View
+          style={[
+            styles.locDeniedBox,
+            {
+              backgroundColor: isDark ? 'rgba(127, 29, 29, 0.34)' : '#fef2f2',
+              borderColor: isDark ? 'rgba(248, 113, 113, 0.45)' : '#fecaca',
+            },
+          ]}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.locDeniedHeading, { color: isDark ? '#fca5a5' : '#b91c1c' }]}>
+              🔒 Location Access Required
             </Text>
-
-            <View
-              style={[
-                styles.authorizedBadge,
-                {
-                  backgroundColor: isDark ? 'rgba(37, 99, 235, 0.12)' : '#eff6ff',
-                  borderColor: isDark ? 'rgba(59, 130, 246, 0.3)' : '#bfdbfe',
-                },
-              ]}
-            >
-              <Text style={styles.authorizedBadgeIcon}>🛡️</Text>
-              <Text
-                style={[
-                  styles.authorizedBadgeText,
-                  { color: isDark ? '#93c5fd' : '#1d4ed8' },
-                ]}
-              >
-                AUTHORIZED WHOLESALE GATEWAY
-              </Text>
-            </View>
-
-            <Text style={[styles.actionSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-              {mode === 'login'
-                ? 'Wholesale Partner Portal • Direct Depot Pricing'
-                : 'Verified Retail Store Onboarding • Bihar Region'}
+            <Text style={[styles.locDeniedBody, { color: isDark ? '#fecaca' : '#7f1d1d' }]}>
+              {locationError || 'Allow device GPS to unlock partner sign-in.'}
             </Text>
-
-            {/* ✦ Local Dev Auth Credentials Floating Trigger Pill */}
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setShowDevAuthModal(true)}
-              style={styles.devAuthPill}
-            >
-              <Text style={styles.devAuthPillFlask}>🧪</Text>
-              <Text style={styles.devAuthPillTitle}>Local Dev Auth Active</Text>
-              <View style={styles.devAuthPillBadge}>
-                <Text style={styles.devAuthPillBadgeText}>5 ROLES</Text>
-              </View>
-            </TouchableOpacity>
           </View>
-
-        {/* ✦ iOS Native Segmented Control */}
-        <View style={[styles.iosSegmentedControl, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
           <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => {
-              setMode('login');
-              setLoginError(null);
-            }}
-            style={[
-              styles.iosSegment,
-              mode === 'login' && [styles.iosSegmentActive, { backgroundColor: isDark ? '#334155' : '#ffffff' }],
-            ]}
+            onPress={handleLocationRetryPress}
+            activeOpacity={0.85}
+            style={styles.locRetryChip}
           >
-            <Text
-              style={[
-                styles.iosSegmentText,
-                { color: isDark ? '#94a3b8' : '#64748b' },
-                mode === 'login' && [styles.iosSegmentTextActive, { color: isDark ? '#ffffff' : '#0f172a' }],
-              ]}
-            >
-              Sign In
+            <Text style={styles.locRetryChipText}>
+              {canAskLocationAgain ? 'Allow' : 'Settings'}
             </Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => {
-              setMode('register');
-              setLoginError(null);
-            }}
-            style={[
-              styles.iosSegment,
-              mode === 'register' && [styles.iosSegmentActive, { backgroundColor: isDark ? '#334155' : '#ffffff' }],
-            ]}
+        </View>
+      );
+    }
+
+    return (
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => requestLocation(true, false)}
+        style={[
+          styles.locVerifiedBox,
+          {
+            backgroundColor: isDark ? 'rgba(20, 83, 45, 0.34)' : '#f0fdf4',
+            borderColor: isDark ? 'rgba(74, 222, 128, 0.38)' : '#bbf7d0',
+          },
+        ]}
+      >
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            style={[styles.locVerifiedTitle, { color: isDark ? '#86efac' : '#166534' }]}
+            numberOfLines={1}
           >
-            <Text
+            📍 {locationData.location_label || locationData.label}
+          </Text>
+          <Text
+            style={[styles.locVerifiedSub, { color: isDark ? '#a7f3d0' : '#15803d' }]}
+            numberOfLines={1}
+          >
+            {Number(locationData.latitude).toFixed(4)}°, {Number(locationData.longitude).toFixed(4)}°
+            {locationData.accuracy ? ` (±${locationData.accuracy}m)` : ''}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.locBadgePill,
+            {
+              backgroundColor: isDark ? 'rgba(34, 197, 94, 0.22)' : '#dcfce7',
+              borderColor: isDark ? 'rgba(74, 222, 128, 0.45)' : '#86efac',
+            },
+          ]}
+        >
+          <Text style={[styles.locBadgeText, { color: isDark ? '#86efac' : '#15803d' }]}>
+            {isUpdatingLocation ? 'SYNC…' : '✓ GPS'}
+          </Text>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  return (
+    <AnimatedAuthBackground>
+      <SafeAreaView style={styles.safeRoot}>
+        {/* Minimal Floating Navigation Row (No Boxed Header Bar) */}
+        <View
+          style={[
+            styles.minimalTopRow,
+            { marginTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 8 : 6 },
+          ]}
+        >
+          {onBackToWelcome ? (
+            <TouchableOpacity
+              onPress={() => {
+                if (mode === 'register' && regStep === 'otp') {
+                  setRegStep('form');
+                } else {
+                  onBackToWelcome();
+                }
+              }}
+              activeOpacity={0.75}
               style={[
-                styles.iosSegmentText,
-                { color: isDark ? '#94a3b8' : '#64748b' },
-                mode === 'register' && [styles.iosSegmentTextActive, { color: isDark ? '#ffffff' : '#0f172a' }],
+                styles.minimalBackPill,
+                {
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.85)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(226, 232, 240, 0.9)',
+                },
               ]}
             >
-              Register
+              <Text style={[styles.minimalBackChevron, { color: inkPrimary }]}>‹</Text>
+              <Text style={[styles.minimalBackLabel, { color: inkPrimary }]}>Back</Text>
+            </TouchableOpacity>
+          ) : (
+            <View />
+          )}
+
+          <TouchableOpacity
+            onPress={handleLocationRetryPress}
+            activeOpacity={0.8}
+            style={[
+              styles.minimalGpsPill,
+              {
+                backgroundColor: isLocationGranted
+                  ? isDark
+                    ? 'rgba(20, 83, 45, 0.65)'
+                    : 'rgba(240, 253, 244, 0.92)'
+                  : isDark
+                    ? 'rgba(127, 29, 29, 0.65)'
+                    : 'rgba(254, 242, 242, 0.92)',
+                borderColor: isLocationGranted
+                  ? isDark
+                    ? 'rgba(74, 222, 128, 0.4)'
+                    : '#bbf7d0'
+                  : isDark
+                    ? 'rgba(248, 113, 113, 0.45)'
+                    : '#fecaca',
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.gpsDotIndicator,
+                {
+                  backgroundColor: isLocationGranted
+                    ? '#16a34a'
+                    : locationStatus === 'requesting'
+                      ? '#2563eb'
+                      : '#ef4444',
+                },
+              ]}
+            />
+            <Text
+              style={[
+                styles.minimalGpsLabel,
+                {
+                  color: isLocationGranted
+                    ? isDark
+                      ? '#86efac'
+                      : '#15803d'
+                    : isDark
+                      ? '#fca5a5'
+                      : '#b91c1c',
+                },
+              ]}
+            >
+              {isLocationGranted
+                ? 'GPS Verified'
+                : locationStatus === 'requesting'
+                  ? 'Locating…'
+                  : 'GPS Required'}
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* =================================================================
-            VIEW 1: SIGN IN MODE (Executive Card Polish)
-           ================================================================= */}
-        {mode === 'login' && (
-          <View style={styles.formCard}>
-            {/* ✦ Executive Live Location Security Pill */}
-            <TouchableOpacity
-              style={styles.locationPill}
-              onPress={() => requestLocationPermission(true)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.locationPillLeft}>
-                <View style={[styles.livePulseDot, locationStatus === 'denied' && { backgroundColor: '#ef4444' }]} />
-                <Text style={{ fontSize: 13, marginRight: 2 }}>📍</Text>
-                <Text style={styles.locationPillLabel} numberOfLines={1}>
-                  {locationStatus === 'requesting'
-                    ? 'Verifying live security telemetry...'
-                    : locationStatus === 'denied'
-                    ? 'Location access required • Tap to enable'
-                    : (locationData.label || `${locationData.city}, ${locationData.state}, ${locationData.country}`)}
-                </Text>
-              </View>
-              <View style={[styles.verifiedPill, locationStatus === 'denied' && styles.verifiedPillDenied]}>
-                <Text style={[styles.verifiedPillText, locationStatus === 'denied' && styles.verifiedPillTextDenied]}>
-                  {locationStatus === 'requesting' ? '• UPDATING…' : locationStatus === 'denied' ? 'GRANT' : '✓ VERIFIED'}
-                </Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* Email Address with Floating Focus Glow & Dedicated @ Helpers */}
-            <View style={styles.inputGroup}>
-              <View style={styles.inputLabelRow}>
-                <Text style={styles.inputLabel}>Business Email</Text>
-                <TouchableOpacity
-                  onPress={() => {
-                    setEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
-                  }}
-                  style={styles.headerAtBadge}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Insert @"
-                >
-                  <Text style={styles.headerAtBadgeText}>Tap for @</Text>
-                </TouchableOpacity>
-              </View>
-              <View style={[styles.modernInputWrapper, emailFocused && styles.modernInputWrapperFocused]}>
-                <TextInput
-                  style={styles.modernTextInput}
-                  placeholder="partner@business.com"
-                  placeholderTextColor="#94a3b8"
-                  keyboardType="email-address"
-                  inputMode="email"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  textContentType="emailAddress"
-                  autoComplete="email"
-                  value={email}
-                  onChangeText={setEmail}
-                  onFocus={() => setEmailFocused(true)}
-                  onBlur={() => setEmailFocused(false)}
-                />
-                <TouchableOpacity
-                  onPress={() => {
-                    setEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
-                  }}
-                  style={styles.atHelperBtn}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Insert @"
-                >
-                  <Text style={styles.atHelperBtnText}>@</Text>
-                </TouchableOpacity>
-                {email.length > 0 && (
-                  <TouchableOpacity onPress={() => setEmail('')} style={styles.clearBtn} activeOpacity={0.6}>
-                    <Text style={styles.clearBtnText}>✕</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              {/* Quick @ and Email Domain Suggestions Bar */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="always"
-                contentContainerStyle={styles.quickDomainScroll}
-                style={styles.quickDomainBar}
+        <ScrollView
+          ref={scrollViewRef}
+          style={styles.scrollContainer}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          overScrollMode="always"
+        >
+          <Animated.View
+            style={[
+              styles.mainColumn,
+              {
+                opacity: fadeAnim,
+                transform: [{ translateY: slideAnim }],
+              },
+            ]}
+          >
+            {/* Clean Executive Centered Emblem & Title (No Cluttered Badges) */}
+            <View style={styles.brandHero}>
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onLongPress={() => setShowDevAuthModal(true)}
+                delayLongPress={900}
+                style={styles.logoWrap}
               >
-                <TouchableOpacity
-                  style={[styles.quickDomainChip, styles.quickAtChip]}
-                  onPress={() => {
-                    setEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.quickAtChipText}>+ @</Text>
-                </TouchableOpacity>
-
-                {['@gmail.com', '@outlook.com', '@yahoo.com', '@business.com'].map((dom) => (
-                  <TouchableOpacity
-                    key={dom}
-                    style={styles.quickDomainChip}
-                    onPress={() => {
-                      setEmail((prev) => {
-                        const base = prev.includes('@') ? prev.split('@')[0] : prev;
-                        return base ? `${base}${dom}` : dom;
-                      });
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.quickDomainText}>{dom}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-
-            {/* Password Field */}
-            <View style={styles.inputGroup}>
-              <View style={styles.labelRow}>
-                <Text style={styles.inputLabel}>Password</Text>
-                <TouchableOpacity
-                  onPress={handleForgotPassword}
-                  disabled={resetLoading}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.forgotPassLinkInline}>
-                    {resetLoading ? 'Sending link...' : 'Forgot password?'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <View style={[styles.modernInputWrapper, passwordFocused && styles.modernInputWrapperFocused]}>
-                <TextInput
-                  style={styles.modernTextInput}
-                  placeholder="Enter your password"
-                  placeholderTextColor="#94a3b8"
-                  secureTextEntry={!showPassword}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  textContentType="password"
-                  value={password}
-                  onChangeText={setPassword}
-                  onFocus={() => setPasswordFocused(true)}
-                  onBlur={() => setPasswordFocused(false)}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.logoHalo,
+                    {
+                      borderColor: isDark ? 'rgba(251, 146, 60, 0.45)' : 'rgba(234, 88, 12, 0.28)',
+                      transform: [
+                        {
+                          scale: haloPulseAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [1, 1.14],
+                          }),
+                        },
+                      ],
+                      opacity: haloPulseAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0.55, 0.14],
+                      }),
+                    },
+                  ]}
                 />
+                <View style={styles.logoCircle}>
+                  <AshirwadFestiveLogo size={56} shape="circle" backgroundColor="#ffffff" />
+                </View>
+              </TouchableOpacity>
 
-                {/* Eye Toggle */}
-                <TouchableOpacity
-                  onPress={() => setShowPassword(!showPassword)}
-                  style={styles.eyeToggleBtn}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.eyeToggleLabel}>{showPassword ? 'Hide' : 'Show'}</Text>
-                </TouchableOpacity>
-              </View>
+              <Text style={[styles.heroTitle, { color: inkPrimary }]}>
+                {mode === 'login' ? 'Welcome Back' : 'Create Account'}
+              </Text>
+              <Text style={[styles.heroSubtitle, { color: inkSecondary }]}>
+                {mode === 'login'
+                  ? 'Sign in to your Ashirwad Enterprises partner account'
+                  : 'Register your retail business for authorized wholesale access'}
+              </Text>
             </View>
 
-            {/* Inline Error and Success Alerts */}
-            {loginError && (
-              <View style={styles.alertError}>
-                <Text style={{ fontSize: 14 }}>⚠️</Text>
-                <Text style={styles.alertErrorText}>{loginError}</Text>
-              </View>
-            )}
-
-            {resetSent && (
-              <View style={styles.alertSuccess}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={{ fontSize: 14 }}>✓</Text>
-                  <Text style={styles.alertSuccessText}>Password reset email sent! Check your inbox.</Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.alertActionBtn}
-                  onPress={handleOpenForgotPassword}
+            {/* Sleek Liquid-Glass Mode Switcher */}
+            <View
+              style={[
+                styles.segmentedWrap,
+                {
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.76)',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(226, 232, 240, 0.92)',
+                },
+              ]}
+            >
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  setMode('login');
+                  setLoginError(null);
+                  setRegError(null);
+                }}
+                style={[
+                  styles.segmentBtn,
+                  mode === 'login' && [
+                    styles.segmentBtnActive,
+                    { backgroundColor: isDark ? '#ea580c' : '#ffffff' },
+                  ],
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.segmentText,
+                    { color: inkMuted },
+                    mode === 'login' && [
+                      styles.segmentTextActive,
+                      { color: isDark ? '#ffffff' : '#0f172a' },
+                    ],
+                  ]}
                 >
-                  <Text style={styles.alertActionBtnText}>Enter OTP / Set New Password →</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Primary Action Button (Saffron Executive Gradient) */}
-            <TouchableOpacity
-              style={styles.primarySignInBtn}
-              onPress={handleLogin}
-              disabled={loading}
-              activeOpacity={0.85}
-            >
-              {loading ? (
-                <ActivityIndicator color="#ffffff" size="small" />
-              ) : (
-                <View style={styles.primaryBtnContent}>
-                  <Text style={styles.primaryBtnText}>Sign In</Text>
-                  <Text style={styles.primaryBtnArrow}>→</Text>
-                </View>
-              )}
-            </TouchableOpacity>
-
-            {/* Biometric One-Tap Quick Login if Enrolled */}
-            {biometricCaps?.available && (
-              <View style={styles.biometricHintRow}>
-                <Text style={styles.biometricHintIcon}>
-                  {biometricCaps.biometricType === 'face_id' ? '👤' : '🔐'}
+                  Sign In
                 </Text>
-                <Text style={styles.biometricHintText}>
-                  {biometricCaps.displayName} verification enabled
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  setMode('register');
+                  setLoginError(null);
+                  setRegError(null);
+                }}
+                style={[
+                  styles.segmentBtn,
+                  mode === 'register' && [
+                    styles.segmentBtnActive,
+                    { backgroundColor: isDark ? '#ea580c' : '#ffffff' },
+                  ],
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.segmentText,
+                    { color: inkMuted },
+                    mode === 'register' && [
+                      styles.segmentTextActive,
+                      { color: isDark ? '#ffffff' : '#0f172a' },
+                    ],
+                  ]}
+                >
+                  Register
                 </Text>
-              </View>
-            )}
-
-            {/* Divider */}
-            <View style={styles.orDivider}>
-              <View style={styles.orLine} />
-              <Text style={styles.orLabel}>OR</Text>
-              <View style={styles.orLine} />
-            </View>
-
-            {/* Google Sign In Button */}
-            <TouchableOpacity
-              style={styles.googleButton}
-              onPress={handleGoogleSignInClick}
-              disabled={googleLoading || loading}
-              activeOpacity={0.85}
-            >
-              {googleLoading ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-                  <ActivityIndicator color="#4285F4" size="small" />
-                  <Text style={styles.googleButtonText}>Connecting securely...</Text>
-                </View>
-              ) : (
-                <View style={styles.googleBtnInner}>
-                  <View style={styles.googleGContainer}>
-                    <Text style={{ fontSize: 16, fontWeight: '900', color: '#4285F4' }}>G</Text>
-                  </View>
-                  <Text style={styles.googleButtonText}>Sign in with Google</Text>
-                </View>
-              )}
-            </TouchableOpacity>
-
-            {/* Bottom Register Switch */}
-            <View style={styles.footerSwitchRow}>
-              <Text style={styles.footerSwitchText}>Don't have an authorized account? </Text>
-              <TouchableOpacity onPress={() => setMode('register')}>
-                <Text style={styles.footerSwitchHighlight}>Register</Text>
               </TouchableOpacity>
             </View>
-          </View>
-        )}
 
-        {/* =================================================================
-            VIEW 2: REGISTRATION MODE (Matching Executive Card Polish)
-           ================================================================= */}
-        {mode === 'register' && (
-          <View style={styles.formCard}>
-            {/* Registration Guidelines Card */}
-            <View style={styles.guidelinesCard}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                <Text style={{ fontSize: 13 }}>📋</Text>
-                <Text style={styles.guidelinesTitle}>REGISTRATION GUIDELINES & RULES</Text>
-              </View>
-              <Text style={styles.guidelinesBullet}>• Email verification with 6-digit OTP is mandatory.</Text>
-              <Text style={styles.guidelinesBullet}>• Official account review is completed within 24-48 hours.</Text>
-              <Text style={styles.guidelinesBullet}>• Wholesale dispatching requires verified partner credentials.</Text>
-            </View>
+            {/* =================================================================
+                VIEW 1: EXECUTIVE SIGN IN CARD
+               ================================================================= */}
+            {mode === 'login' && (
+              <View
+                style={[
+                  styles.formCard,
+                  {
+                    backgroundColor: glassCardBg,
+                    borderColor: glassCardBorder,
+                  },
+                ]}
+              >
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.cardTopSheen,
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(255, 255, 255, 0.18)'
+                        : 'rgba(255, 255, 255, 0.95)',
+                    },
+                  ]}
+                />
 
-            {regStep === 'form' ? (
-              <>
-                {/* Full Name */}
+                {/* Compact Location Telemetry Strip */}
+                {renderLocationTelemetryCard()}
+
+                {/* Clean Email / Mobile Input (Zero @ buttons or domain chip clutter) */}
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Full Name / Business Owner</Text>
-                  <View style={[styles.modernInputWrapper, regFullName.length > 0 && styles.modernInputWrapperFocused]}>
+                  <Text style={[styles.inputLabel, { color: inkPrimary }]}>
+                    Email or Mobile Number
+                  </Text>
+                  <View
+                    style={[
+                      styles.inputBox,
+                      { backgroundColor: inputBg, borderColor: inputBorder },
+                      emailFocused && [
+                        styles.inputBoxFocused,
+                        { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.95)' : '#ffffff' },
+                      ],
+                    ]}
+                  >
                     <TextInput
-                      style={styles.modernTextInput}
-                      placeholder="Enter full name"
-                      placeholderTextColor="#94a3b8"
-                      autoCapitalize="words"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      value={regFullName}
-                      onChangeText={setRegFullName}
-                    />
-                  </View>
-                </View>
-
-                {/* Email Address */}
-                {/* Email Address with @ Helpers */}
-                <View style={styles.inputGroup}>
-                  <View style={styles.inputLabelRow}>
-                    <Text style={styles.inputLabel}>Business Email</Text>
-                    <TouchableOpacity
-                      onPress={() => {
-                        setRegEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
-                      }}
-                      style={styles.headerAtBadge}
-                      activeOpacity={0.7}
-                      accessibilityLabel="Insert @"
-                    >
-                      <Text style={styles.headerAtBadgeText}>Tap for @</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <View style={[styles.modernInputWrapper, regEmailFocused && styles.modernInputWrapperFocused]}>
-                    <TextInput
-                      style={styles.modernTextInput}
-                      placeholder="you@company.com"
-                      placeholderTextColor="#94a3b8"
+                      style={[styles.textInputInner, { color: inkPrimary }]}
+                      placeholder="Enter your email address"
+                      placeholderTextColor={inkMuted}
                       keyboardType="email-address"
                       inputMode="email"
                       autoCapitalize="none"
@@ -1618,1107 +1853,1792 @@ export const LoginScreen: React.FC<{
                       spellCheck={false}
                       textContentType="emailAddress"
                       autoComplete="email"
-                      value={regEmail}
-                      onChangeText={setRegEmail}
-                      onFocus={() => setRegEmailFocused(true)}
-                      onBlur={() => setRegEmailFocused(false)}
-                    />
-                    <TouchableOpacity
-                      onPress={() => {
-                        setRegEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
+                      value={email}
+                      onChangeText={(val) => {
+                        setEmail(val);
+                        if (rememberMe && val.trim()) {
+                          safeStore
+                            .setItemAsync(STORE_REMEMBER_EMAIL, val.trim().toLowerCase())
+                            .catch(() => {});
+                        }
                       }}
-                      style={styles.atHelperBtn}
-                      activeOpacity={0.7}
-                      accessibilityLabel="Insert @"
-                    >
-                      <Text style={styles.atHelperBtnText}>@</Text>
-                    </TouchableOpacity>
-                    {regEmail.length > 0 && (
-                      <TouchableOpacity onPress={() => setRegEmail('')} style={styles.clearBtn} activeOpacity={0.6}>
-                        <Text style={styles.clearBtnText}>✕</Text>
+                      onFocus={() => setEmailFocused(true)}
+                      onBlur={() => setEmailFocused(false)}
+                    />
+                    {email.length > 0 && (
+                      <TouchableOpacity
+                        onPress={() => setEmail('')}
+                        style={styles.clearBtn}
+                        activeOpacity={0.6}
+                      >
+                        <Text style={[styles.clearBtnText, { color: inkMuted }]}>✕</Text>
                       </TouchableOpacity>
                     )}
                   </View>
-
-                  {/* Quick Domain Suggestions Bar */}
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    keyboardShouldPersistTaps="always"
-                    contentContainerStyle={styles.quickDomainScroll}
-                    style={styles.quickDomainBar}
-                  >
-                    <TouchableOpacity
-                      style={[styles.quickDomainChip, styles.quickAtChip]}
-                      onPress={() => {
-                        setRegEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.quickAtChipText}>+ @</Text>
-                    </TouchableOpacity>
-
-                    {['@gmail.com', '@outlook.com', '@yahoo.com', '@company.com'].map((dom) => (
-                      <TouchableOpacity
-                        key={dom}
-                        style={styles.quickDomainChip}
-                        onPress={() => {
-                          setRegEmail((prev) => {
-                            const base = prev.includes('@') ? prev.split('@')[0] : prev;
-                            return base ? `${base}${dom}` : dom;
-                          });
-                        }}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.quickDomainText}>{dom}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-
-                  <Text style={styles.inputSubNoteMuted}>
-                    ✓ OTP verification code will be dispatched from <Text style={{ fontWeight: '700', color: '#334155' }}>Ashirwad Enterprises</Text>
-                  </Text>
                 </View>
 
-                {/* Password Field */}
+                {/* Password Input */}
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Create Password</Text>
-                  <View style={[styles.modernInputWrapper, regPasswordFocused && styles.modernInputWrapperFocused]}>
+                  <Text style={[styles.inputLabel, { color: inkPrimary }]}>Password</Text>
+                  <View
+                    style={[
+                      styles.inputBox,
+                      { backgroundColor: inputBg, borderColor: inputBorder },
+                      passwordFocused && [
+                        styles.inputBoxFocused,
+                        { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.95)' : '#ffffff' },
+                      ],
+                    ]}
+                  >
                     <TextInput
-                      style={styles.modernTextInput}
-                      placeholder="Min. 6 characters"
-                      placeholderTextColor="#94a3b8"
-                      secureTextEntry={!showRegPassword}
+                      ref={passwordInputRef}
+                      style={[styles.textInputInner, { color: inkPrimary }]}
+                      placeholder="Enter your password"
+                      placeholderTextColor={inkMuted}
+                      secureTextEntry={!showPassword}
                       autoCapitalize="none"
                       autoCorrect={false}
                       spellCheck={false}
-                      textContentType="newPassword"
-                      value={regPassword}
-                      onChangeText={setRegPassword}
-                      onFocus={() => setRegPasswordFocused(true)}
-                      onBlur={() => setRegPasswordFocused(false)}
+                      textContentType="password"
+                      value={password}
+                      onChangeText={setPassword}
+                      onFocus={() => setPasswordFocused(true)}
+                      onBlur={() => setPasswordFocused(false)}
                     />
-
                     <TouchableOpacity
-                      onPress={() => setShowRegPassword(!showRegPassword)}
-                      style={styles.eyeToggleBtn}
+                      onPress={() => setShowPassword(!showPassword)}
+                      style={[
+                        styles.eyeBtn,
+                        { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#e2e8f0' },
+                      ]}
                       activeOpacity={0.7}
                     >
-                      <Text style={styles.eyeToggleLabel}>{showRegPassword ? 'Hide' : 'Show'}</Text>
+                      <Text style={[styles.eyeBtnLabel, isDark && { color: '#93c5fd' }]}>
+                        {showPassword ? 'Hide' : 'Show'}
+                      </Text>
                     </TouchableOpacity>
                   </View>
-
-                  <Text style={styles.inputSubNoteMuted}>
-                    Minimum 6 characters required for commercial account security
-                  </Text>
                 </View>
 
-                {/* Mandatory Compliance Review Card */}
-                <View
-                  style={[
-                    styles.complianceCard,
-                    hasReadTerms && hasReadPrivacy && styles.complianceCardReady,
-                  ]}
-                >
-                  <View style={styles.complianceHeaderRow}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                      <Text style={{ fontSize: 13 }}>📋</Text>
-                      <Text
-                        style={[
-                          styles.complianceTitle,
-                          hasReadTerms && hasReadPrivacy && { color: '#166534' },
-                        ]}
-                      >
-                        Mandatory Compliance Review:
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.stepBadge,
-                        hasReadTerms && hasReadPrivacy && styles.stepBadgeReady,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.stepBadgeText,
-                          hasReadTerms && hasReadPrivacy && styles.stepBadgeTextReady,
-                        ]}
-                      >
-                        {hasReadTerms && hasReadPrivacy ? '✅ Ready to Accept' : '⚠️ Step 1 of 2'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.policyButtonsRow}>
-                    <TouchableOpacity
-                      style={[styles.policyBtn, hasReadTerms && styles.policyBtnActive]}
-                      onPress={() => {
-                        setActivePolicyModal('terms');
-                      }}
-                    >
-                      <Text style={[styles.policyBtnText, hasReadTerms && styles.policyBtnTextActive]}>
-                        📜 Terms {hasReadTerms ? '✅' : '🔗'}
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[styles.policyBtn, hasReadPrivacy && styles.policyBtnActive]}
-                      onPress={() => {
-                        setActivePolicyModal('privacy');
-                      }}
-                    >
-                      <Text style={[styles.policyBtnText, hasReadPrivacy && styles.policyBtnTextActive]}>
-                        🔒 Privacy {hasReadPrivacy ? '✅' : '🔗'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
+                {/* Remember Me + Forgot Password Row */}
+                <View style={styles.utilityRow}>
                   <TouchableOpacity
-                    style={[
-                      styles.checkboxRow,
-                      (!hasReadTerms || !hasReadPrivacy) && { opacity: 0.65 },
-                    ]}
-                    onPress={() => {
-                      if (!hasReadTerms || !hasReadPrivacy) {
-                        Alert.alert(
-                          'Review Required',
-                          'Please open and review both Terms and Privacy links above to unlock agreement.'
-                        );
-                        return;
-                      }
-                      setAgreedToPolicies(!agreedToPolicies);
-                    }}
-                    activeOpacity={hasReadTerms && hasReadPrivacy ? 0.7 : 1}
+                    activeOpacity={0.75}
+                    onPress={handleToggleRememberMe}
+                    style={styles.rememberRow}
                   >
                     <View
                       style={[
-                        styles.checkboxBox,
-                        agreedToPolicies && styles.checkboxBoxChecked,
+                        styles.rememberBox,
+                        {
+                          borderColor: rememberMe ? '#ea580c' : isDark ? '#475569' : '#cbd5e1',
+                          backgroundColor: rememberMe
+                            ? '#ea580c'
+                            : isDark
+                              ? 'rgba(30, 41, 59, 0.7)'
+                              : '#ffffff',
+                        },
                       ]}
                     >
-                      {agreedToPolicies && <Text style={styles.checkMark}>✓</Text>}
+                      {rememberMe && <Text style={styles.rememberCheck}>✓</Text>}
                     </View>
-                    <Text style={styles.checkboxLabel}>
-                      I confirm that I have read, understood, and agree to the{' '}
-                      <Text style={{ fontWeight: '700', color: '#1e293b' }}>Terms & Conditions</Text>{' '}
-                      and{' '}
-                      <Text style={{ fontWeight: '700', color: '#1e293b' }}>Privacy Policy</Text>.
-                    </Text>
+                    <Text style={[styles.rememberText, { color: inkSecondary }]}>Remember me</Text>
                   </TouchableOpacity>
 
-                  {(!hasReadTerms || !hasReadPrivacy) && (
-                    <View style={styles.policyNoticeRow}>
-                      <Text style={{ fontSize: 11 }}>ℹ️</Text>
-                      <Text style={styles.policyNotice}>
-                        Please open and review both links above to unlock the checkbox.
-                      </Text>
-                    </View>
-                  )}
+                  <TouchableOpacity onPress={handleOpenForgotPassword} activeOpacity={0.7}>
+                    <Text style={[styles.forgotInlineLink, isDark && { color: '#fb923c' }]}>
+                      Forgot password?
+                    </Text>
+                  </TouchableOpacity>
                 </View>
 
-                {/* Create Account & Send Code Button */}
-                <TouchableOpacity
-                  style={[
-                    styles.createAccountBtn,
-                    agreedToPolicies && hasReadTerms && hasReadPrivacy && regFullName && regEmail && regPassword
-                      ? styles.createAccountBtnActive
-                      : styles.createAccountBtnMuted,
-                  ]}
-                  onPress={handleSendRegistrationCode}
-                  disabled={loading}
-                  activeOpacity={0.85}
-                >
-                  {loading ? (
-                    <ActivityIndicator color="#ffffff" size="small" />
-                  ) : (
-                    <Text style={styles.createAccountBtnText}>Create Account & Send Code</Text>
-                  )}
-                </TouchableOpacity>
-              </>
-            ) : (
-              /* Step 2: OTP Verification */
-              <View style={styles.otpSection}>
-                <Text style={styles.otpHeaderTitle}>Enter 6-Digit OTP</Text>
-                <Text style={styles.otpSubtitle}>
-                  Verification code dispatched to <Text style={{ fontWeight: '700', color: '#0f172a' }}>{regEmail}</Text>. Enter code to activate commercial account.
-                </Text>
-
-                <TextInput
-                  style={styles.otpInput}
-                  placeholder="000000"
-                  placeholderTextColor="#94a3b8"
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  value={regOtp}
-                  onChangeText={setRegOtp}
-                />
-
-                <TouchableOpacity
-                  style={[styles.createAccountBtn, styles.createAccountBtnActive]}
-                  onPress={handleVerifyRegistrationOtp}
-                  disabled={loading || regOtp.length !== 6}
-                >
-                  {loading ? (
-                    <ActivityIndicator color="#ffffff" size="small" />
-                  ) : (
-                    <Text style={styles.createAccountBtnText}>Verify & Complete Registration</Text>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.resendBtn}
-                  onPress={handleSendRegistrationCode}
-                  disabled={resendCountdown > 0}
-                >
-                  <Text style={styles.resendBtnText}>
-                    {resendCountdown > 0
-                      ? `Resend Code in ${resendCountdown}s`
-                      : 'Resend Verification Code'}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={{ marginTop: 6 }}
-                  onPress={() => {
-                    setRegStep('form');
-                    setRegOtp('');
-                  }}
-                >
-                  <Text style={{ fontSize: 12, color: '#64748b', textDecorationLine: 'underline' }}>
-                    Change email address
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Already have an account link */}
-            <View style={styles.bottomLinkRow}>
-              <Text style={styles.bottomLinkText}>Already have an account? </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setMode('login');
-                  setRegStep('form');
-                }}
-              >
-                <Text style={styles.bottomLinkHighlight}>Sign in here</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Footer Trust Banner */}
-            <View style={styles.trustBanner}>
-              <Text style={styles.trustBannerText}>
-                256-Bit SSL Secured • Official Authorized Channel • Instant OTP Verification
-              </Text>
-            </View>
-          </View>
-        )}
-      </Animated.View>
-
-
-
-      {/* =====================================================================
-          LIQUID FROSTED GLASS POLICY MODAL (Mandatory Scroll-to-End Verification)
-         ===================================================================== */}
-      <AshirwadPolicyModal
-        visible={activePolicyModal !== null}
-        type={activePolicyModal || 'terms'}
-        isAccepted={activePolicyModal === 'terms' ? hasReadTerms : hasReadPrivacy}
-        onClose={() => setActivePolicyModal(null)}
-        onSwitchType={(t) => setActivePolicyModal(t)}
-        onAccept={() => {
-          if (activePolicyModal === 'terms') {
-            setHasReadTerms(true);
-            if (hasReadPrivacy) {
-              setAgreedToPolicies(true);
-            }
-          } else if (activePolicyModal === 'privacy') {
-            setHasReadPrivacy(true);
-            if (hasReadTerms) {
-              setAgreedToPolicies(true);
-            }
-          }
-          setActivePolicyModal(null);
-        }}
-      />
-
-
-      {/* =====================================================================
-          MODAL: LOCATION PERMISSION DIALOG (iOS / Android System Style)
-         ===================================================================== */}
-      <Modal visible={showLocationDialog} animationType="fade" transparent={true} onRequestClose={() => setShowLocationDialog(false)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.permissionDialogCard}>
-            <View style={styles.permissionIconCircle}>
-              <Text style={{ fontSize: 32 }}>📍</Text>
-            </View>
-
-            <Text style={styles.permissionDialogTitle}>
-              Allow "Ashirwad Enterprises" to access your location?
-            </Text>
-
-            <Text style={styles.permissionDialogDesc}>
-              Your live location is required to verify authorized commercial partner credentials, depot GPS dispatch routing, and anti-fraud telemetry.
-            </Text>
-
-            <View style={styles.permissionButtonsColumn}>
-              <TouchableOpacity
-                style={styles.permissionAllowBtn}
-                onPress={async () => {
-                  setShowLocationDialog(false);
-                  if (isExpoLocationAvailable()) {
-                    try {
-                      const Location = require('expo-location');
-                      await Location.requestForegroundPermissionsAsync();
-                    } catch (_) {}
-                  }
-                  await resolveAndApplyLocation();
-                }}
-              >
-                <Text style={styles.permissionAllowBtnText}>Allow While Using App</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.permissionDenyBtn}
-                onPress={() => {
-                  setShowLocationDialog(false);
-                  setLocationStatus('denied');
-                }}
-              >
-                <Text style={styles.permissionDenyBtnText}>Don't Allow</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* =====================================================================
-          MODAL: BIOMETRIC LOGIN ENROLLMENT (Face ID / Touch ID / Biometrics)
-         ===================================================================== */}
-      <Modal visible={showBiometricEnrollModal} animationType="fade" transparent={true} onRequestClose={handleSkipBiometricEnrollment}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.permissionDialogCard}>
-            <View style={[styles.permissionIconCircle, { backgroundColor: '#eff6ff' }]}>
-              <Text style={{ fontSize: 32 }}>
-                {biometricCaps?.biometricType === 'face_id' ? '👤' : '🔐'}
-              </Text>
-            </View>
-
-            <Text style={styles.permissionDialogTitle}>
-              Enable {biometricCaps?.displayName || 'Biometric'} Login?
-            </Text>
-
-            <Text style={styles.permissionDialogDesc}>
-              Protect your Ashirwad partner account with hardware-grade {biometricCaps?.displayName || 'biometric'} verification for fast and secure sign-in on this device.
-            </Text>
-
-            {biometricModalError && (
-              <View style={[styles.alertError, { width: '100%', marginBottom: 12 }]}>
-                <Text style={{ fontSize: 13 }}>⚠️</Text>
-                <Text style={styles.alertErrorText}>{biometricModalError}</Text>
-              </View>
-            )}
-
-            <View style={styles.permissionButtonsColumn}>
-              <TouchableOpacity
-                style={[styles.permissionAllowBtn, { backgroundColor: '#0047AB' }]}
-                disabled={biometricPromptLoading}
-                onPress={handleConfirmBiometricEnrollment}
-              >
-                {biometricPromptLoading ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
-                ) : (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                    <Text style={{ fontSize: 16 }}>
-                      {biometricCaps?.biometricType === 'face_id' ? '👤' : '🔐'}
-                    </Text>
-                    <Text style={styles.permissionAllowBtnText}>
-                      Enable & Verify with {biometricCaps?.displayName || 'Biometrics'}
+                {/* Inline Error & Reset Alerts */}
+                {loginError && (
+                  <View
+                    style={[
+                      styles.alertError,
+                      {
+                        backgroundColor: isDark ? 'rgba(127, 29, 29, 0.42)' : '#fef2f2',
+                        borderColor: isDark ? 'rgba(248, 113, 113, 0.5)' : '#fca5a5',
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 13 }}>⚠️</Text>
+                    <Text
+                      style={[
+                        styles.alertErrorText,
+                        { color: isDark ? '#fecaca' : '#b91c1c' },
+                      ]}
+                    >
+                      {loginError}
                     </Text>
                   </View>
                 )}
-              </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.permissionDenyBtn}
-                disabled={biometricPromptLoading}
-                onPress={handleSkipBiometricEnrollment}
-              >
-                <Text style={styles.permissionDenyBtnText}>Skip for Now</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* =====================================================================
-          MODAL: FORGOT PASSWORD (Matching Website Login.jsx & ResetPassword.jsx)
-         ===================================================================== */}
-      <Modal visible={showForgotModal} animationType="slide" transparent={true} onRequestClose={() => setShowForgotModal(false)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.forgotModalCard}>
-            <View style={styles.forgotModalHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ fontSize: 20 }}>🔑</Text>
-                <View>
-                  <Text style={styles.forgotModalTitle}>Reset Password</Text>
-                  <Text style={{ fontSize: 10, color: '#f0641c', fontWeight: '800', letterSpacing: 0.5 }}>
-                    ASHIRWAD ENTERPRISES
-                  </Text>
-                </View>
-              </View>
-              <TouchableOpacity onPress={() => setShowForgotModal(false)}>
-                <Text style={{ fontSize: 18, color: '#94a3b8', fontWeight: '700' }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Modal Error Alert */}
-            {forgotModalError && (
-              <View style={styles.alertError}>
-                <Text style={{ fontSize: 13 }}>⚠️</Text>
-                <Text style={styles.alertErrorText}>{forgotModalError}</Text>
-              </View>
-            )}
-
-            {/* Modal Success Alert */}
-            {forgotModalSuccess && (
-              <View style={styles.modalAlertSuccess}>
-                <Text style={{ fontSize: 13 }}>✓</Text>
-                <Text style={styles.modalAlertSuccessText}>{forgotModalSuccess}</Text>
-              </View>
-            )}
-
-            {forgotStep === 'request' ? (
-              <View style={{ paddingVertical: 14, gap: 12 }}>
-                <Text style={styles.forgotModalDesc}>
-                  Enter your registered commercial email address. A secure password reset link will be dispatched to your inbox.
-                </Text>
-
-                <View style={styles.inputGroup}>
-                  <View style={styles.inputLabelRow}>
-                    <Text style={styles.inputLabel}>Registered Email Address</Text>
-                    <TouchableOpacity
-                      onPress={() => {
-                        setForgotEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
-                      }}
-                      style={styles.headerAtBadge}
-                      activeOpacity={0.7}
-                      accessibilityLabel="Insert @"
-                    >
-                      <Text style={styles.headerAtBadgeText}>Tap for @</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <View style={[styles.modernInputWrapper, { backgroundColor: '#f8fafc' }]}>
-                    <TextInput
-                      style={styles.modernTextInput}
-                      placeholder="you@example.com"
-                      placeholderTextColor="#94a3b8"
-                      keyboardType="email-address"
-                      inputMode="email"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      value={forgotEmail}
-                      onChangeText={setForgotEmail}
-                    />
-                    <TouchableOpacity
-                      onPress={() => {
-                        setForgotEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
-                      }}
-                      style={styles.atHelperBtn}
-                      activeOpacity={0.7}
-                      accessibilityLabel="Insert @"
-                    >
-                      <Text style={styles.atHelperBtnText}>@</Text>
-                    </TouchableOpacity>
-                    {forgotEmail.length > 0 && (
-                      <TouchableOpacity onPress={() => setForgotEmail('')} style={styles.clearBtn} activeOpacity={0.6}>
-                        <Text style={styles.clearBtnText}>✕</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  {/* Quick Domain Suggestions Bar */}
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    keyboardShouldPersistTaps="always"
-                    contentContainerStyle={styles.quickDomainScroll}
-                    style={styles.quickDomainBar}
+                {resetSent && (
+                  <View
+                    style={[
+                      styles.alertSuccess,
+                      {
+                        backgroundColor: isDark ? 'rgba(20, 83, 45, 0.4)' : '#f0fdf4',
+                        borderColor: isDark ? 'rgba(74, 222, 128, 0.5)' : '#86efac',
+                      },
+                    ]}
                   >
-                    <TouchableOpacity
-                      style={[styles.quickDomainChip, styles.quickAtChip]}
-                      onPress={() => {
-                        setForgotEmail((prev) => (prev ? (prev.endsWith('@') ? prev : `${prev}@`) : '@'));
-                      }}
-                      activeOpacity={0.7}
+                    <Text
+                      style={[
+                        styles.alertSuccessText,
+                        { color: isDark ? '#bbf7d0' : '#166534' },
+                      ]}
                     >
-                      <Text style={styles.quickAtChipText}>+ @</Text>
+                      ✓ Password reset link sent. Check your inbox.
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.alertActionBtn}
+                      onPress={handleOpenForgotPassword}
+                    >
+                      <Text style={styles.alertActionBtnText}>Enter OTP & Reset Password →</Text>
                     </TouchableOpacity>
+                  </View>
+                )}
 
-                    {['@gmail.com', '@outlook.com', '@yahoo.com'].map((dom) => (
-                      <TouchableOpacity
-                        key={dom}
-                        style={styles.quickDomainChip}
-                        onPress={() => {
-                          setForgotEmail((prev) => {
-                            const base = prev.includes('@') ? prev.split('@')[0] : prev;
-                            return base ? `${base}${dom}` : dom;
-                          });
-                        }}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.quickDomainText}>{dom}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-                </View>
-
+                {/* Primary Sign In CTA */}
                 <TouchableOpacity
-                  style={styles.forgotActionBtn}
-                  onPress={handleSendPasswordReset}
-                  disabled={forgotLoading}
+                  style={[
+                    styles.primaryActionBtn,
+                    !isLocationGranted &&
+                      !isDevEmailOverride && {
+                        backgroundColor: isDark ? 'rgba(71, 85, 105, 0.72)' : '#64748b',
+                        shadowOpacity: 0.1,
+                      },
+                  ]}
+                  onPress={handleLogin}
+                  disabled={loading}
+                  activeOpacity={0.85}
                 >
-                  {forgotLoading ? (
+                  <View pointerEvents="none" style={styles.primaryBtnTopSheen} />
+                  {loading ? (
                     <ActivityIndicator color="#ffffff" size="small" />
                   ) : (
-                    <Text style={styles.forgotActionBtnText}>Send Password Reset Link</Text>
+                    <View style={styles.primaryBtnContent}>
+                      <Text style={styles.primaryBtnText}>
+                        {isLocationGranted || isDevEmailOverride
+                          ? 'Sign In'
+                          : 'Allow Location to Sign In'}
+                      </Text>
+                      {(isLocationGranted || isDevEmailOverride) && (
+                        <Text style={styles.primaryBtnArrow}>→</Text>
+                      )}
+                    </View>
                   )}
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={{ alignSelf: 'center', marginTop: 6 }}
-                  onPress={() => {
-                    setForgotStep('sent');
-                    setForgotModalError(null);
-                    setForgotModalSuccess(null);
-                  }}
-                >
-                  <Text style={{ fontSize: 12, color: '#2563eb', fontWeight: '600' }}>
-                    Already have an OTP? Enter OTP & New Password →
+                {biometricCaps?.available && (
+                  <Text style={[styles.biometricCaption, { color: inkMuted }]}>
+                    {biometricCaps.displayName} enabled for quick verification
                   </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={{ paddingVertical: 14, gap: 12 }}>
-                <View style={styles.forgotSuccessBox}>
-                  <Text style={{ fontSize: 16 }}>📧</Text>
-                  <Text style={styles.forgotSuccessText}>
-                    Reset instructions dispatched to <Text style={{ fontWeight: '700' }}>{forgotEmail}</Text>.
-                  </Text>
-                </View>
+                )}
 
-                <Text style={styles.forgotModalDesc}>
-                  Enter the 6-digit OTP code sent to your email and create a new secure password.
-                </Text>
-
-                {/* 6-Digit OTP */}
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>6-Digit OTP Code</Text>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="000000"
-                    placeholderTextColor="#94a3b8"
-                    keyboardType="number-pad"
-                    maxLength={6}
-                    value={forgotOtp}
-                    onChangeText={setForgotOtp}
+                {/* Divider */}
+                <View style={styles.orDivider}>
+                  <View
+                    style={[
+                      styles.orLine,
+                      { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0' },
+                    ]}
+                  />
+                  <Text style={[styles.orLabel, { color: inkMuted }]}>OR</Text>
+                  <View
+                    style={[
+                      styles.orLine,
+                      { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0' },
+                    ]}
                   />
                 </View>
 
-                {/* New Password */}
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>New Password</Text>
-                  <View style={styles.passwordInputWrapper}>
-                    <TextInput
-                      style={styles.passwordTextInput}
-                      placeholder="Enter new password"
-                      placeholderTextColor="#94a3b8"
-                      secureTextEntry={!showForgotPass}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      textContentType="newPassword"
-                      value={forgotNewPass}
-                      onChangeText={setForgotNewPass}
-                    />
-                    <TouchableOpacity
-                      onPress={() => setShowForgotPass(!showForgotPass)}
-                      style={styles.eyeBtn}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.eyeToggleText}>{showForgotPass ? 'Hide' : 'Show'}</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                {/* Confirm New Password */}
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Confirm New Password</Text>
-                  <View style={styles.passwordInputWrapper}>
-                    <TextInput
-                      style={styles.passwordTextInput}
-                      placeholder="Confirm your password"
-                      placeholderTextColor="#94a3b8"
-                      secureTextEntry={!showForgotConfirmPass}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      textContentType="newPassword"
-                      value={forgotConfirmPass}
-                      onChangeText={setForgotConfirmPass}
-                    />
-                    <TouchableOpacity
-                      onPress={() => setShowForgotConfirmPass(!showForgotConfirmPass)}
-                      style={styles.eyeBtn}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.eyeToggleText}>{showForgotConfirmPass ? 'Hide' : 'Show'}</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <Text style={{ fontSize: 11, color: '#64748b', marginTop: -4 }}>
-                  Use at least 6 characters with letters and numbers.
-                </Text>
-
+                {/* Continue with Google Button */}
                 <TouchableOpacity
-                  style={styles.forgotActionBtn}
-                  onPress={handleCompletePasswordReset}
-                  disabled={forgotLoading}
+                  style={[
+                    styles.googleButton,
+                    {
+                      backgroundColor: isDark ? 'rgba(30, 41, 59, 0.88)' : '#ffffff',
+                      borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : '#e2e8f0',
+                      opacity: isLocationGranted ? 1 : 0.78,
+                    },
+                  ]}
+                  onPress={handleGoogleSignInClick}
+                  disabled={googleLoading || loading}
+                  activeOpacity={0.85}
                 >
-                  {forgotLoading ? (
-                    <ActivityIndicator color="#ffffff" size="small" />
+                  {googleLoading ? (
+                    <View style={styles.googleBtnInner}>
+                      <ActivityIndicator color="#4285F4" size="small" />
+                      <Text style={[styles.googleButtonText, { color: inkPrimary }]}>
+                        Connecting with Google...
+                      </Text>
+                    </View>
                   ) : (
-                    <Text style={styles.forgotActionBtnText}>Update Password & Sign In</Text>
+                    <View style={styles.googleBtnInner}>
+                      <View
+                        style={[
+                          styles.googleGContainer,
+                          { backgroundColor: isDark ? '#ffffff' : '#f8fafc' },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 15, fontWeight: '900', color: '#4285F4' }}>
+                          {isLocationGranted ? 'G' : '🔒'}
+                        </Text>
+                      </View>
+                      <Text style={[styles.googleButtonText, { color: inkPrimary }]}>
+                        {isLocationGranted
+                          ? 'Continue with Google'
+                          : 'Allow Location for Google Sign-In'}
+                      </Text>
+                    </View>
                   )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={{ alignSelf: 'center', marginTop: 4 }}
-                  onPress={() => {
-                    setForgotStep('request');
-                    setForgotModalError(null);
-                    setForgotModalSuccess(null);
-                  }}
-                >
-                  <Text style={{ fontSize: 12, color: '#2563eb', fontWeight: '600' }}>
-                    ← Back to Email
-                  </Text>
                 </TouchableOpacity>
               </View>
             )}
-          </View>
-        </View>
-      </Modal>
 
-      {/* ✦ Local Dev Auth Credentials Modal (Bypasses cloud egress quota) */}
-      <AshirwadDevAuthModal
-        visible={showDevAuthModal}
-        onClose={() => setShowDevAuthModal(false)}
-        onSelectRole={handleSelectDevRole}
-      />
-    </ScrollView>
-  </AshirwadLiquidBackground>
+            {/* =================================================================
+                VIEW 2: EXECUTIVE REGISTRATION CARD
+               ================================================================= */}
+            {mode === 'register' && (
+              <View
+                style={[
+                  styles.formCard,
+                  {
+                    backgroundColor: glassCardBg,
+                    borderColor: glassCardBorder,
+                  },
+                ]}
+              >
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.cardTopSheen,
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(255, 255, 255, 0.18)'
+                        : 'rgba(255, 255, 255, 0.95)',
+                    },
+                  ]}
+                />
+
+                {/* Minimal 2-Step Indicator */}
+                <View style={styles.regStepRow}>
+                  <View style={styles.regStepBadge}>
+                    <Text style={styles.regStepBadgeText}>
+                      {regStep === 'form' ? 'Step 1 of 2 · Partner Details' : 'Step 2 of 2 · Email OTP'}
+                    </Text>
+                  </View>
+                </View>
+
+                {renderLocationTelemetryCard()}
+
+                {regStep === 'form' ? (
+                  <>
+                    {/* Executive Frosted Liquid-Glass Registration Guidelines & Rules */}
+                    <View
+                      style={[
+                        styles.guidelinesCard,
+                        {
+                          backgroundColor: isDark
+                            ? 'rgba(15, 23, 42, 0.72)'
+                            : 'rgba(255, 251, 235, 0.86)',
+                          borderColor: isDark
+                            ? 'rgba(251, 191, 36, 0.28)'
+                            : 'rgba(217, 119, 6, 0.26)',
+                        },
+                      ]}
+                    >
+                      <View
+                        pointerEvents="none"
+                        style={[
+                          styles.guidelinesTopAccent,
+                          {
+                            backgroundColor: isDark
+                              ? 'rgba(251, 191, 36, 0.42)'
+                              : 'rgba(234, 88, 12, 0.36)',
+                          },
+                        ]}
+                      />
+
+                      <View style={styles.guidelinesHeaderRow}>
+                        <View style={styles.guidelinesTitleGroup}>
+                          <View
+                            style={[
+                              styles.guidelinesIconBadge,
+                              {
+                                backgroundColor: isDark
+                                  ? 'rgba(251, 191, 36, 0.16)'
+                                  : 'rgba(234, 88, 12, 0.12)',
+                                borderColor: isDark
+                                  ? 'rgba(251, 191, 36, 0.34)'
+                                  : 'rgba(234, 88, 12, 0.24)',
+                              },
+                            ]}
+                          >
+                            <Text style={styles.guidelinesIconText}>📋</Text>
+                          </View>
+                          <Text
+                            style={[
+                              styles.guidelinesTitle,
+                              { color: isDark ? '#fde68a' : '#9a3412' },
+                            ]}
+                          >
+                            REGISTRATION GUIDELINES & RULES
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.guidelinesBadge,
+                            {
+                              backgroundColor: isDark
+                                ? 'rgba(251, 191, 36, 0.14)'
+                                : 'rgba(255, 255, 255, 0.9)',
+                              borderColor: isDark
+                                ? 'rgba(251, 191, 36, 0.3)'
+                                : 'rgba(234, 88, 12, 0.25)',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.guidelinesBadgeText,
+                              { color: isDark ? '#fcd34d' : '#c2410c' },
+                            ]}
+                          >
+                            COMPLIANCE
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View
+                        style={[
+                          styles.guidelinesDivider,
+                          {
+                            backgroundColor: isDark
+                              ? 'rgba(251, 191, 36, 0.18)'
+                              : 'rgba(217, 119, 6, 0.16)',
+                          },
+                        ]}
+                      />
+
+                      <View style={styles.guidelinesList}>
+                        <View style={styles.guidelineItem}>
+                          <View
+                            style={[
+                              styles.guidelineBulletDot,
+                              { backgroundColor: isDark ? '#fbbf24' : '#ea580c' },
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.guidelineText,
+                              { color: isDark ? '#e2e8f0' : '#334155' },
+                            ]}
+                          >
+                            Email verification with 6-digit OTP is mandatory.
+                          </Text>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.guidelineHighlightRow,
+                            {
+                              backgroundColor: isDark
+                                ? 'rgba(239, 68, 68, 0.12)'
+                                : 'rgba(254, 242, 242, 0.92)',
+                              borderColor: isDark
+                                ? 'rgba(248, 113, 113, 0.26)'
+                                : 'rgba(220, 38, 38, 0.18)',
+                            },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.guidelineBulletDot,
+                              { backgroundColor: isDark ? '#f87171' : '#dc2626' },
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.guidelineText,
+                              { color: isDark ? '#fecaca' : '#7f1d1d' },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.guidelineStrong,
+                                { color: isDark ? '#fca5a5' : '#991b1b' },
+                              ]}
+                            >
+                              Strict 18+ Policy:{' '}
+                            </Text>
+                            Account holders and job applicants must be 18+ years old. Child labor is
+                            strictly prohibited.
+                          </Text>
+                        </View>
+
+                        <View style={styles.guidelineItem}>
+                          <View
+                            style={[
+                              styles.guidelineBulletDot,
+                              { backgroundColor: isDark ? '#fbbf24' : '#ea580c' },
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.guidelineText,
+                              { color: isDark ? '#e2e8f0' : '#334155' },
+                            ]}
+                          >
+                            Official account review is completed within 24-48 hours.
+                          </Text>
+                        </View>
+
+                        <View style={styles.guidelineItem}>
+                          <View
+                            style={[
+                              styles.guidelineBulletDot,
+                              { backgroundColor: isDark ? '#fbbf24' : '#ea580c' },
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.guidelineText,
+                              { color: isDark ? '#e2e8f0' : '#334155' },
+                            ]}
+                          >
+                            Wholesale dispatching requires verified retailer credentials.
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    {/* Full Name */}
+                    <View style={styles.inputGroup}>
+                      <Text style={[styles.inputLabel, { color: inkPrimary }]}>
+                        Full Name / Business Name
+                      </Text>
+                      <View
+                        style={[
+                          styles.inputBox,
+                          { backgroundColor: inputBg, borderColor: inputBorder },
+                          regNameFocused && [
+                            styles.inputBoxFocused,
+                            { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.95)' : '#ffffff' },
+                          ],
+                        ]}
+                      >
+                        <TextInput
+                          style={[styles.textInputInner, { color: inkPrimary }]}
+                          placeholder="Enter owner or store name"
+                          placeholderTextColor={inkMuted}
+                          autoCapitalize="words"
+                          autoCorrect={false}
+                          spellCheck={false}
+                          value={regFullName}
+                          onChangeText={setRegFullName}
+                          onFocus={() => setRegNameFocused(true)}
+                          onBlur={() => setRegNameFocused(false)}
+                        />
+                      </View>
+                    </View>
+
+                    {/* Clean Business Email (Zero @ buttons or domain chip clutter) */}
+                    <View style={styles.inputGroup}>
+                      <Text style={[styles.inputLabel, { color: inkPrimary }]}>Business Email</Text>
+                      <View
+                        style={[
+                          styles.inputBox,
+                          { backgroundColor: inputBg, borderColor: inputBorder },
+                          regEmailFocused && [
+                            styles.inputBoxFocused,
+                            { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.95)' : '#ffffff' },
+                          ],
+                        ]}
+                      >
+                        <TextInput
+                          style={[styles.textInputInner, { color: inkPrimary }]}
+                          placeholder="Enter your business email"
+                          placeholderTextColor={inkMuted}
+                          keyboardType="email-address"
+                          inputMode="email"
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          spellCheck={false}
+                          textContentType="emailAddress"
+                          autoComplete="email"
+                          value={regEmail}
+                          onChangeText={setRegEmail}
+                          onFocus={() => setRegEmailFocused(true)}
+                          onBlur={() => setRegEmailFocused(false)}
+                        />
+                        {regEmail.length > 0 && (
+                          <TouchableOpacity
+                            onPress={() => setRegEmail('')}
+                            style={styles.clearBtn}
+                            activeOpacity={0.6}
+                          >
+                            <Text style={[styles.clearBtnText, { color: inkMuted }]}>✕</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+
+                    {/* Create Password + Strength Meter */}
+                    <View style={styles.inputGroup}>
+                      <View style={styles.strengthLabelRow}>
+                        <Text style={[styles.inputLabel, { color: inkPrimary, marginBottom: 0 }]}>
+                          Create Password
+                        </Text>
+                        {regPassword.length > 0 && (
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: pwStrength.color }}>
+                            {pwStrength.label}
+                          </Text>
+                        )}
+                      </View>
+                      <View
+                        style={[
+                          styles.inputBox,
+                          { backgroundColor: inputBg, borderColor: inputBorder, marginTop: 6 },
+                          regPasswordFocused && [
+                            styles.inputBoxFocused,
+                            { backgroundColor: isDark ? 'rgba(15, 23, 42, 0.95)' : '#ffffff' },
+                          ],
+                        ]}
+                      >
+                        <TextInput
+                          style={[styles.textInputInner, { color: inkPrimary }]}
+                          placeholder="Minimum 6 characters"
+                          placeholderTextColor={inkMuted}
+                          secureTextEntry={!showRegPassword}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          spellCheck={false}
+                          textContentType="newPassword"
+                          value={regPassword}
+                          onChangeText={setRegPassword}
+                          onFocus={() => setRegPasswordFocused(true)}
+                          onBlur={() => setRegPasswordFocused(false)}
+                        />
+                        <TouchableOpacity
+                          onPress={() => setShowRegPassword(!showRegPassword)}
+                          style={[
+                            styles.eyeBtn,
+                            { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#e2e8f0' },
+                          ]}
+                          activeOpacity={0.7}
+                        >
+                          <Text style={[styles.eyeBtnLabel, isDark && { color: '#93c5fd' }]}>
+                            {showRegPassword ? 'Hide' : 'Show'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {regPassword.length > 0 && (
+                        <View style={styles.strengthTrack}>
+                          {[1, 2, 3, 4].map((seg) => (
+                            <View
+                              key={seg}
+                              style={[
+                                styles.strengthSeg,
+                                {
+                                  backgroundColor:
+                                    pwStrength.level >= seg
+                                      ? pwStrength.color
+                                      : isDark
+                                        ? 'rgba(255, 255, 255, 0.1)'
+                                        : '#e2e8f0',
+                                },
+                              ]}
+                            />
+                          ))}
+                        </View>
+                      )}
+                    </View>
+
+                    {/* Mandatory Policy Compliance Box */}
+                    <View
+                      style={[
+                        styles.complianceBox,
+                        {
+                          backgroundColor:
+                            hasReadTerms && hasReadPrivacy
+                              ? isDark
+                                ? 'rgba(20, 83, 45, 0.30)'
+                                : '#f0fdf4'
+                              : isDark
+                                ? 'rgba(30, 41, 59, 0.70)'
+                                : '#f8fafc',
+                          borderColor:
+                            hasReadTerms && hasReadPrivacy
+                              ? isDark
+                                ? 'rgba(74, 222, 128, 0.45)'
+                                : '#86efac'
+                              : isDark
+                                ? 'rgba(255, 255, 255, 0.12)'
+                                : '#e2e8f0',
+                        },
+                      ]}
+                    >
+                      <View style={styles.complianceTopRow}>
+                        <Text
+                          style={[
+                            styles.complianceHeading,
+                            {
+                              color:
+                                hasReadTerms && hasReadPrivacy
+                                  ? isDark
+                                    ? '#86efac'
+                                    : '#166534'
+                                  : inkPrimary,
+                            },
+                          ]}
+                        >
+                          Compliance Review
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: '800',
+                            color: hasReadTerms && hasReadPrivacy ? '#16a34a' : inkMuted,
+                          }}
+                        >
+                          {hasReadTerms && hasReadPrivacy ? '✓ Accepted' : 'Required'}
+                        </Text>
+                      </View>
+
+                      <View style={styles.policyBtnRow}>
+                        <TouchableOpacity
+                          style={[
+                            styles.policyActionCard,
+                            {
+                              backgroundColor: hasReadTerms
+                                ? isDark
+                                  ? 'rgba(20, 83, 45, 0.4)'
+                                  : '#ecfdf5'
+                                : isDark
+                                  ? 'rgba(15, 23, 42, 0.7)'
+                                  : '#ffffff',
+                              borderColor: hasReadTerms
+                                ? '#22c55e'
+                                : isDark
+                                  ? 'rgba(255, 255, 255, 0.16)'
+                                  : '#cbd5e1',
+                            },
+                          ]}
+                          onPress={() => setActivePolicyModal('terms')}
+                          activeOpacity={0.8}
+                        >
+                          <Text
+                            style={[
+                              styles.policyActionText,
+                              {
+                                color: hasReadTerms
+                                  ? isDark
+                                    ? '#86efac'
+                                    : '#15803d'
+                                  : isDark
+                                    ? '#93c5fd'
+                                    : '#2563eb',
+                              },
+                            ]}
+                          >
+                            Terms {hasReadTerms ? '✓' : '↗'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.policyActionCard,
+                            {
+                              backgroundColor: hasReadPrivacy
+                                ? isDark
+                                  ? 'rgba(20, 83, 45, 0.4)'
+                                  : '#ecfdf5'
+                                : isDark
+                                  ? 'rgba(15, 23, 42, 0.7)'
+                                  : '#ffffff',
+                              borderColor: hasReadPrivacy
+                                ? '#22c55e'
+                                : isDark
+                                  ? 'rgba(255, 255, 255, 0.16)'
+                                  : '#cbd5e1',
+                            },
+                          ]}
+                          onPress={() => setActivePolicyModal('privacy')}
+                          activeOpacity={0.8}
+                        >
+                          <Text
+                            style={[
+                              styles.policyActionText,
+                              {
+                                color: hasReadPrivacy
+                                  ? isDark
+                                    ? '#86efac'
+                                    : '#15803d'
+                                  : isDark
+                                    ? '#93c5fd'
+                                    : '#2563eb',
+                              },
+                            ]}
+                          >
+                            Privacy {hasReadPrivacy ? '✓' : '↗'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.checkboxRow,
+                          (!hasReadTerms || !hasReadPrivacy) && { opacity: 0.7 },
+                        ]}
+                        onPress={() => {
+                          if (!hasReadTerms || !hasReadPrivacy) {
+                            setRegError(
+                              'Please open and accept both Terms & Conditions and Privacy Policy above.'
+                            );
+                            return;
+                          }
+                          setRegError(null);
+                          setAgreedToPolicies(!agreedToPolicies);
+                        }}
+                        activeOpacity={0.75}
+                      >
+                        <View
+                          style={[
+                            styles.rememberBox,
+                            {
+                              borderColor: agreedToPolicies
+                                ? '#ea580c'
+                                : isDark
+                                  ? '#64748b'
+                                  : '#94a3b8',
+                              backgroundColor: agreedToPolicies
+                                ? '#ea580c'
+                                : isDark
+                                  ? 'rgba(15, 23, 42, 0.6)'
+                                  : '#ffffff',
+                              marginTop: 2,
+                            },
+                          ]}
+                        >
+                          {agreedToPolicies && <Text style={styles.rememberCheck}>✓</Text>}
+                        </View>
+                        <Text style={[styles.checkboxLabel, { color: inkSecondary }]}>
+                          I agree to the{' '}
+                          <Text style={{ fontWeight: '700', color: inkPrimary }}>
+                            Terms & Conditions
+                          </Text>{' '}
+                          and{' '}
+                          <Text style={{ fontWeight: '700', color: inkPrimary }}>
+                            Privacy Policy
+                          </Text>
+                          .
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {regError && (
+                      <View
+                        style={[
+                          styles.alertError,
+                          {
+                            backgroundColor: isDark ? 'rgba(127, 29, 29, 0.42)' : '#fef2f2',
+                            borderColor: isDark ? 'rgba(248, 113, 113, 0.5)' : '#fca5a5',
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 13 }}>⚠️</Text>
+                        <Text
+                          style={[
+                            styles.alertErrorText,
+                            { color: isDark ? '#fecaca' : '#b91c1c' },
+                          ]}
+                        >
+                          {regError}
+                        </Text>
+                      </View>
+                    )}
+
+                    <TouchableOpacity
+                      style={[
+                        styles.primaryActionBtn,
+                        !canSubmitReg && {
+                          backgroundColor: isDark ? 'rgba(71, 85, 105, 0.65)' : '#94a3b8',
+                          shadowOpacity: 0,
+                          elevation: 0,
+                        },
+                      ]}
+                      onPress={handleSendRegistrationCode}
+                      disabled={loading}
+                      activeOpacity={0.85}
+                    >
+                      <View pointerEvents="none" style={styles.primaryBtnTopSheen} />
+                      {loading ? (
+                        <ActivityIndicator color="#ffffff" size="small" />
+                      ) : (
+                        <View style={styles.primaryBtnContent}>
+                          <Text style={styles.primaryBtnText}>Create Account & Send Code</Text>
+                          <Text style={styles.primaryBtnArrow}>→</Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <View style={styles.otpContainer}>
+                    <Text style={[styles.otpTitle, { color: inkPrimary }]}>Verify Email OTP</Text>
+                    <Text style={[styles.otpSub, { color: inkSecondary }]}>
+                      Enter the 6-digit code sent to{' '}
+                      <Text style={{ fontWeight: '800', color: inkPrimary }}>{regEmail}</Text>
+                    </Text>
+
+                    <TextInput
+                      style={[
+                        styles.otpInputBox,
+                        {
+                          backgroundColor: isDark ? 'rgba(30, 41, 59, 0.85)' : '#f8fafc',
+                          borderColor: '#ea580c',
+                          color: inkPrimary,
+                        },
+                      ]}
+                      placeholder="000000"
+                      placeholderTextColor={inkMuted}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      value={regOtp}
+                      onChangeText={setRegOtp}
+                    />
+
+                    {regError && (
+                      <View
+                        style={[
+                          styles.alertError,
+                          {
+                            width: '100%',
+                            backgroundColor: isDark ? 'rgba(127, 29, 29, 0.42)' : '#fef2f2',
+                            borderColor: isDark ? 'rgba(248, 113, 113, 0.5)' : '#fca5a5',
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 13 }}>⚠️</Text>
+                        <Text
+                          style={[
+                            styles.alertErrorText,
+                            { color: isDark ? '#fecaca' : '#b91c1c' },
+                          ]}
+                        >
+                          {regError}
+                        </Text>
+                      </View>
+                    )}
+
+                    <TouchableOpacity
+                      style={[styles.primaryActionBtn, { width: '100%' }]}
+                      onPress={handleVerifyRegistrationOtp}
+                      disabled={loading || regOtp.trim().length !== 6}
+                      activeOpacity={0.85}
+                    >
+                      {loading ? (
+                        <ActivityIndicator color="#ffffff" size="small" />
+                      ) : (
+                        <Text style={styles.primaryBtnText}>Verify & Complete Registration</Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.resendBtn}
+                      onPress={handleSendRegistrationCode}
+                      disabled={resendCountdown > 0}
+                    >
+                      <Text
+                        style={[
+                          styles.resendBtnText,
+                          { color: resendCountdown > 0 ? inkMuted : '#ea580c' },
+                        ]}
+                      >
+                        {resendCountdown > 0
+                          ? `Resend code in ${resendCountdown}s`
+                          : 'Resend verification code'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        setRegStep('form');
+                        setRegOtp('');
+                        setRegError(null);
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, color: inkMuted, fontWeight: '600' }}>
+                        ← Edit email address
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* Minimal Bottom Switch & Footer */}
+            <View style={styles.bottomSwitchRow}>
+              <Text style={[styles.bottomSwitchText, { color: inkMuted }]}>
+                {mode === 'login' ? 'New retail partner? ' : 'Already have an account? '}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setMode(mode === 'login' ? 'register' : 'login');
+                  setRegStep('form');
+                  setLoginError(null);
+                  setRegError(null);
+                }}
+              >
+                <Text style={[styles.bottomSwitchAction, isDark && { color: '#fb923c' }]}>
+                  {mode === 'login' ? 'Create Account' : 'Sign In'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.copyrightFooter, { color: inkMuted }]}>
+              © {new Date().getFullYear()} Ashirwad Enterprises • 256-Bit Encrypted Session
+            </Text>
+          </Animated.View>
+
+          <AshirwadPolicyModal
+            visible={activePolicyModal !== null}
+            type={activePolicyModal || 'terms'}
+            isAccepted={activePolicyModal === 'terms' ? hasReadTerms : hasReadPrivacy}
+            onClose={() => setActivePolicyModal(null)}
+            onSwitchType={(t) => setActivePolicyModal(t)}
+            onAccept={() => {
+              if (activePolicyModal === 'terms') {
+                setHasReadTerms(true);
+                if (hasReadPrivacy) setAgreedToPolicies(true);
+              } else if (activePolicyModal === 'privacy') {
+                setHasReadPrivacy(true);
+                if (hasReadTerms) setAgreedToPolicies(true);
+              }
+              setRegError(null);
+              setActivePolicyModal(null);
+            }}
+          />
+
+          <Modal
+            visible={showBiometricEnrollModal}
+            animationType="fade"
+            transparent={true}
+            onRequestClose={handleSkipBiometricEnrollment}
+          >
+            <View style={styles.modalBackdrop}>
+              <View
+                style={[
+                  styles.dialogCard,
+                  {
+                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#e2e8f0',
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.dialogIconCircle,
+                    { backgroundColor: isDark ? 'rgba(37, 99, 235, 0.2)' : '#eff6ff' },
+                  ]}
+                >
+                  <Text style={{ fontSize: 30 }}>
+                    {biometricCaps?.biometricType === 'face_id' ? '👤' : '🔐'}
+                  </Text>
+                </View>
+
+                <Text style={[styles.dialogTitle, { color: inkPrimary }]}>
+                  Enable {biometricCaps?.displayName || 'Biometric'} Login?
+                </Text>
+
+                <Text style={[styles.dialogDesc, { color: inkSecondary }]}>
+                  Protect your Ashirwad partner account with hardware-grade{' '}
+                  {biometricCaps?.displayName || 'biometric'} verification for instant sign-in.
+                </Text>
+
+                {biometricModalError && (
+                  <View
+                    style={[
+                      styles.alertError,
+                      {
+                        width: '100%',
+                        marginBottom: 12,
+                        backgroundColor: isDark ? 'rgba(127, 29, 29, 0.42)' : '#fef2f2',
+                        borderColor: isDark ? 'rgba(248, 113, 113, 0.5)' : '#fca5a5',
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 13 }}>⚠️</Text>
+                    <Text
+                      style={[
+                        styles.alertErrorText,
+                        { color: isDark ? '#fecaca' : '#b91c1c' },
+                      ]}
+                    >
+                      {biometricModalError}
+                    </Text>
+                  </View>
+                )}
+
+                <View style={styles.dialogBtnCol}>
+                  <TouchableOpacity
+                    style={[styles.primaryActionBtn, { marginTop: 0 }]}
+                    disabled={biometricPromptLoading}
+                    onPress={handleConfirmBiometricEnrollment}
+                  >
+                    {biometricPromptLoading ? (
+                      <ActivityIndicator color="#ffffff" size="small" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>
+                        Enable {biometricCaps?.displayName || 'Biometrics'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.dialogSecondaryBtn,
+                      { backgroundColor: isDark ? 'rgba(30, 41, 59, 0.8)' : '#f1f5f9' },
+                    ]}
+                    disabled={biometricPromptLoading}
+                    onPress={handleSkipBiometricEnrollment}
+                  >
+                    <Text style={[styles.dialogSecondaryBtnText, { color: inkSecondary }]}>
+                      Skip for Now
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          </Modal>
+
+          {pendingAuthData?.user?.id && (
+            <AshirwadPinModal
+              visible={showPostEnrollPinModal}
+              mode="create"
+              userId={pendingAuthData.user.id}
+              title="Create Backup 4-Digit App PIN"
+              subtitle={`Used for App Lock if ${
+                biometricCaps?.displayName || 'Biometrics'
+              } is unavailable or fails.`}
+              onSuccess={async () => {
+                const caps = biometricCaps || (await BiometricService.getCapabilities());
+                setShowPostEnrollPinModal(false);
+                await completeAuthenticatedLogin({
+                  user: pendingAuthData.user,
+                  token: pendingAuthData.token,
+                  refreshToken: pendingAuthData.refreshToken,
+                  authMethod: 'password_biometric',
+                  biometricType: caps.biometricType,
+                  locationData: pendingAuthData.locationData,
+                });
+                setPendingAuthData(null);
+                onLoginSuccess?.();
+              }}
+              onCancel={async () => {
+                const caps = biometricCaps || (await BiometricService.getCapabilities());
+                setShowPostEnrollPinModal(false);
+                await completeAuthenticatedLogin({
+                  user: pendingAuthData.user,
+                  token: pendingAuthData.token,
+                  refreshToken: pendingAuthData.refreshToken,
+                  authMethod: 'password_biometric',
+                  biometricType: caps.biometricType,
+                  locationData: pendingAuthData.locationData,
+                });
+                setPendingAuthData(null);
+                onLoginSuccess?.();
+              }}
+            />
+          )}
+
+          <Modal
+            visible={showForgotModal}
+            animationType="slide"
+            transparent={true}
+            onRequestClose={() => setShowForgotModal(false)}
+          >
+            <View style={styles.modalBackdrop}>
+              <View
+                style={[
+                  styles.forgotModalCard,
+                  {
+                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#e2e8f0',
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.forgotModalHeader,
+                    { borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9' },
+                  ]}
+                >
+                  <Text style={[styles.forgotModalTitle, { color: inkPrimary }]}>
+                    Reset Password
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setShowForgotModal(false)}
+                    style={[
+                      styles.modalCloseCircle,
+                      { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#f1f5f9' },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 13, color: inkMuted, fontWeight: '700' }}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {forgotModalError && (
+                  <View
+                    style={[
+                      styles.alertError,
+                      {
+                        marginTop: 12,
+                        marginBottom: 0,
+                        backgroundColor: isDark ? 'rgba(127, 29, 29, 0.42)' : '#fef2f2',
+                        borderColor: isDark ? 'rgba(248, 113, 113, 0.5)' : '#fca5a5',
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 13 }}>⚠️</Text>
+                    <Text
+                      style={[
+                        styles.alertErrorText,
+                        { color: isDark ? '#fecaca' : '#b91c1c' },
+                      ]}
+                    >
+                      {forgotModalError}
+                    </Text>
+                  </View>
+                )}
+
+                {forgotModalSuccess && (
+                  <View
+                    style={[
+                      styles.alertSuccess,
+                      {
+                        marginTop: 12,
+                        marginBottom: 0,
+                        backgroundColor: isDark ? 'rgba(20, 83, 45, 0.4)' : '#f0fdf4',
+                        borderColor: isDark ? 'rgba(74, 222, 128, 0.5)' : '#86efac',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.alertSuccessText,
+                        { color: isDark ? '#bbf7d0' : '#166534' },
+                      ]}
+                    >
+                      ✓ {forgotModalSuccess}
+                    </Text>
+                  </View>
+                )}
+
+                {forgotStep === 'request' ? (
+                  <View style={{ paddingVertical: 14, gap: 12 }}>
+                    <Text style={[styles.dialogDesc, { textAlign: 'left', marginBottom: 4, color: inkSecondary }]}>
+                      Enter your registered email address to receive a password reset link & 6-digit
+                      recovery OTP.
+                    </Text>
+
+                    <View style={styles.inputGroup}>
+                      <Text style={[styles.inputLabel, { color: inkPrimary }]}>
+                        Registered Email
+                      </Text>
+                      <View
+                        style={[
+                          styles.inputBox,
+                          { backgroundColor: inputBg, borderColor: inputBorder },
+                        ]}
+                      >
+                        <TextInput
+                          style={[styles.textInputInner, { color: inkPrimary }]}
+                          placeholder="Enter registered email"
+                          placeholderTextColor={inkMuted}
+                          keyboardType="email-address"
+                          inputMode="email"
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          value={forgotEmail}
+                          onChangeText={setForgotEmail}
+                        />
+                      </View>
+                    </View>
+
+                    <TouchableOpacity
+                      style={[styles.primaryActionBtn, { marginTop: 0 }]}
+                      onPress={handleSendPasswordReset}
+                      disabled={forgotLoading}
+                    >
+                      {forgotLoading ? (
+                        <ActivityIndicator color="#ffffff" size="small" />
+                      ) : (
+                        <Text style={styles.primaryBtnText}>Send Reset Link →</Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={{ alignSelf: 'center', marginTop: 2 }}
+                      onPress={() => {
+                        setForgotStep('sent');
+                        setForgotModalError(null);
+                        setForgotModalSuccess(null);
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, color: '#3b82f6', fontWeight: '700' }}>
+                        Already have an OTP? Enter OTP →
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={{ paddingVertical: 14, gap: 12 }}>
+                    <Text style={[styles.dialogDesc, { textAlign: 'left', marginBottom: 2, color: inkSecondary }]}>
+                      Enter the 6-digit OTP code sent to{' '}
+                      <Text style={{ fontWeight: '700', color: inkPrimary }}>{forgotEmail}</Text>{' '}
+                      and set your new password.
+                    </Text>
+
+                    <View style={styles.inputGroup}>
+                      <Text style={[styles.inputLabel, { color: inkPrimary }]}>
+                        6-Digit OTP Code
+                      </Text>
+                      <View
+                        style={[
+                          styles.inputBox,
+                          { backgroundColor: inputBg, borderColor: inputBorder },
+                        ]}
+                      >
+                        <TextInput
+                          style={[styles.textInputInner, { color: inkPrimary }]}
+                          placeholder="000000"
+                          placeholderTextColor={inkMuted}
+                          keyboardType="number-pad"
+                          maxLength={6}
+                          value={forgotOtp}
+                          onChangeText={setForgotOtp}
+                        />
+                      </View>
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                      <Text style={[styles.inputLabel, { color: inkPrimary }]}>New Password</Text>
+                      <View
+                        style={[
+                          styles.inputBox,
+                          { backgroundColor: inputBg, borderColor: inputBorder },
+                        ]}
+                      >
+                        <TextInput
+                          style={[styles.textInputInner, { color: inkPrimary }]}
+                          placeholder="Min. 6 characters"
+                          placeholderTextColor={inkMuted}
+                          secureTextEntry={!showForgotPass}
+                          autoCapitalize="none"
+                          value={forgotNewPass}
+                          onChangeText={setForgotNewPass}
+                        />
+                        <TouchableOpacity
+                          onPress={() => setShowForgotPass(!showForgotPass)}
+                          style={[
+                            styles.eyeBtn,
+                            { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#e2e8f0' },
+                          ]}
+                        >
+                          <Text style={[styles.eyeBtnLabel, isDark && { color: '#93c5fd' }]}>
+                            {showForgotPass ? 'Hide' : 'Show'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                      <Text style={[styles.inputLabel, { color: inkPrimary }]}>
+                        Confirm New Password
+                      </Text>
+                      <View
+                        style={[
+                          styles.inputBox,
+                          { backgroundColor: inputBg, borderColor: inputBorder },
+                        ]}
+                      >
+                        <TextInput
+                          style={[styles.textInputInner, { color: inkPrimary }]}
+                          placeholder="Re-enter password"
+                          placeholderTextColor={inkMuted}
+                          secureTextEntry={!showForgotConfirmPass}
+                          autoCapitalize="none"
+                          value={forgotConfirmPass}
+                          onChangeText={setForgotConfirmPass}
+                        />
+                        <TouchableOpacity
+                          onPress={() => setShowForgotConfirmPass(!showForgotConfirmPass)}
+                          style={[
+                            styles.eyeBtn,
+                            { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : '#e2e8f0' },
+                          ]}
+                        >
+                          <Text style={[styles.eyeBtnLabel, isDark && { color: '#93c5fd' }]}>
+                            {showForgotConfirmPass ? 'Hide' : 'Show'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    <TouchableOpacity
+                      style={[styles.primaryActionBtn, { marginTop: 2 }]}
+                      onPress={handleCompletePasswordReset}
+                      disabled={forgotLoading}
+                    >
+                      {forgotLoading ? (
+                        <ActivityIndicator color="#ffffff" size="small" />
+                      ) : (
+                        <Text style={styles.primaryBtnText}>Update Password & Sign In →</Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={{ alignSelf: 'center' }}
+                      onPress={() => {
+                        setForgotStep('request');
+                        setForgotModalError(null);
+                        setForgotModalSuccess(null);
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, color: '#3b82f6', fontWeight: '700' }}>
+                        ← Back to Email
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            </View>
+          </Modal>
+
+          <AshirwadDevAuthModal
+            visible={showDevAuthModal}
+            onClose={() => setShowDevAuthModal(false)}
+            onSelectRole={handleSelectDevRole}
+          />
+        </ScrollView>
+      </SafeAreaView>
+    </AnimatedAuthBackground>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  scrollContent: {
-    padding: 20,
-    paddingTop: Platform.OS === 'ios' ? 24 : 32,
-    paddingBottom: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mainCard: {
-    width: '100%',
-    maxWidth: 440,
+  safeRoot: {
+    flex: 1,
     backgroundColor: 'transparent',
-    paddingVertical: 4,
-    paddingHorizontal: 0,
   },
-  topNavRow: {
-    width: '100%',
+  minimalTopRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
-    paddingHorizontal: 2,
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 4,
+    zIndex: 10,
   },
-  backToWelcomeBtn: {
+  minimalBackPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingVertical: 7,
     paddingHorizontal: 13,
-    borderRadius: 20,
+    borderRadius: 999,
     borderWidth: 1,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 5,
-    elevation: 2,
   },
-  backArrowIcon: {
+  minimalBackChevron: {
     fontSize: 18,
-    fontWeight: '900',
+    fontWeight: '700',
     marginTop: -2,
   },
-  backToWelcomeText: {
+  minimalBackLabel: {
     fontSize: 12.5,
     fontWeight: '700',
-    letterSpacing: 0.2,
   },
-  topSecurityPill: {
+  minimalGpsPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 11,
-    borderRadius: 20,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 999,
     borderWidth: 1,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 5,
-    elevation: 2,
   },
-  securityPulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#16a34a',
+  gpsDotIndicator: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.25,
   },
-  topSecurityText: {
-    fontSize: 9.5,
+  minimalGpsLabel: {
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.6,
+    letterSpacing: 0.2,
   },
 
-  // Header Brand & Logo
-  headerSection: {
+  scrollContainer: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 34,
+    alignItems: 'center',
+  },
+  mainColumn: {
+    width: '100%',
+    maxWidth: 430,
+  },
+
+  brandHero: {
     alignItems: 'center',
     marginBottom: 16,
   },
-  brandLogoOuterRing: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
+  logoWrap: {
+    width: 72,
+    height: 72,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  logoHalo: {
+    position: 'absolute',
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 1.5,
+  },
+  logoCircle: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     backgroundColor: '#ffffff',
-    padding: 3,
     borderWidth: 2,
     borderColor: '#f59e0b',
-    shadowColor: '#d97706',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    shadowColor: '#ea580c',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.24,
+    shadowOpacity: 0.25,
     shadowRadius: 12,
     elevation: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
   },
-  brandLogoInnerContainer: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
-    overflow: 'hidden',
-    backgroundColor: '#ffffff',
-  },
-  brandLogoImg: {
-    width: '100%',
-    height: '100%',
-  },
-  devAuthPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'center',
-    gap: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    backgroundColor: '#0f172a',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 6,
-    marginTop: 10,
-    marginBottom: 4,
-  },
-  devAuthPillFlask: {
-    fontSize: 13,
-  },
-  devAuthPillTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#f8fafc',
-    letterSpacing: 0.2,
-  },
-  devAuthPillBadge: {
-    backgroundColor: '#ea580c',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  devAuthPillBadgeText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#ffffff',
-  },
-  brandTitle: {
-    fontSize: 22,
+  heroTitle: {
+    fontSize: 24,
     fontWeight: '900',
-    letterSpacing: 0.6,
+    letterSpacing: -0.4,
     textAlign: 'center',
-    marginBottom: 6,
   },
-  authorizedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 20,
-    borderWidth: 1,
-    marginBottom: 6,
-  },
-  authorizedBadgeIcon: { fontSize: 11 },
-  authorizedBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
-  actionSubtitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    textAlign: 'center',
+  heroSubtitle: {
+    fontSize: 12.5,
     lineHeight: 18,
-    marginTop: 2,
+    marginTop: 4,
+    fontWeight: '500',
+    textAlign: 'center',
+    paddingHorizontal: 12,
   },
 
-  // iOS Segmented Control
-  iosSegmentedControl: {
+  segmentedWrap: {
     flexDirection: 'row',
-    borderRadius: 12,
-    padding: 3,
-    marginVertical: 14,
-    width: '100%',
-    borderWidth: 0.8,
-    borderColor: '#e2e8f0',
+    borderRadius: 14,
+    padding: 4,
+    borderWidth: 1.2,
+    marginBottom: 14,
   },
-  iosSegment: {
+  segmentBtn: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: 9,
+    paddingVertical: 9.5,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iosSegmentActive: {
-    shadowColor: '#000000',
+  segmentBtnActive: {
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  iosSegmentText: {
-    fontSize: 13,
-    fontWeight: '500',
-    letterSpacing: -0.1,
-  },
-  iosSegmentTextActive: {
-    fontWeight: '700',
-  },
-
-  // Form Card
-  formBody: { width: '100%' },
-  formCard: {
-    width: '100%',
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    padding: 18,
-    borderWidth: 0.8,
-    borderColor: '#e2e8f0',
-    shadowColor: '#64748b',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.07,
-    shadowRadius: 18,
-    elevation: 4,
-  },
-
-  // Location Security Pill
-  locationPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 12,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    marginBottom: 16,
-  },
-  locationPillLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-    marginRight: 8,
-  },
-  shieldIcon: { fontSize: 13 },
-  livePulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#16a34a',
-  },
-  locationPillLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#166534',
-    flex: 1,
-  },
-  verifiedPill: {
-    backgroundColor: '#dcfce7',
-    borderWidth: 1,
-    borderColor: '#86efac',
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 16,
-  },
-  verifiedPillDenied: {
-    backgroundColor: '#fffbeb',
-    borderColor: '#fde68a',
-  },
-  verifiedPillText: {
-    color: '#15803d',
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  verifiedPillTextDenied: {
-    color: '#b45309',
-  },
-
-  // Input Fields & Modern Focus States
-  inputGroup: { marginBottom: 14 },
-  labelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  inputLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#334155',
-    letterSpacing: -0.1,
-  },
-  modernInputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 50,
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
-    paddingHorizontal: 15,
-  },
-  modernInputWrapperFocused: {
-    borderColor: '#f0641c',
-    backgroundColor: '#ffffff',
-    shadowColor: '#f0641c',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.18,
     shadowRadius: 6,
     elevation: 2,
   },
-  inputIcon: {
-    fontSize: 15,
-    marginRight: 10,
+  segmentText: {
+    fontSize: 13.5,
+    fontWeight: '600',
   },
-  modernTextInput: {
+  segmentTextActive: {
+    fontWeight: '800',
+  },
+
+  formCard: {
+    width: '100%',
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1.2,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.12,
+    shadowRadius: 24,
+    elevation: 8,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  cardTopSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 1.4,
+    borderRadius: 1,
+  },
+
+  // Compact Location Telemetry
+  locStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 13,
+    borderWidth: 1,
+    marginBottom: 16,
+  },
+  locStripTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  locDeniedBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: 1.2,
+    marginBottom: 16,
+  },
+  locDeniedHeading: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  locDeniedBody: {
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 2,
+    fontWeight: '500',
+  },
+  locRetryChip: {
+    backgroundColor: '#dc2626',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  locRetryChipText: {
+    color: '#ffffff',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  locVerifiedBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 16,
+  },
+  locVerifiedTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  locVerifiedSub: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 1.5,
+  },
+  locBadgePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  locBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+
+  // Clean Executive Inputs
+  inputGroup: {
+    marginBottom: 14,
+  },
+  inputLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginBottom: 6,
+    letterSpacing: -0.1,
+  },
+  strengthLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  inputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 50,
+    borderRadius: 14,
+    borderWidth: 1.2,
+    paddingHorizontal: 14,
+  },
+  inputBoxFocused: {
+    borderColor: '#ea580c',
+    shadowColor: '#ea580c',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  textInputInner: {
     flex: 1,
     height: '100%',
     fontSize: 14.5,
-    color: '#0f172a',
     fontWeight: '500',
   },
   clearBtn: {
-    padding: 6,
+    padding: 5,
   },
   clearBtnText: {
     fontSize: 12,
-    color: '#94a3b8',
     fontWeight: '700',
   },
-  eyeToggleBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: '#f1f5f9',
+  eyeBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
-  eyeToggleLabel: {
-    fontSize: 12,
+  eyeBtnLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
     color: '#0284c7',
-    fontWeight: '600',
   },
-  forgotPassLinkInline: {
-    color: '#ea580c',
-    fontSize: 12,
-    fontWeight: '700',
+  strengthTrack: {
+    flexDirection: 'row',
+    gap: 5,
+    marginTop: 7,
+  },
+  strengthSeg: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
   },
 
-  // Standard Inputs for Modals and Register
-  textInput: {
-    width: '100%',
-    height: 48,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
-    fontSize: 14.5,
-    color: '#0f172a',
-  },
-  passwordInputWrapper: {
+  utilityRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+    gap: 8,
   },
-  passwordTextInput: {
-    flex: 1,
-    height: '100%',
-    paddingHorizontal: 14,
-    fontSize: 14.5,
-    color: '#0f172a',
+  rememberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
-  eyeBtn: { paddingHorizontal: 12, justifyContent: 'center' },
-  eyeToggleText: { fontSize: 13, color: '#0284c7', fontWeight: '600' },
-  inputSubNoteMuted: { color: '#8e8e93', fontSize: 11, marginTop: 4 },
-  inputSubNoteGreen: { color: '#15803d', fontSize: 11, marginTop: 4, fontWeight: '500' },
-
-  // Primary Button
-  primarySignInBtn: {
-    backgroundColor: '#f0641c',
-    height: 50,
-    borderRadius: 14,
+  rememberBox: {
+    width: 18,
+    height: 18,
+    borderRadius: 5,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 8,
-    shadowColor: '#f0641c',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 4,
+  },
+  rememberCheck: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  rememberText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  forgotInlineLink: {
+    color: '#ea580c',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+
+  alertError: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    marginBottom: 14,
+  },
+  alertErrorText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16.5,
+  },
+  alertSuccess: {
+    borderWidth: 1.2,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    marginBottom: 14,
+    gap: 8,
+  },
+  alertSuccessText: {
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  alertActionBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#15803d',
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 7,
+  },
+  alertActionBtnText: {
+    color: '#ffffff',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+
+  primaryActionBtn: {
+    backgroundColor: '#ea580c',
+    height: 52,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#ea580c',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.34,
+    shadowRadius: 12,
+    elevation: 6,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  primaryBtnTopSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 16,
+    right: 16,
+    height: 1.2,
+    backgroundColor: 'rgba(255, 255, 255, 0.45)',
+    borderRadius: 1,
   },
   primaryBtnContent: {
     flexDirection: 'row',
@@ -2728,596 +3648,359 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     color: '#ffffff',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
-    letterSpacing: -0.2,
+    letterSpacing: -0.1,
   },
   primaryBtnArrow: {
     color: '#ffffff',
     fontSize: 16,
     fontWeight: '700',
   },
-
-  // Biometric Hint
-  biometricHintRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
+  biometricCaption: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    textAlign: 'center',
     marginTop: 10,
   },
-  biometricHintIcon: { fontSize: 14 },
-  biometricHintText: {
-    fontSize: 11.5,
-    color: '#64748b',
-    fontWeight: '600',
-  },
 
-  // Dividers
   orDivider: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 16,
-    gap: 10,
+    marginVertical: 15,
+    gap: 12,
   },
   orLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#f1f5f9',
   },
   orLabel: {
     fontSize: 11,
-    color: '#94a3b8',
     fontWeight: '700',
     letterSpacing: 0.8,
   },
-
-  // Google Button
   googleButton: {
     width: '100%',
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
+    height: 50,
+    borderRadius: 15,
+    borderWidth: 1.2,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
   },
   googleBtnInner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 10,
   },
   googleGContainer: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#f8fafc',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   googleButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#1e293b',
-  },
-
-  // Footer & Trust
-  footerSwitchRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 18,
-  },
-  footerSwitchText: {
-    fontSize: 13,
-    color: '#64748b',
-  },
-  footerSwitchHighlight: {
-    fontSize: 13,
-    color: '#f0641c',
+    fontSize: 14.5,
     fontWeight: '700',
   },
-  trustBadgeRow: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 16,
-  },
-  trustBadgeText: {
-    fontSize: 11,
-    color: '#94a3b8',
-    fontWeight: '500',
-  },
 
-  // Bottom Links
-  bottomLinkRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    marginTop: 16,
+  // Registration Step & Compliance
+  regStepRow: {
     alignItems: 'center',
+    marginBottom: 12,
   },
-  bottomLinkText: { fontSize: 12.5, color: '#64748b' },
-  bottomLinkHighlight: { fontSize: 12.5, color: '#2563eb', fontWeight: '700' },
-
-  // Registration Specific Styles
-  guidelinesCard: {
-    backgroundColor: '#fffbeb',
+  regStepBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(234, 88, 12, 0.12)',
     borderWidth: 1,
-    borderColor: '#fde68a',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 14,
-    gap: 4,
+    borderColor: 'rgba(234, 88, 12, 0.28)',
   },
-  guidelinesTitle: { fontSize: 11, fontWeight: '800', color: '#92400e', marginBottom: 2 },
-  guidelinesBullet: { fontSize: 11, color: '#78350f', lineHeight: 16 },
-
-  complianceCard: {
-    backgroundColor: '#f8fafc',
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-    borderRadius: 12,
-    padding: 12,
+  regStepBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#ea580c',
+  },
+  guidelinesCard: {
+    borderRadius: 16,
+    borderWidth: 1.2,
+    padding: 13,
+    marginBottom: 15,
+    position: 'relative',
+    overflow: 'hidden',
+    shadowColor: '#b45309',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  guidelinesTopAccent: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 2,
+    borderRadius: 2,
+  },
+  guidelinesHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  guidelinesTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  guidelinesIconBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guidelinesIconText: {
+    fontSize: 13,
+  },
+  guidelinesTitle: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.45,
+    flexShrink: 1,
+  },
+  guidelinesBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  guidelinesBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  guidelinesDivider: {
+    height: 1,
+    marginVertical: 10,
+  },
+  guidelinesList: {
+    gap: 8,
+  },
+  guidelineItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingHorizontal: 2,
+  },
+  guidelineHighlightRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingVertical: 7,
+    paddingHorizontal: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  guidelineBulletDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginTop: 6,
+    flexShrink: 0,
+  },
+  guidelineText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  guidelineStrong: {
+    fontWeight: '900',
+  },
+  complianceBox: {
+    borderRadius: 15,
+    borderWidth: 1.2,
+    padding: 13,
     marginBottom: 14,
     gap: 10,
   },
-  complianceCardReady: {
-    backgroundColor: '#f0fdf4',
-    borderColor: '#bbf7d0',
-  },
-  complianceHeaderRow: {
+  complianceTopRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
   },
-  complianceTitle: { fontSize: 12, fontWeight: '700', color: '#334155' },
-  stepBadge: {
-    backgroundColor: '#fef3c7',
-    borderWidth: 1,
-    borderColor: '#f59e0b',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 10,
+  complianceHeading: {
+    fontSize: 12.5,
+    fontWeight: '800',
   },
-  stepBadgeReady: {
-    backgroundColor: '#dcfce7',
-    borderColor: '#86efac',
+  policyBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
   },
-  stepBadgeText: { color: '#b45309', fontSize: 9.5, fontWeight: '800' },
-  stepBadgeTextReady: { color: '#15803d' },
-  policyButtonsRow: { flexDirection: 'row', gap: 10 },
-  policyBtn: {
+  policyActionCard: {
     flex: 1,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    paddingVertical: 8,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  policyBtnActive: { borderColor: '#86efac', backgroundColor: '#ecfdf5' },
-  policyBtnText: { fontSize: 12, fontWeight: '700', color: '#2563eb' },
-  policyBtnTextActive: { color: '#15803d' },
-  checkboxRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  checkboxBox: {
-    width: 18,
-    height: 18,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: '#94a3b8',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  checkboxBoxChecked: { backgroundColor: '#c26d24', borderColor: '#c26d24' },
-  checkMark: { color: '#ffffff', fontSize: 11, fontWeight: '900' },
-  checkboxLabel: { flex: 1, fontSize: 11.5, color: '#475569', lineHeight: 16 },
-  policyNoticeRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
-  policyNotice: { fontSize: 11, color: '#b45309', fontStyle: 'italic', flex: 1 },
-
-  createAccountBtn: {
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  createAccountBtnMuted: {
-    backgroundColor: '#8f9fad',
-  },
-  createAccountBtnActive: {
-    backgroundColor: '#c26d24',
-    shadowColor: '#c26d24',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  createAccountBtnText: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
-
-  trustBanner: {
-    marginTop: 18,
+    borderWidth: 1.2,
     paddingVertical: 9,
-    paddingHorizontal: 12,
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 10,
+    borderRadius: 11,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  trustBannerText: { fontSize: 10.5, color: '#166534', fontWeight: '600', textAlign: 'center', lineHeight: 15 },
+  policyActionText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+  },
+  checkboxLabel: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+  },
 
-  // OTP Styles
-  otpSection: { alignItems: 'center', paddingVertical: 10, gap: 12 },
-  otpHeaderTitle: { fontSize: 16, fontWeight: '800', color: '#0f172a' },
-  otpSubtitle: { fontSize: 12, color: '#64748b', textAlign: 'center', lineHeight: 16 },
-  otpInput: {
-    width: 180,
+  otpContainer: {
+    alignItems: 'center',
+    paddingVertical: 8,
+    gap: 12,
+  },
+  otpTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  otpSub: {
+    fontSize: 12.5,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  otpInputBox: {
+    width: 200,
     fontSize: 24,
     letterSpacing: 8,
     textAlign: 'center',
-    paddingVertical: 10,
-    borderWidth: 1.5,
-    borderColor: '#2563eb',
-    borderRadius: 10,
-    backgroundColor: '#ffffff',
+    paddingVertical: 11,
+    borderWidth: 1.6,
+    borderRadius: 14,
+    fontWeight: '900',
+  },
+  resendBtn: {
+    paddingVertical: 4,
+  },
+  resendBtnText: {
+    fontSize: 12.5,
     fontWeight: '800',
-    color: '#0f172a',
   },
-  resendBtn: { paddingVertical: 6 },
-  resendBtnText: { color: '#2563eb', fontSize: 12, fontWeight: '700' },
 
-  // Modal Styles
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+  bottomSwitchRow: {
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    marginTop: 18,
   },
-  googleModalCard: {
-    width: '100%',
-    maxWidth: 380,
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.15,
-    shadowRadius: 14,
-    elevation: 8,
+  bottomSwitchText: {
+    fontSize: 13,
+    fontWeight: '500',
   },
-  googleModalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-    paddingBottom: 12,
+  bottomSwitchAction: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#ea580c',
   },
-  googleModalTitle: { fontSize: 16, fontWeight: '800', color: '#0f172a' },
-  googleModalSub: { fontSize: 11.5, color: '#64748b', marginTop: 2 },
-  googleAccountRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  googleAvatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  googleAvatarText: { color: '#ffffff', fontSize: 16, fontWeight: '800' },
-  googleAccName: { fontSize: 13.5, fontWeight: '700', color: '#0f172a' },
-  googleAccEmail: { fontSize: 11.5, color: '#64748b', marginTop: 1 },
-  googlePartnerBadge: {
-    backgroundColor: '#fef3c7',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 8,
-  },
-  googlePartnerBadgeText: { color: '#b45309', fontSize: 10, fontWeight: '800' },
-  googleModalDisclaimer: { fontSize: 10.5, color: '#94a3b8', lineHeight: 14, textAlign: 'center', marginTop: 6 },
-
-  // Policy Modal
-  policyModalContainer: {
-    width: '100%',
-    maxWidth: 380,
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    padding: 20,
-  },
-  policyModalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-    paddingBottom: 10,
-  },
-  policyModalTitle: { fontSize: 15, fontWeight: '800', color: '#0f172a' },
-  modalPolicyPara: { fontSize: 12, color: '#475569', lineHeight: 18, marginBottom: 10 },
-  policyModalAcceptBtn: {
-    backgroundColor: '#10b981',
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: 'center',
+  copyrightFooter: {
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
     marginTop: 10,
   },
-  policyModalAcceptText: { color: '#ffffff', fontSize: 13, fontWeight: '800' },
 
-  // Location Permission Dialog (System-style modal)
-  permissionDialogCard: {
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(10, 15, 30, 0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 18,
+  },
+  dialogCard: {
     width: '100%',
-    maxWidth: 320,
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
+    maxWidth: 340,
+    borderRadius: 22,
+    borderWidth: 1.2,
     padding: 22,
     alignItems: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.25,
     shadowRadius: 20,
-    elevation: 10,
+    elevation: 12,
   },
-  permissionIconCircle: {
+  dialogIconCircle: {
     width: 60,
     height: 60,
     borderRadius: 30,
-    backgroundColor: '#eff6ff',
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 12,
   },
-  permissionDialogTitle: {
-    fontSize: 16,
+  dialogTitle: {
+    fontSize: 16.5,
     fontWeight: '800',
-    color: '#0f172a',
     textAlign: 'center',
     marginBottom: 8,
-    lineHeight: 22,
   },
-  permissionDialogDesc: {
-    fontSize: 12,
-    color: '#64748b',
+  dialogDesc: {
+    fontSize: 12.5,
     textAlign: 'center',
-    lineHeight: 17,
-    marginBottom: 18,
+    lineHeight: 18,
+    marginBottom: 16,
   },
-  permissionButtonsColumn: {
+  dialogBtnCol: {
     width: '100%',
-    gap: 8,
+    gap: 10,
   },
-  permissionAllowBtn: {
+  dialogSecondaryBtn: {
     width: '100%',
-    backgroundColor: '#2563eb',
-    paddingVertical: 11,
-    borderRadius: 10,
+    paddingVertical: 12,
+    borderRadius: 13,
     alignItems: 'center',
   },
-  permissionAllowBtnText: {
-    color: '#ffffff',
-    fontSize: 13.5,
+  dialogSecondaryBtnText: {
+    fontSize: 13,
     fontWeight: '700',
   },
-  permissionDenyBtn: {
-    width: '100%',
-    backgroundColor: '#f1f5f9',
-    paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  permissionDenyBtnText: {
-    color: '#64748b',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-
-  // Forgot Password Modal
   forgotModalCard: {
     width: '100%',
-    maxWidth: 380,
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
+    maxWidth: 390,
+    borderRadius: 22,
+    borderWidth: 1.2,
     padding: 20,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 12,
   },
   forgotModalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-    paddingBottom: 10,
+    paddingBottom: 12,
   },
   forgotModalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  forgotModalDesc: {
-    fontSize: 12.5,
-    color: '#64748b',
-    lineHeight: 18,
-  },
-  forgotActionBtn: {
-    backgroundColor: '#c26d24',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  forgotActionBtnText: {
-    color: '#ffffff',
-    fontSize: 14,
+    fontSize: 16.5,
     fontWeight: '800',
   },
-  forgotSuccessBox: {
-    flexDirection: 'row',
+  modalCloseCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    padding: 10,
-    borderRadius: 10,
-  },
-  forgotSuccessText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#166534',
-    lineHeight: 16,
-  },
-
-  // In-line Alerts (Matching Website Login.jsx & ResetPassword.jsx)
-  alertError: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#fef2f2',
-    borderWidth: 1,
-    borderColor: '#fca5a5',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    marginTop: 8,
-    marginBottom: 4,
-  },
-  alertErrorText: {
-    flex: 1,
-    fontSize: 12.5,
-    color: '#b91c1c',
-    fontWeight: '600',
-    lineHeight: 16,
-  },
-  alertSuccess: {
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1.5,
-    borderColor: '#86efac',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    marginTop: 8,
-    marginBottom: 4,
-    gap: 8,
-  },
-  alertSuccessText: {
-    fontSize: 12.5,
-    color: '#166534',
-    fontWeight: '600',
-    lineHeight: 16,
-  },
-  alertActionBtn: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#15803d',
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-  },
-  alertActionBtnText: {
-    color: '#ffffff',
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  modalAlertSuccess: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#dcfce7',
-    borderWidth: 1,
-    borderColor: '#86efac',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    marginTop: 8,
-  },
-  modalAlertSuccessText: {
-    flex: 1,
-    fontSize: 12.5,
-    color: '#166534',
-    fontWeight: '700',
-    lineHeight: 16,
-  },
-  inputLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  headerAtBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    backgroundColor: 'rgba(37, 99, 235, 0.08)',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(37, 99, 235, 0.25)',
-  },
-  headerAtBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#1d4ed8',
-  },
-  atHelperBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginRight: 4,
-    backgroundColor: '#eff6ff',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#bfdbfe',
     justifyContent: 'center',
-    alignItems: 'center',
-  },
-  atHelperBtnText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#1d4ed8',
-  },
-  quickDomainBar: {
-    marginTop: 6,
-    marginBottom: 2,
-  },
-  quickDomainScroll: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 2,
-  },
-  quickDomainChip: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    backgroundColor: '#f1f5f9',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  quickDomainText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  quickAtChip: {
-    backgroundColor: '#dbeafe',
-    borderColor: '#93c5fd',
-  },
-  quickAtChipText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#1d4ed8',
   },
 });
-

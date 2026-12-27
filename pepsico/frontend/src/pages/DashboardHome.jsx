@@ -5,6 +5,8 @@ import { supabase } from '../lib/supabaseClient'
 import { fetchOffers, fetchUserOrders, getCachedDataSync, setCachedData } from '../api/client'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import { useBranding } from '../context/BrandingContext'
+import FestiveOfferCardBackdrop from '../components/FestiveOfferCardBackdrop'
+import { getDealCardFestivalTheme, toKolkataDateStr } from '../lib/festivalEngine'
 
 // Helper to convert number to words in Indian Numbering System
 function convertNumberToWords(num) {
@@ -138,6 +140,28 @@ export default function DashboardHome() {
   const navigate = useNavigate()
   const isCompact = useMediaQuery('(max-width: 1024px)')
   const now = new Date()
+  const [dealDateKey, setDealDateKey] = useState(() => toKolkataDateStr(new Date()))
+
+  useEffect(() => {
+    const syncDate = () => {
+      const next = toKolkataDateStr(new Date())
+      setDealDateKey((prev) => (prev === next ? prev : next))
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncDate()
+    }
+    const timer = setInterval(syncDate, 60000)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
+
+  const dealFestivalTheme = useMemo(
+    () => getDealCardFestivalTheme(new Date(), 4),
+    [dealDateKey]
+  )
 
   // Fetch user data and orders
   useEffect(() => {
@@ -525,15 +549,19 @@ export default function DashboardHome() {
                   <div key={`${offer.id}-${index}`} style={{
                     padding: '24px',
                     borderRadius: '24px',
-                    background: '#ffffff',
-                    border: '1px solid #eedecc',
-                    boxShadow: '0 8px 20px rgba(220, 190, 150, 0.08)',
+                    background: dealFestivalTheme ? dealFestivalTheme.bgGradient : '#ffffff',
+                    border: dealFestivalTheme ? `1.5px solid ${dealFestivalTheme.borderColor}` : '1px solid #eedecc',
+                    boxShadow: dealFestivalTheme
+                      ? '0 14px 32px rgba(15, 23, 42, 0.22)'
+                      : '0 8px 20px rgba(220, 190, 150, 0.08)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 16,
                     position: 'relative',
-                    overflow: 'hidden'
+                    overflow: 'hidden',
+                    transition: 'background 1.1s ease, border-color 1.1s ease, box-shadow 1.1s ease'
                   }}>
+                    <FestiveOfferCardBackdrop theme={dealFestivalTheme} />
                     {/* Decorative accent light */}
                     <div style={{
                       position: 'absolute',
@@ -542,26 +570,62 @@ export default function DashboardHome() {
                       width: '60px',
                       height: '60px',
                       borderRadius: '50%',
-                      background: 'radial-gradient(circle, #f29a2c 10%, transparent 70%)',
-                      opacity: 0.15
+                      background: dealFestivalTheme
+                        ? `radial-gradient(circle, ${dealFestivalTheme.borderColor} 10%, transparent 70%)`
+                        : 'radial-gradient(circle, #f29a2c 10%, transparent 70%)',
+                      opacity: dealFestivalTheme ? 0.35 : 0.15,
+                      pointerEvents: 'none',
+                      zIndex: 1
                     }} />
+
+                    {dealFestivalTheme && (
+                      <div style={{
+                        position: 'relative',
+                        zIndex: 2,
+                        display: 'inline-flex',
+                        alignSelf: 'flex-start',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '4px 10px',
+                        borderRadius: '99px',
+                        background: dealFestivalTheme.isDarkSurface ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.72)',
+                        border: `1px solid ${dealFestivalTheme.specBorder}`,
+                        color: dealFestivalTheme.specLabelColor,
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        letterSpacing: '0.5px',
+                        backdropFilter: 'blur(6px)'
+                      }}>
+                        <span>{dealFestivalTheme.badgeLabel}</span>
+                      </div>
+                    )}
                     
                     {/* Title and Top Right Badge */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                      <h4 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#1e293b', flex: 1, minWidth: 0, wordBreak: 'break-word' }}>
+                    <div style={{ position: 'relative', zIndex: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <h4 style={{
+                        margin: 0,
+                        fontSize: '18px',
+                        fontWeight: 700,
+                        color: dealFestivalTheme ? dealFestivalTheme.titleColor : '#1e293b',
+                        flex: 1,
+                        minWidth: 0,
+                        wordBreak: 'break-word',
+                        transition: 'color 0.6s ease'
+                      }}>
                         {displayTitle}
                       </h4>
                       {discountLabel && (
                         <span style={{
                           padding: '6px 14px',
                           borderRadius: '99px',
-                          background: '#f29a2c',
-                          color: '#ffffff',
+                          background: dealFestivalTheme ? dealFestivalTheme.badgeBg : '#f29a2c',
+                          color: dealFestivalTheme ? dealFestivalTheme.badgeText : '#ffffff',
                           fontSize: '12px',
                           fontWeight: 800,
-                          boxShadow: '0 4px 10px rgba(242, 154, 44, 0.25)',
+                          boxShadow: '0 4px 10px rgba(15, 23, 42, 0.2)',
                           whiteSpace: 'nowrap',
-                          flexShrink: 0
+                          flexShrink: 0,
+                          transition: 'background 0.8s ease, color 0.6s ease'
                         }}>
                           {discountLabel.toUpperCase()}
                         </span>
@@ -570,28 +634,35 @@ export default function DashboardHome() {
                     
                     {/* Message / Description */}
                     <div style={{
+                      position: 'relative',
+                      zIndex: 2,
                       fontSize: '14px',
-                      color: '#475569',
+                      color: dealFestivalTheme ? dealFestivalTheme.subtitleColor : '#475569',
                       lineHeight: '1.6',
-                      fontWeight: 500
+                      fontWeight: 500,
+                      transition: 'color 0.6s ease'
                     }}>
                       {offer.message}
                     </div>
 
                     {/* Specs Box */}
                     <div style={{
-                      background: '#fffdf9',
-                      border: '1px solid #fbeed7',
+                      position: 'relative',
+                      zIndex: 2,
+                      background: dealFestivalTheme ? dealFestivalTheme.specBg : '#fffdf9',
+                      border: `1px solid ${dealFestivalTheme ? dealFestivalTheme.specBorder : '#fbeed7'}`,
                       borderRadius: '20px',
                       padding: '16px',
                       display: 'grid',
                       gridTemplateColumns: '1fr 1fr',
-                      gap: '16px'
+                      gap: '16px',
+                      backdropFilter: dealFestivalTheme ? 'blur(8px)' : 'none',
+                      transition: 'background 0.8s ease, border-color 0.8s ease'
                     }}>
                       {/* Discount Type */}
                       <div>
-                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Discount Type</div>
-                        <div style={{ fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specLabelColor : '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Discount Type</div>
+                        <div style={{ fontSize: '14px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specValueColor : '#1e293b' }}>
                           {offer.discountType === 'percent' ? 'Percentage' : 'Flat'}
                         </div>
                       </div>
@@ -599,8 +670,8 @@ export default function DashboardHome() {
                       {/* Value - only shown if NOT percent */}
                       {offer.discountType !== 'percent' ? (
                         <div>
-                          <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Value</div>
-                          <div style={{ fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
+                          <div style={{ fontSize: '10px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specLabelColor : '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Value</div>
+                          <div style={{ fontSize: '14px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specValueColor : '#1e293b' }}>
                             INR {discountValue.toLocaleString('en-IN')}
                           </div>
                         </div>
@@ -610,24 +681,35 @@ export default function DashboardHome() {
                       
                       {/* Min Spend */}
                       <div>
-                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Min. Spend</div>
-                        <div style={{ fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specLabelColor : '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Min. Spend</div>
+                        <div style={{ fontSize: '14px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specValueColor : '#1e293b' }}>
                           INR {Number(offer.minimumAmount || 0).toLocaleString('en-IN')}
                         </div>
                       </div>
                       
                       {/* Validity */}
                       <div>
-                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Validity</div>
-                        <div style={{ fontSize: '14px', fontWeight: 700, color: '#b25e00', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specLabelColor : '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Validity</div>
+                        <div style={{ fontSize: '14px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specLabelColor : '#b25e00', display: 'flex', alignItems: 'center', gap: '4px' }}>
                           ⌛ {getOfferValidity(offer.endAt)}
                         </div>
                       </div>
 
                       {/* Usage Limit */}
-                      <div style={{ gridColumn: 'span 2', borderTop: '1px dashed #fbeed7', paddingTop: '10px', marginTop: '4px' }}>
-                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Offer Usage Limit</div>
-                        <div style={{ fontSize: '13px', fontWeight: 700, color: offer.usageType === 'multiple' ? '#0369a1' : '#475569', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ gridColumn: 'span 2', borderTop: `1px dashed ${dealFestivalTheme ? dealFestivalTheme.specBorder : '#fbeed7'}`, paddingTop: '10px', marginTop: '4px' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: dealFestivalTheme ? dealFestivalTheme.specLabelColor : '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '4px' }}>Offer Usage Limit</div>
+                        <div style={{
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          color: dealFestivalTheme
+                            ? dealFestivalTheme.specValueColor
+                            : offer.usageType === 'multiple'
+                              ? '#0369a1'
+                              : '#475569',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}>
                           {offer.usageType === 'multiple' ? '🔄 Reusable (Multiple Use)' : '🔒 One-Time Use Only'}
                         </div>
                       </div>
@@ -636,19 +718,23 @@ export default function DashboardHome() {
                     {/* Applied to badge */}
                     {offer.productName && (
                       <div style={{
+                        position: 'relative',
+                        zIndex: 2,
                         display: 'flex',
                         alignItems: 'center',
                         gap: '8px',
                         padding: '10px 14px',
                         borderRadius: '12px',
-                        background: '#eef2ff',
-                        color: '#3730a3',
+                        background: dealFestivalTheme
+                          ? (dealFestivalTheme.isDarkSurface ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.8)')
+                          : '#eef2ff',
+                        color: dealFestivalTheme ? dealFestivalTheme.titleColor : '#3730a3',
                         fontSize: '13px',
                         fontWeight: 700
                       }}>
                         <span>🏷️</span>
                         <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          Applied to: <strong style={{ color: '#1e1b4b' }}>{offer.productName}</strong>
+                          Applied to: <strong style={{ color: dealFestivalTheme ? dealFestivalTheme.specLabelColor : '#1e1b4b' }}>{offer.productName}</strong>
                         </span>
                       </div>
                     )}
@@ -657,11 +743,13 @@ export default function DashboardHome() {
                     <button
                       onClick={() => navigate('/dashboard/products')}
                       style={{
+                        position: 'relative',
+                        zIndex: 2,
                         width: '100%',
                         padding: '12px 16px',
                         borderRadius: '16px',
-                        background: '#2563eb',
-                        color: '#ffffff',
+                        background: dealFestivalTheme ? dealFestivalTheme.badgeBg : '#2563eb',
+                        color: dealFestivalTheme ? dealFestivalTheme.badgeText : '#ffffff',
                         border: 'none',
                         fontSize: '14px',
                         fontWeight: 700,
@@ -670,18 +758,20 @@ export default function DashboardHome() {
                         alignItems: 'center',
                         justifyContent: 'center',
                         gap: '8px',
-                        boxShadow: '0 4px 12px rgba(37, 99, 235, 0.2)',
+                        boxShadow: '0 4px 12px rgba(15, 23, 42, 0.2)',
                         transition: 'all 0.2s ease',
                         marginTop: 'auto'
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.background = '#1d4ed8'
-                        e.currentTarget.style.boxShadow = '0 6px 16px rgba(37, 99, 235, 0.3)'
+                        if (!dealFestivalTheme) {
+                          e.currentTarget.style.background = '#1d4ed8'
+                        }
+                        e.currentTarget.style.boxShadow = '0 6px 16px rgba(15, 23, 42, 0.3)'
                         e.currentTarget.style.transform = 'translateY(-1px)'
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.background = '#2563eb'
-                        e.currentTarget.style.boxShadow = '0 4px 12px rgba(37, 99, 235, 0.2)'
+                        e.currentTarget.style.background = dealFestivalTheme ? dealFestivalTheme.badgeBg : '#2563eb'
+                        e.currentTarget.style.boxShadow = '0 4px 12px rgba(15, 23, 42, 0.2)'
                         e.currentTarget.style.transform = 'none'
                       }}
                     >

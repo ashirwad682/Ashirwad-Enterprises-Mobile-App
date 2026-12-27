@@ -15,6 +15,8 @@ import {
   TextInput,
   Animated,
   BackHandler,
+  Dimensions,
+  useWindowDimensions,
 } from 'react-native';
 import '../polyfills';
 import * as FileSystem from 'expo-file-system';
@@ -32,12 +34,16 @@ import {
   deriveBrand,
 } from '@ashirwad/utils';
 import { settingsApi, walletApi, ordersApi, offersApi, notificationsApi, dashboardApi, persistentCache, premiumApi, productsApi } from '@ashirwad/api';
-import { DistributorBranding, Order, AdminOffer, WalletData, Product } from '@ashirwad/types';
+import { DistributorBranding, Order, AdminOffer, WalletData, Product, ProductSlab, OrderItem } from '@ashirwad/types';
 import { OutlineBellIcon } from '../components/OutlineBellIcon';
+import { AshirwadProductCard } from '../components/AshirwadProductCard';
+import { AshirwadSlabOffersModal } from '../components/AshirwadSlabOffersModal';
+import { ProductGroup, groupProductsByName } from '../utils/productCardUtils';
 
 const ToastAndroid = (require('react-native') as any).ToastAndroid;
 import { pushNotificationService } from '../services/PushNotificationService';
 import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
+import { HomeScreenNewUI } from '../components/HomeScreenNewUI';
 import { AshirwadLiquidBackground } from '@ashirwad/ui';
 
 function getOfferValidity(endAtStr?: string): string {
@@ -290,15 +296,23 @@ export interface HomeProductCardItem {
 export interface HomeScreenProps {
   navigation: any;
   onOpenSidebar?: () => void;
-  onAddToCart?: (product: Product, quantity: number) => void;
+  cartItems?: OrderItem[];
+  onAddToCart?: (product: Product, quantity: number, slab?: ProductSlab | null) => void;
+  onUpdateQuantity?: (productId: string, delta: number) => void;
+  onRemoveItem?: (productId: string) => void;
+  onSetSlabQuantity?: (product: Product, targetQty: number, slab?: ProductSlab | null) => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   navigation,
   onOpenSidebar,
+  cartItems = [],
   onAddToCart,
+  onUpdateQuantity,
+  onRemoveItem,
+  onSetSlabQuantity,
 }) => {
-  const { theme, isDark } = useTheme();
+  const { theme, isDark, compactMode, highContrast } = useTheme();
   const { user, refreshUser } = useAuth();
 
   // Instant 0ms cached summary & wallet initialization
@@ -333,7 +347,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const cached = persistentCache.getSync<Product[]>('products:all');
     return Array.isArray(cached) ? cached : [];
   });
-  const [productFilterTab, setProductFilterTab] = useState<'all' | 'reorder' | 'bestsellers'>('all');
+  const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
+  const [packModalProduct, setPackModalProduct] = useState<Product | null>(null);
 
   const [showMonthPickerModal, setShowMonthPickerModal] = useState<boolean>(false);
   const [showStatementModal, setShowStatementModal] = useState<boolean>(false);
@@ -429,7 +444,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           ? summary.activeOffers
           : await offersApi.getAll(user.id, forceRefresh).catch(() => []);
         const eligibleOffers = activeOffers.filter((off: any) => isOfferEligibleForUser(off, effectiveUser));
-        setOffers(eligibleOffers.length > 0 ? eligibleOffers : activeOffers);
+        setOffers(eligibleOffers);
         setUnreadNotificationsCount(summary.unreadNotificationsCount ?? 0);
       } else {
         // Fallback only if backend summary is completely unreachable
@@ -440,13 +455,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         setAllOrders(fullOrders);
         setRecentOrders(fullOrders.slice(0, 5));
         const directEligible = directOffers.filter((off: any) => isOfferEligibleForUser(off, effectiveUser));
-        setOffers(directEligible.length > 0 ? directEligible : directOffers);
+        setOffers(directEligible);
       }
 
-      // Fetch catalog products in parallel for up-to-date bestsellers
-      productsApi
-        .getAll(forceRefresh)
-        .then((prods) => {
+      // Fetch catalog products & live slabs in parallel for up-to-date bestsellers & reorder pricing
+      Promise.all([
+        productsApi.getAll(forceRefresh),
+        productsApi.fetchAllSlabs(forceRefresh).catch(() => []),
+      ])
+        .then(([prods]) => {
           if (Array.isArray(prods) && prods.length > 0) {
             setCatalogProducts(prods);
           }
@@ -462,6 +479,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   useEffect(() => {
     loadData();
+    // Always fetch fresh products + active slabs in background so new slab offers show immediately
+    productsApi
+      .getAll(true)
+      .then((prods) => {
+        if (Array.isArray(prods) && prods.length > 0) {
+          setCatalogProducts(prods);
+        }
+      })
+      .catch(() => {});
   }, [user?.id]);
 
   useEffect(() => {
@@ -538,137 +564,103 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return '%';
   }, [currentOffer]);
 
-  // Derived Last Ordered products extracted from allOrders
-  const lastOrderedProducts = useMemo<HomeProductCardItem[]>(() => {
-    const items: HomeProductCardItem[] = [];
-    const seen = new Set<string>();
+  // Build live ProductGroup lookup by ID and normalized name so Reorder & Best Sellers match Product Page identically
+  const allCatalogGroups = useMemo<ProductGroup[]>(() => {
+    return groupProductsByName(catalogProducts, selectedVariants);
+  }, [catalogProducts, selectedVariants]);
+
+  // Derived Last Ordered products extracted from allOrders & enriched with live catalog stock/slabs/variants
+  const { reorderGroups, reorderCountMap } = useMemo(() => {
+    const countMap = new Map<string, number>();
+    const orderedIds: string[] = [];
+    const orderedNames: string[] = [];
+    const syntheticProducts: Product[] = [];
 
     if (Array.isArray(allOrders) && allOrders.length > 0) {
       for (const ord of allOrders) {
-        if (Array.isArray(ord.items)) {
-          for (const it of ord.items) {
-            const id = String(it.product_id || it.id || it.product_name);
-            if (!seen.has(id)) {
-              seen.add(id);
-              const brand = deriveBrand(it.product_name);
-              const logo = getProductBrandLogo(it.product_name || brand);
-              const fallbackImg = getProductFallbackImage(it.product_name || brand);
+        if (!Array.isArray(ord.items)) continue;
+        for (const it of ord.items) {
+          const nameKey = String(it.product_name || '').trim().toLowerCase();
+          if (!nameKey) continue;
+          countMap.set(nameKey, (countMap.get(nameKey) || 0) + 1);
+
+          const prodId = String(it.product_id || it.id || '');
+          if (!orderedNames.includes(nameKey)) {
+            orderedNames.push(nameKey);
+            if (prodId) orderedIds.push(prodId);
+
+            // Check if already in live catalogProducts
+            const liveMatch = catalogProducts.find(
+              (p) => String(p.id) === prodId || p.name.trim().toLowerCase() === nameKey
+            );
+            if (!liveMatch) {
               const price = Number(it.unit_price || it.base_price || 0) || 850;
               const mrp = Number(it.mrp || 0) || Math.round(price * 1.15);
-
-              items.push({
-                id,
+              syntheticProducts.push({
+                id: prodId || `reorder_${nameKey}`,
                 name: it.product_name,
-                pack: (it as any).unit || 'Wholesale Carton',
-                category: it.category || 'Beverages',
                 price,
                 mrp,
-                brand,
-                badge: 'Last Ordered',
-                isLastOrdered: true,
-                image_url: it.image_url || fallbackImg,
-                logo,
                 stock: 100,
+                category: it.category || 'Beverages',
+                is_active: true,
+                image_url: it.image_url || getProductFallbackImage(it.product_name),
+                unit: (it as any).unit || 'Wholesale Carton',
+                slabs: Array.isArray(it.slabs) ? it.slabs : [],
               });
             }
           }
         }
       }
     }
-    return items;
-  }, [allOrders]);
 
-  // Derived Best Seller products strictly from live database catalogProducts
-  const bestSellerProducts = useMemo<HomeProductCardItem[]>(() => {
-    const items: HomeProductCardItem[] = [];
-    const seen = new Set<string>();
+    const groups: ProductGroup[] = [];
+    const seenNames = new Set<string>();
 
-    if (catalogProducts.length > 0) {
-      // Prioritize best sellers or in-stock catalog products directly from database
-      const topProds = [...catalogProducts].sort((a, b) => {
-        if (a.is_best_seller && !b.is_best_seller) return -1;
-        if (!a.is_best_seller && b.is_best_seller) return 1;
-        return (b.stock || 0) - (a.stock || 0);
-      });
-      for (const p of topProds) {
-        const id = String(p.id);
-        if (!seen.has(id)) {
-          seen.add(id);
-          const brand = deriveBrand(p.name);
-          const logo = getProductBrandLogo(p.name || brand);
-          const fallbackImg = getProductFallbackImage(p.name || brand);
-          const price = Number(p.price || 0);
-          const mrp = Number(p.mrp || 0) || Math.round(price * 1.15);
-
-          items.push({
-            id,
-            name: p.name,
-            pack: p.unit || 'Wholesale Carton',
-            category: p.category || 'Beverages',
-            price,
-            mrp,
-            brand,
-            badge: p.is_best_seller ? 'Best Seller' : 'In Stock',
-            isLastOrdered: false,
-            image_url: p.image_url || fallbackImg,
-            logo,
-            stock: p.stock,
-          });
-        }
-        if (items.length >= 6) break;
+    for (const nameKey of orderedNames) {
+      if (seenNames.has(nameKey)) continue;
+      const liveGroup = allCatalogGroups.find((g) => g.name.trim().toLowerCase() === nameKey);
+      if (liveGroup) {
+        seenNames.add(nameKey);
+        groups.push(liveGroup);
+        continue;
+      }
+      const synth = syntheticProducts.find((p) => p.name.trim().toLowerCase() === nameKey);
+      if (synth) {
+        seenNames.add(nameKey);
+        groups.push({
+          name: synth.name,
+          category: synth.category,
+          brand: deriveBrand(synth.name),
+          activeVariant: synth,
+          variants: [synth],
+        });
       }
     }
 
-    return items;
-  }, [catalogProducts]);
+    return {
+      reorderGroups: groups.slice(0, 6),
+      reorderCountMap: countMap,
+    };
+  }, [allOrders, catalogProducts, allCatalogGroups]);
 
-  // Effective home displayed products based on selected tab
-  const homeDisplayProducts = useMemo<HomeProductCardItem[]>(() => {
-    if (productFilterTab === 'reorder') {
-      return lastOrderedProducts.length > 0 ? lastOrderedProducts.slice(0, 6) : bestSellerProducts.slice(0, 6);
-    }
-    if (productFilterTab === 'bestsellers') {
-      return bestSellerProducts.slice(0, 6);
-    }
-    // 'all': Show last ordered first, followed by best sellers
-    const combined: HomeProductCardItem[] = [...lastOrderedProducts];
-    const seen = new Set(combined.map((c) => c.id));
-    for (const bs of bestSellerProducts) {
-      if (!seen.has(bs.id)) {
-        seen.add(bs.id);
-        combined.push(bs);
-      }
-      if (combined.length >= 6) break;
-    }
-    return combined.slice(0, 6);
-  }, [productFilterTab, lastOrderedProducts, bestSellerProducts]);
+  // Derived Best Seller ProductGroups strictly from live database catalogProducts
+  const bestSellerGroups = useMemo<ProductGroup[]>(() => {
+    if (allCatalogGroups.length === 0) return [];
+    const sorted = [...allCatalogGroups].sort((a, b) => {
+      const aBest = a.variants.some((v) => v.is_best_seller);
+      const bBest = b.variants.some((v) => v.is_best_seller);
+      if (aBest && !bBest) return -1;
+      if (!aBest && bBest) return 1;
+      return (b.activeVariant.stock || 0) - (a.activeVariant.stock || 0);
+    });
+    return sorted.slice(0, 6);
+  }, [allCatalogGroups]);
 
-  const handleQuickAdd = useCallback(
-    (prod: HomeProductCardItem) => {
-      if (onAddToCart) {
-        const cartProduct: Product = {
-          id: prod.id,
-          name: prod.name,
-          price: prod.price,
-          mrp: prod.mrp || Math.round(prod.price * 1.15),
-          stock: prod.stock || 100,
-          category: prod.category,
-          is_active: true,
-          image_url: prod.image_url,
-          unit: prod.pack,
-        };
-        onAddToCart(cartProduct, 1);
-        if (Platform.OS === 'android' && ToastAndroid) {
-          ToastAndroid.show(`Added 1 carton of ${prod.name} to cart`, ToastAndroid.SHORT);
-        } else {
-          Alert.alert('Cart Updated', `1 carton of ${prod.name} has been added to your wholesale cart.`);
-        }
-      } else {
-        navigation.navigate('Products', { search: prod.name, brand: prod.brand });
-      }
-    },
-    [onAddToCart, navigation]
-  );
+  const { width: windowWidth } = useWindowDimensions();
+  const homeCardWidth = useMemo(() => {
+    return Math.floor((windowWidth - 24 - 10) / 2);
+  }, [windowWidth]);
 
   // Dynamic Festival Engine Context (multi-year lunisolar & regional celebrations)
   const festivalContext = useMemo(() => getFestivalContext(), []);
@@ -1135,871 +1127,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {/* ✦ Truly Blurred Ambient Liquid Glass Background Blooms */}
       <BlurredAmbientBackground />
 
-      <ScrollView
-        style={styles.container}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        nestedScrollEnabled={true}
-        scrollEventThrottle={16}
-        decelerationRate="normal"
-        keyboardShouldPersistTaps="handled"
-        overScrollMode="always"
-      >
-        {/* =================================================================
-            1. EXECUTIVE DISTRIBUTOR CONSOLE (Frosted Liquid Glass Card)
-           ================================================================= */}
-        <View
-          style={[
-            styles.card1Container,
-            {
-              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.82)',
-              borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.95)',
-            },
-          ]}
-        >
-          {/* Top Specular Glare Highlight */}
-          <View
-            style={[
-              styles.topSpecularStreak,
-              {
-                backgroundColor: isDark
-                  ? 'rgba(255, 255, 255, 0.20)'
-                  : 'rgba(255, 255, 255, 0.95)',
-              },
-            ]}
-          />
-
-          {/* Inset Sub-surface Frosted Light Rim */}
-          <View
-            style={[
-              styles.innerGlassBevel,
-              {
-                borderColor: isDark
-                  ? 'rgba(255, 255, 255, 0.08)'
-                  : 'rgba(255, 255, 255, 0.70)',
-              },
-            ]}
-          />
-
-          {/* Top Retailer Profile Row */}
-          <View style={styles.userRow}>
-            {/* Frosted Glass Avatar Squircle with Holographic Rim */}
-            <View style={styles.avatarSquircle}>
-              {user?.profile_photo_url ? (
-                <Image source={{ uri: user.profile_photo_url }} style={styles.avatarPhoto} />
-              ) : (
-                <Text style={styles.avatarLetter}>
-                  {(cleanName || 'A').charAt(0).toUpperCase()}
-                </Text>
-              )}
-              {canOrder && (
-                <View style={styles.avatarCheckBadge}>
-                  <Text style={styles.avatarCheckText}>✓</Text>
-                </View>
-              )}
-            </View>
-
-            {/* Retailer Meta */}
-            <View style={styles.userMeta}>
-              <View style={styles.userNameRow}>
-                <Text style={[styles.userName, { color: isDark ? '#f8fafc' : '#0f172a' }]} numberOfLines={1}>
-                  {cleanName || 'Ashirwad Test Retailer'}
-                </Text>
-                {isPremium ? (
-                  <View style={styles.vipGoldChip}>
-                    <Text style={styles.vipGoldChipCrown}>👑</Text>
-                    <Text style={styles.vipGoldChipText}>VIP GOLD</Text>
-                  </View>
-                ) : (
-                  <View style={styles.verifiedAccountPill}>
-                    <Text style={styles.verifiedAccountText}>● Verified Partner</Text>
-                  </View>
-                )}
-              </View>
-
-              <Text style={[styles.userEmail, { color: isDark ? '#94a3b8' : '#64748b' }]} numberOfLines={1}>
-                {user?.email || 'user.test@ashirwad.local'}
-              </Text>
-
-              <View style={styles.userBadgeRow}>
-                <View style={[styles.networkTierPill, { backgroundColor: isDark ? 'rgba(30, 41, 59, 0.60)' : 'rgba(241, 245, 249, 0.85)' }]}>
-                  <Text style={[styles.networkTierText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
-                    🏢 Authorized FMCG Distributor
-                  </Text>
-                </View>
-                <Text style={styles.partnerSinceText} numberOfLines={1}>
-                  Since {user?.created_at ? new Date(user.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'Jan 2026'}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Integrated Commercial Wallet Glass Pod */}
-          <View
-            style={[
-              styles.walletGlassPod,
-              {
-                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.70)',
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(226, 218, 204, 0.70)',
-              },
-            ]}
-          >
-            {/* Wallet Header Row */}
-            <View style={styles.payCreditHeaderRow}>
-              <View style={styles.payCreditLabelRow}>
-                <Text style={{ fontSize: 13 }}>💳</Text>
-                <Text
-                  style={[styles.payCreditLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                >
-                  WALLET & CREDIT
-                </Text>
-              </View>
-              <View style={styles.settlementPill}>
-                <Text style={styles.settlementPillText} numberOfLines={1}>● Instant Settlement</Text>
-              </View>
-            </View>
-
-            {/* Balance & Actions Row */}
-            <View style={styles.balanceRow}>
-              <TouchableOpacity
-                style={styles.balanceLeft}
-                activeOpacity={0.85}
-                onPress={() => navigation.navigate('Wallet')}
-              >
-                <Text style={[styles.balanceText, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                  {isBalanceHidden
-                    ? '₹••••••'
-                    : `₹${Number(walletBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                </Text>
-                <TouchableOpacity
-                  style={[
-                    styles.eyeBtn,
-                    { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)' },
-                  ]}
-                  onPress={() => setIsBalanceHidden(!isBalanceHidden)}
-                  activeOpacity={0.7}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <Text style={styles.eyeIcon}>{isBalanceHidden ? '🙈' : '👁'}</Text>
-                </TouchableOpacity>
-              </TouchableOpacity>
-
-              {/* Action Button */}
-              <View style={styles.walletBtnGroup}>
-                <TouchableOpacity
-                  style={styles.walletPrimaryBtn}
-                  activeOpacity={0.8}
-                  onPress={() => navigation.navigate('Wallet')}
-                >
-                  <Text style={styles.walletPrimaryBtnText}>Wallet →</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* Express Freight Active Banner - Shown strictly for active Premium / VIP account holders */}
-            {Boolean(isPremium) && (
-              <TouchableOpacity
-                style={[
-                  styles.expressFreightBanner,
-                  {
-                    backgroundColor: isDark ? 'rgba(245, 158, 11, 0.15)' : 'rgba(254, 243, 199, 0.75)',
-                    borderColor: isDark ? 'rgba(245, 158, 11, 0.35)' : '#fde68a',
-                  },
-                ]}
-                activeOpacity={0.8}
-                onPress={() => navigation.navigate('PremiumDashboard')}
-              >
-                <View style={styles.expressFreightLeft}>
-                  <Text style={{ fontSize: 14 }}>🚚</Text>
-                  <Text
-                    style={[styles.expressFreightText, { color: isDark ? '#fbbf24' : '#92400e' }]}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                  >
-                    <Text style={{ fontWeight: '800' }}>{remainingFreight} Free Express</Text> Active
-                  </Text>
-                </View>
-                <View style={[styles.vipPortalPill, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.25)' : '#fef3c7' }]}>
-                  <Text style={styles.expressFreightViewText}>VIP PORTAL →</Text>
-                </View>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-
-        {/* =================================================================
-            2. ADMIN OFFERS (Card 2 - Frosted Liquid Glass)
-           ================================================================= */}
-        <View
-          style={[
-            styles.card2Container,
-            {
-              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.82)',
-              borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.95)',
-            },
-          ]}
-        >
-          {/* Top Specular Glare Highlight */}
-          <View
-            style={[
-              styles.topSpecularStreak,
-              {
-                backgroundColor: isDark
-                  ? 'rgba(255, 255, 255, 0.20)'
-                  : 'rgba(255, 255, 255, 0.95)',
-              },
-            ]}
-          />
-
-          {/* Inset Sub-surface Frosted Light Rim */}
-          <View
-            style={[
-              styles.innerGlassBevel,
-              {
-                borderColor: isDark
-                  ? 'rgba(255, 255, 255, 0.08)'
-                  : 'rgba(255, 255, 255, 0.70)',
-              },
-            ]}
-          />
-
-          <View style={styles.slabsSectionHeader}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={[styles.slabsTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                Admin Offers
-              </Text>
-              <Text style={[styles.slabsSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                Curated centrally — refreshed by the admin team
-              </Text>
-            </View>
-            {eligibleOffersList.length > 0 && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                {eligibleOffersList.length > 1 && (
-                  <View style={[styles.slabPagerRow, { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#fef3c7' }]}>
-                    <TouchableOpacity
-                      onPress={() =>
-                        setActiveOfferIndex((prev) =>
-                          prev > 0 ? prev - 1 : eligibleOffersList.length - 1
-                        )
-                      }
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={[styles.slabArrowBtn, { color: isDark ? '#cbd5e1' : '#b45309' }]}>‹</Text>
-                    </TouchableOpacity>
-                    <Text style={[styles.slabPagerText, { color: isDark ? '#cbd5e1' : '#92400e' }]}>
-                      {((activeOfferIndex % eligibleOffersList.length) + eligibleOffersList.length) % eligibleOffersList.length + 1}/{eligibleOffersList.length}
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() =>
-                        setActiveOfferIndex((prev) => (prev + 1) % eligibleOffersList.length)
-                      }
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={[styles.slabArrowBtn, { color: isDark ? '#cbd5e1' : '#b45309' }]}>›</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-                <View style={styles.wholesaleSlabsPill}>
-                  <Text style={styles.wholesaleSlabsText}>Wholesale Slabs</Text>
-                </View>
-              </View>
-            )}
-          </View>
-
-          {eligibleOffersList.length === 0 ? (
-            /* Festive Empty State Card matching media_1795446906443_6acf8e08.jpg */
-            <View
-              style={[
-                styles.festiveEmptyCard,
-                {
-                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.55)' : '#ffffff',
-                  borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#fed7aa',
-                },
-              ]}
-            >
-              <View style={styles.festiveIconsRow}>
-                <Text style={styles.festiveEmptyEmojiText}>🪔  🎁</Text>
-              </View>
-              <Text style={[styles.festiveEmptyTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                No active festive offers right now
-              </Text>
-              <Text style={[styles.festiveEmptyDesc, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                We're currently curating some exciting deals from Ashirwad Enterprises. Check back soon for exclusive distributor discounts!
-              </Text>
-            </View>
-          ) : (
-            /* Active Admin Offer Card (Direct match with website Admin Offers in DashboardHome.jsx) */
-            <View
-              style={[
-                styles.offerCard,
-                {
-                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.70)' : '#ffffff',
-                  borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#eedecc',
-                },
-              ]}
-            >
-              {/* Decorative radial accent aura in top-right */}
-              <View style={styles.offerCardAccentAura} pointerEvents="none" />
-
-              {/* Title & Top-Right Discount Pill Badge */}
-              <View style={styles.offerTopRow}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                    <Text style={[styles.offerTitle, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
-                      {currentOffer?.title || currentOffer?.product_name || 'Exclusive Wholesale Deal'}
-                    </Text>
-                    {currentOffer?.is_premium_only && (
-                      <View style={styles.vipOfferTag}>
-                        <Text style={styles.vipOfferTagText}>👑 VIP ONLY</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-
-                {Boolean(discountBadgeFullLabel) && (
-                  <View style={styles.offerDiscountBadge}>
-                    <Text style={styles.offerDiscountText}>{discountBadgeFullLabel}</Text>
-                  </View>
-                )}
-              </View>
-
-              {/* Offer Message / Description */}
-              <Text style={[styles.offerMessage, { color: isDark ? '#cbd5e1' : '#475569' }]}>
-                {currentOffer?.message || 'Unlocked flat rebate on wholesale carton dispatches exceeding minimum spend threshold.'}
-              </Text>
-
-              {/* Specs Box (Matches website specs grid with discount type, min spend, validity, usage limit) */}
-              <View
-                style={[
-                  styles.offerSpecsBox,
-                  {
-                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.60)' : '#fffdf9',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#fbeed7',
-                  },
-                ]}
-              >
-                <View style={styles.offerSpecsGrid}>
-                  {/* Discount Type */}
-                  <View style={styles.offerSpecCol}>
-                    <Text style={styles.offerSpecLabel}>DISCOUNT TYPE</Text>
-                    <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
-                      {currentOffer?.discount_type === 'percent' ? 'Percentage' : 'Flat'}
-                    </Text>
-                  </View>
-
-                  {/* Value (if flat) or Min Spend */}
-                  {currentOffer?.discount_type !== 'percent' ? (
-                    <View style={styles.offerSpecCol}>
-                      <Text style={styles.offerSpecLabel}>VALUE</Text>
-                      <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
-                        ₹{Number(currentOffer?.discount_value || 0).toLocaleString('en-IN')}
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.offerSpecCol}>
-                      <Text style={styles.offerSpecLabel}>MIN. SPEND</Text>
-                      <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
-                        ₹{Number(currentOffer?.minimum_amount || 0).toLocaleString('en-IN')}
-                      </Text>
-                    </View>
-                  )}
-
-                  {/* Min Spend (when flat, so both appear) */}
-                  {currentOffer?.discount_type !== 'percent' ? (
-                    <View style={styles.offerSpecCol}>
-                      <Text style={styles.offerSpecLabel}>MIN. SPEND</Text>
-                      <Text style={[styles.offerSpecVal, { color: isDark ? '#f8fafc' : '#1e293b' }]}>
-                        ₹{Number(currentOffer?.minimum_amount || 0).toLocaleString('en-IN')}
-                      </Text>
-                    </View>
-                  ) : null}
-
-                  {/* Validity */}
-                  <View style={styles.offerSpecCol}>
-                    <Text style={styles.offerSpecLabel}>VALIDITY</Text>
-                    <Text style={[styles.offerSpecVal, { color: '#b25e00' }]}>
-                      ⌛ {getOfferValidity(currentOffer?.end_at)}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Offer Usage Limit */}
-                <View
-                  style={[
-                    styles.offerUsageRow,
-                    { borderTopColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#fbeed7' },
-                  ]}
-                >
-                  <Text style={styles.offerSpecLabel}>OFFER USAGE LIMIT</Text>
-                  <Text
-                    style={[
-                      styles.offerUsageVal,
-                      {
-                        color:
-                          currentOffer?.usage_type === 'multiple'
-                            ? (isDark ? '#38bdf8' : '#0369a1')
-                            : (isDark ? '#94a3b8' : '#475569'),
-                      },
-                    ]}
-                  >
-                    {currentOffer?.usage_type === 'multiple'
-                      ? '🔄 Reusable (Multiple Use)'
-                      : '🔒 One-Time Use Only'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Applied to Product Badge (Matches website) */}
-              <View
-                style={[
-                  styles.offerAppliedBadge,
-                  {
-                    backgroundColor: isDark ? 'rgba(99, 102, 241, 0.15)' : '#eef2ff',
-                    borderColor: isDark ? 'rgba(99, 102, 241, 0.30)' : '#c7d2fe',
-                  },
-                ]}
-              >
-                <Text style={{ fontSize: 13 }}>🏷️</Text>
-                <Text
-                  style={[
-                    styles.offerAppliedText,
-                    { color: isDark ? '#c7d2fe' : '#3730a3' },
-                  ]}
-                  numberOfLines={1}
-                >
-                  Applied to:{' '}
-                  <Text style={{ fontWeight: '800' }}>
-                    {currentOffer?.product_name || 'All Eligible Catalog Products'}
-                  </Text>
-                </Text>
-              </View>
-
-              {/* Actions Row (Shop Product + Slab Rules) */}
-              <View style={styles.slabBtnRow}>
-                <TouchableOpacity
-                  style={[styles.claimSlabsBtn, { flex: 1.5, backgroundColor: '#2563eb' }]}
-                  activeOpacity={0.8}
-                  onPress={() => {
-                    if (currentOffer?.product_id) {
-                      navigation.navigate('Products', { search: currentOffer.product_name || currentOffer.title });
-                    } else {
-                      navigation.navigate('Products');
-                    }
-                  }}
-                >
-                  <Text style={styles.claimSlabsText}>🛒 Shop Product</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.slabRulesBtn,
-                    {
-                      backgroundColor: isDark ? 'rgba(30, 41, 59, 0.8)' : 'rgba(255, 255, 255, 0.9)',
-                      borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#e2e8f0',
-                    },
-                  ]}
-                  activeOpacity={0.7}
-                  onPress={() => setShowSlabRulesModal(true)}
-                >
-                  <Text style={[styles.slabRulesText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
-                    Slab Rules
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-        </View>
-
-        {/* =================================================================
-            4. PRODUCTS: RECENT ORDERS & BEST SELLERS (Frosted Liquid Glass)
-           ================================================================= */}
-        <View style={styles.section3Container}>
-          <View style={styles.frequentHeaderRow}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={[styles.frequentTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                {lastOrderedProducts.length > 0 ? 'Reorder & Best Sellers' : 'Best Seller Products'}
-              </Text>
-              <Text style={[styles.frequentSubtitle, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                {lastOrderedProducts.length > 0
-                  ? 'Reorder your previous cartons or explore top FMCG picks'
-                  : 'Direct distributor carton pricing & wholesale rates'}
-              </Text>
-            </View>
-            <TouchableOpacity onPress={() => navigation.navigate('Products')} activeOpacity={0.7}>
-              <Text style={styles.seeAllText}>See All</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Quick Segment Filter (Visible when user has order history) */}
-          {lastOrderedProducts.length > 0 && (
-            <View style={styles.filterPillsRow}>
-              <TouchableOpacity
-                style={[
-                  styles.filterPill,
-                  productFilterTab === 'all'
-                    ? [styles.filterPillActive, { backgroundColor: '#0284c7' }]
-                    : [
-                        styles.filterPillInactive,
-                        {
-                          backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.85)',
-                          borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0',
-                        },
-                      ],
-                ]}
-                onPress={() => setProductFilterTab('all')}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    { color: productFilterTab === 'all' ? '#ffffff' : isDark ? '#cbd5e1' : '#475569' },
-                  ]}
-                >
-                  All ({lastOrderedProducts.length + bestSellerProducts.length})
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.filterPill,
-                  productFilterTab === 'reorder'
-                    ? [styles.filterPillActive, { backgroundColor: '#059669' }]
-                    : [
-                        styles.filterPillInactive,
-                        {
-                          backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.85)',
-                          borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0',
-                        },
-                      ],
-                ]}
-                onPress={() => setProductFilterTab('reorder')}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    { color: productFilterTab === 'reorder' ? '#ffffff' : isDark ? '#cbd5e1' : '#475569' },
-                  ]}
-                >
-                  ↻ Last Ordered ({lastOrderedProducts.length})
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.filterPill,
-                  productFilterTab === 'bestsellers'
-                    ? [styles.filterPillActive, { backgroundColor: '#ea580c' }]
-                    : [
-                        styles.filterPillInactive,
-                        {
-                          backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : 'rgba(255, 255, 255, 0.85)',
-                          borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0',
-                        },
-                      ],
-                ]}
-                onPress={() => setProductFilterTab('bestsellers')}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    { color: productFilterTab === 'bestsellers' ? '#ffffff' : isDark ? '#cbd5e1' : '#475569' },
-                  ]}
-                >
-                  ★ Best Sellers
-                </Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* 2-Column Product Cards Grid */}
-          <View style={styles.catalogGrid}>
-            {homeDisplayProducts.map((prod) => (
-              <TouchableOpacity
-                key={prod.id}
-                style={[
-                  styles.brandCatalogCard,
-                  {
-                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.72)' : 'rgba(255, 255, 255, 0.85)',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(255, 255, 255, 0.95)',
-                  },
-                ]}
-                activeOpacity={0.88}
-                onPress={() => navigation.navigate('Products', { search: prod.name, brand: prod.brand })}
-              >
-                {/* Inner Graphic Container with Badge and Product Image / Brand Logo */}
-                <View
-                  style={[
-                    styles.brandGraphicBox,
-                    {
-                      backgroundColor: isDark ? 'rgba(15, 23, 42, 0.45)' : 'rgba(255, 255, 255, 0.92)',
-                      borderColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(241, 245, 249, 0.95)',
-                    },
-                  ]}
-                >
-                  {/* Badge: Last Ordered or Best Seller */}
-                  <View
-                    style={[
-                      styles.productBadgeFloating,
-                      prod.isLastOrdered ? styles.productBadgeGreenBox : styles.productBadgeOrangeBox,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.productBadgeFloatingText,
-                        { color: prod.isLastOrdered ? '#065f46' : '#c2410c' },
-                      ]}
-                    >
-                      {prod.isLastOrdered ? '↻ Last Ordered' : '★ Best Seller'}
-                    </Text>
-                  </View>
-
-                  {/* Top-Right Brand Mini Chip */}
-                  {prod.logo && (
-                    <View style={styles.productBrandMiniChip}>
-                      <Image source={prod.logo} style={styles.productBrandMiniLogo} resizeMode="contain" />
-                    </View>
-                  )}
-
-                  {/* Centered Image (Product photo or brand logo fallback) */}
-                  <Image
-                    source={prod.image_url ? { uri: prod.image_url } : (prod.logo || require('../../assets/brands/pepsi.png'))}
-                    style={styles.brandCardLogoImage}
-                    resizeMode="contain"
-                  />
-                </View>
-
-                {/* Product Name, Pack & Pricing Content */}
-                <View style={styles.brandCardContent}>
-                  <Text
-                    style={[
-                      styles.productPackSubtitle,
-                      { color: isDark ? '#94a3b8' : '#64748b' },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {prod.pack.toUpperCase()}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.brandCardTitle,
-                      { color: isDark ? '#f8fafc' : '#0f172a' },
-                    ]}
-                    numberOfLines={2}
-                  >
-                    {prod.name}
-                  </Text>
-
-                  {/* Price & Quick Add Button Row */}
-                  <View style={styles.productPriceActionRow}>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
-                        <Text style={[styles.productWholesalePrice, { color: isDark ? '#38bdf8' : '#0284c7' }]}>
-                          ₹{prod.price}
-                        </Text>
-                        {prod.mrp && prod.mrp > prod.price ? (
-                          <Text style={styles.productMrpStrike}>₹{prod.mrp}</Text>
-                        ) : null}
-                      </View>
-                      <Text style={[styles.productWholesaleTag, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                        wholesale rate
-                      </Text>
-                    </View>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.quickAddCartonBtn,
-                        {
-                          backgroundColor: prod.isLastOrdered
-                            ? isDark
-                              ? 'rgba(5, 150, 105, 0.22)'
-                              : '#d1fae5'
-                            : isDark
-                              ? 'rgba(2, 132, 199, 0.22)'
-                              : '#e0f2fe',
-                          borderColor: prod.isLastOrdered ? '#059669' : '#0284c7',
-                        },
-                      ]}
-                      activeOpacity={0.75}
-                      onPress={() => handleQuickAdd(prod)}
-                    >
-                      <Text
-                        style={[
-                          styles.quickAddCartonBtnText,
-                          {
-                            color: prod.isLastOrdered
-                              ? isDark
-                                ? '#34d399'
-                                : '#047857'
-                              : isDark
-                                ? '#38bdf8'
-                                : '#0284c7',
-                          },
-                        ]}
-                      >
-                        {prod.isLastOrdered ? '↻ Reorder' : '+ Add'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        {/* =================================================================
-            5. RECENT ACTIVITY (Section 4 - Frosted Liquid Glass)
-           ================================================================= */}
-        <View style={styles.section4Container}>
-          <View style={styles.recentActivityHeaderRow}>
-            <Text style={[styles.recentActivityTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-              RECENT ACTIVITY
-            </Text>
-            <TouchableOpacity onPress={() => navigation.navigate('Orders')} activeOpacity={0.7}>
-              <Text style={styles.viewAllOrdersText}>VIEW ALL</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View
-            style={[
-              styles.recentActivityCard,
-              {
-                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.82)',
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.95)',
-              },
-            ]}
-          >
-            {/* Top Specular Glare Highlight */}
-            <View
-              style={[
-                styles.topSpecularStreak,
-                {
-                  backgroundColor: isDark
-                    ? 'rgba(255, 255, 255, 0.20)'
-                    : 'rgba(255, 255, 255, 0.95)',
-                },
-              ]}
-            />
-
-            {/* Inset Sub-surface Frosted Light Rim */}
-            <View
-              style={[
-                styles.innerGlassBevel,
-                {
-                  borderColor: isDark
-                    ? 'rgba(255, 255, 255, 0.08)'
-                    : 'rgba(255, 255, 255, 0.70)',
-                },
-              ]}
-            />
-            {/* If recent orders exist, display them; otherwise show the exact cleared state from prototype */}
-            {recentOrders.length > 0 ? (
-              <View style={{ gap: 10, marginBottom: 12 }}>
-                {recentOrders.slice(0, 3).map((order) => {
-                  const badge = getStatusBadge(order.status);
-                  const timeLabel = getTimeAgo(order.created_at);
-                  const details = getOrderDetails(order.status);
-                  return (
-                    <TouchableOpacity
-                      key={order.id}
-                      style={[
-                        styles.orderRowItem,
-                        {
-                          backgroundColor: isDark ? 'rgba(15, 23, 42, 0.4)' : '#faf8f5',
-                          borderColor: isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1ebe1',
-                        },
-                      ]}
-                      onPress={() => navigation.navigate('TrackOrder', { orderId: order.id })}
-                      activeOpacity={0.7}
-                    >
-                      <View style={[styles.orderIconSquare, { backgroundColor: badge.bg }]}>
-                        <Text style={{ fontSize: 16 }}>{badge.icon}</Text>
-                      </View>
-                      <View style={{ flex: 1, marginLeft: 10 }}>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <Text style={[styles.orderRowId, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
-                            Order #{order.id.slice(0, 8).toUpperCase()}
-                          </Text>
-                          <Text style={[styles.orderRowAmount, { color: theme.primary }]}>
-                            ₹{Number(order.total_amount || 0).toLocaleString('en-IN')}
-                          </Text>
-                        </View>
-                        <Text style={[styles.orderRowDetails, { color: isDark ? '#94a3b8' : '#64748b' }]} numberOfLines={1}>
-                          {details}
-                        </Text>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 3 }}>
-                          <Text style={styles.orderRowTime}>{timeLabel}</Text>
-                          <View style={[styles.orderRowBadge, { backgroundColor: badge.bg }]}>
-                            <Text style={[styles.orderRowBadgeText, { color: badge.color }]}>{badge.label}</Text>
-                          </View>
-                        </View>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ) : (
-              <View style={styles.clearedOrdersBox}>
-                <View
-                  style={[
-                    styles.clearedClockCircle,
-                    { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9' },
-                  ]}
-                >
-                  <Text style={styles.clearedClockText}>🕒</Text>
-                </View>
-                <Text style={[styles.clearedOrdersMessage, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                  All current orders are cleared
-                </Text>
-              </View>
-            )}
-
-            {/* Bottom Bar: Month Picker & Download PDF */}
-            <View
-              style={[
-                styles.activityBottomBar,
-                { borderTopColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1ebe1' },
-              ]}
-            >
-              <TouchableOpacity
-                style={[
-                  styles.monthDropdownBtn,
-                  {
-                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#e2e8f0',
-                  },
-                ]}
-                onPress={() => setShowMonthPickerModal(true)}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.monthDropdownText, { color: isDark ? '#f8fafc' : '#334155' }]}>
-                  {selectedMonthData.label} ∨
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.downloadPdfBtn,
-                  {
-                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : '#e2e8f0',
-                  },
-                ]}
-                onPress={handleShareStatement}
-                activeOpacity={0.7}
-              >
-                <Text style={{ fontSize: 13 }}>📥</Text>
-                <Text style={styles.downloadPdfText}>Download PDF</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </ScrollView>
+      <HomeScreenNewUI
+          user={user}
+          cleanName={cleanName}
+          isPremium={isPremium}
+          canOrder={canOrder}
+          walletBalance={walletBalance}
+          isBalanceHidden={isBalanceHidden}
+          onToggleBalanceHidden={() => setIsBalanceHidden((v) => !v)}
+          remainingFreight={remainingFreight}
+          branding={branding}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          navigation={navigation}
+          eligibleOffersList={eligibleOffersList}
+          getOfferValidity={getOfferValidity}
+          onOpenSlabRules={() => setShowSlabRulesModal(true)}
+          activeFestival={activeFestival}
+          reorderGroups={reorderGroups}
+          reorderCountMap={reorderCountMap}
+          bestSellerGroups={bestSellerGroups}
+          cartItems={cartItems}
+          compactMode={compactMode}
+          highContrast={highContrast}
+          onSelectVariant={(groupKey, variantId) =>
+            setSelectedVariants((prev) => ({ ...prev, [groupKey]: variantId }))
+          }
+          onOpenProductDetail={(prod) => setPackModalProduct(prod)}
+          onAddToCart={onAddToCart}
+          onUpdateQuantity={onUpdateQuantity}
+          recentOrders={recentOrders}
+          totalPurchasingVolume={totalPurchasingVolume}
+          activeOrdersCount={activeOrdersCount}
+          selectedMonthData={selectedMonthData}
+          onOpenMonthPicker={() => setShowMonthPickerModal(true)}
+          onOpenStatement={() => setShowStatementModal(true)}
+          onShareStatement={handleShareStatement}
+          getProductBrandLogo={getProductBrandLogo}
+          getStatusBadge={getStatusBadge}
+          getTimeAgo={getTimeAgo}
+      />
 
       {/* 0. Active Admin Slab Rules Modal */}
       <Modal
@@ -2711,6 +1878,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
         </View>
       </Modal>
+
+      {/* Wholesale Slab Offers Sheet (Shared with Product Page) */}
+      <AshirwadSlabOffersModal
+        product={packModalProduct}
+        onClose={() => setPackModalProduct(null)}
+        cartItems={cartItems}
+        onAddToCart={onAddToCart}
+        onRemoveItem={onRemoveItem}
+        onSetSlabQuantity={onSetSlabQuantity}
+      />
     </View>
   );
 };
@@ -3354,6 +2531,119 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     color: '#f0641c',
+  },
+  homeCatalogHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    marginRight: 8,
+  },
+  homeCatalogIconBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  seeAllPillBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  segmentedBar: {
+    flexDirection: 'row',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 4,
+    gap: 5,
+    marginBottom: 14,
+  },
+  segmentedTabBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentedTabText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  subSectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  subSectionBadgeGreen: {
+    backgroundColor: 'rgba(5, 150, 105, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(5, 150, 105, 0.3)',
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+  },
+  subSectionBadgeGreenText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: '#059669',
+    letterSpacing: 0.5,
+  },
+  subSectionBadgeOrange: {
+    backgroundColor: 'rgba(240, 100, 28, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(240, 100, 28, 0.32)',
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+  },
+  subSectionBadgeOrangeText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: '#f0641c',
+    letterSpacing: 0.5,
+  },
+  subSectionCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  productPageGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  emptyReorderCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyReorderTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  emptyReorderSub: {
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 17,
+    marginBottom: 12,
+  },
+  emptyReorderBtn: {
+    backgroundColor: '#f0641c',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  emptyReorderBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
   },
   filterPillsRow: {
     flexDirection: 'row',

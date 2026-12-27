@@ -14,6 +14,7 @@ const useWindowDimensions: () => { width: number; height: number } =
   (require('react-native') as any).useWindowDimensions || (() => Dimensions.get('window'));
 import { useTheme } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
+import { AshirwadFestiveLogo } from './AshirwadFestiveLogo';
 
 export type NavTab = 'Home' | 'Products' | 'Cart' | 'Orders' | 'Profile';
 
@@ -180,13 +181,9 @@ const CenterAiMedallion: React.FC<{ onPress?: () => void }> = ({ onPress }) => {
           <View style={centerAiStyles.ringHalfLeft} />
           <View style={centerAiStyles.ringHalfRight} />
 
-          {/* Inner White Disc with Logo */}
+          {/* Inner White Disc with Festive-Aware Locked Logo */}
           <View style={centerAiStyles.innerWhiteDisc}>
-            <Image
-              source={require('../../assets/ashirwad_logo_icon.png')}
-              style={centerAiStyles.logoImage}
-              resizeMode="contain"
-            />
+            <AshirwadFestiveLogo size={26} shape="circle" backgroundColor="#ffffff" />
           </View>
         </View>
       </Animated.View>

@@ -259,12 +259,18 @@ export async function sendPushNotificationToUser(userId, noteRecord) {
 
     console.log(`[PUSH] Sending push notification to ${subscriptions.length} devices of user ${userId}`)
 
-    // D) Send Notifications
+    // D) Send Notifications (Web Push & Mobile Expo Push)
+    const expoTokens = []
     for (const subRow of subscriptions) {
       try {
         const subObject = typeof subRow.subscription === 'string'
           ? JSON.parse(subRow.subscription)
           : subRow.subscription
+
+        if (subObject?.expoPushToken) {
+          expoTokens.push({ rowId: subRow.id, token: subObject.expoPushToken })
+          continue
+        }
 
         await webpush.sendNotification(subObject, JSON.stringify(payload))
       } catch (err) {
@@ -279,6 +285,42 @@ export async function sendPushNotificationToUser(userId, noteRecord) {
         } else {
           console.error('[PUSH] Failed to deliver push notification:', err.message || err)
         }
+      }
+    }
+
+    if (expoTokens.length > 0) {
+      try {
+        const messages = expoTokens.map(({ token }) => ({
+          to: token,
+          sound: 'default',
+          title: payload.title,
+          body: payload.body,
+          data: payload.data,
+          channelId: 'ashirwad_alerts',
+          priority: 'high',
+        }))
+        const expoRes = await fetch('https://exp.host/--/api/v2/push/send', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Accept-Encoding': 'gzip, deflate',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(messages),
+        })
+        const expoJson = await expoRes.json().catch(() => null)
+        const tickets = Array.isArray(expoJson?.data) ? expoJson.data : []
+        for (let i = 0; i < tickets.length; i++) {
+          if (tickets[i]?.status === 'error' && tickets[i]?.details?.error === 'DeviceNotRegistered') {
+            await supabaseRealtime
+              .from('push_subscriptions')
+              .delete()
+              .eq('id', expoTokens[i].rowId)
+              .catch(() => {})
+          }
+        }
+      } catch (expoErr) {
+        console.error('[PUSH] Expo mobile push error:', expoErr.message || expoErr)
       }
     }
   } catch (err) {

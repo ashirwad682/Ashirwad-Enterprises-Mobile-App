@@ -36,7 +36,192 @@ export interface AshirwadGlobalHeaderProps {
   onHomeSearchChange?: (q: string) => void;
   onHomeSearchSubmit?: (q?: string) => void;
   homeSearchPlaceholder?: string;
+  showStatementAction?: boolean;
+  onOpenStatement?: () => void;
+  showExportAction?: boolean;
+  onExport?: () => void;
+  showShareAction?: boolean;
+  onShare?: () => void;
+  showMarkAllReadAction?: boolean;
+  onMarkAllRead?: () => void;
+  markAllReadUnreadCount?: number;
+  markAllReadLoading?: boolean;
 }
+
+const HeaderMarkAllReadIcon: React.FC<{ size?: number; color: string }> = ({ size = 18, color }) => {
+  const scale = size / 18;
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      {/* First checkmark */}
+      <View
+        style={{
+          position: 'absolute',
+          left: 2 * scale,
+          top: 4.5 * scale,
+          width: 8.5 * scale,
+          height: 4.8 * scale,
+          borderLeftWidth: 1.9 * scale,
+          borderBottomWidth: 1.9 * scale,
+          borderColor: color,
+          transform: [{ rotate: '-45deg' }],
+        }}
+      />
+      {/* Second checkmark offset right */}
+      <View
+        style={{
+          position: 'absolute',
+          right: 1.8 * scale,
+          top: 4.5 * scale,
+          width: 8.5 * scale,
+          height: 4.8 * scale,
+          borderLeftWidth: 1.9 * scale,
+          borderBottomWidth: 1.9 * scale,
+          borderColor: color,
+          transform: [{ rotate: '-45deg' }],
+        }}
+      />
+    </View>
+  );
+};
+
+const HeaderShareIcon: React.FC<{ size?: number; color: string }> = ({ size = 17, color }) => {
+  const scale = size / 17;
+  const dot = 4.2 * scale;
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      {/* Upper connector line */}
+      <View
+        style={{
+          position: 'absolute',
+          width: 7 * scale,
+          height: 1.6 * scale,
+          backgroundColor: color,
+          top: 5.1 * scale,
+          left: 5 * scale,
+          transform: [{ rotate: '-28deg' }],
+        }}
+      />
+      {/* Lower connector line */}
+      <View
+        style={{
+          position: 'absolute',
+          width: 7 * scale,
+          height: 1.6 * scale,
+          backgroundColor: color,
+          bottom: 5.1 * scale,
+          left: 5 * scale,
+          transform: [{ rotate: '28deg' }],
+        }}
+      />
+      {/* Left node */}
+      <View
+        style={{
+          position: 'absolute',
+          left: 2 * scale,
+          width: dot,
+          height: dot,
+          borderRadius: dot / 2,
+          backgroundColor: color,
+        }}
+      />
+      {/* Top-right node */}
+      <View
+        style={{
+          position: 'absolute',
+          right: 2.2 * scale,
+          top: 2.2 * scale,
+          width: dot,
+          height: dot,
+          borderRadius: dot / 2,
+          backgroundColor: color,
+        }}
+      />
+      {/* Bottom-right node */}
+      <View
+        style={{
+          position: 'absolute',
+          right: 2.2 * scale,
+          bottom: 2.2 * scale,
+          width: dot,
+          height: dot,
+          borderRadius: dot / 2,
+          backgroundColor: color,
+        }}
+      />
+    </View>
+  );
+};
+
+const HeaderExportIcon: React.FC<{ size?: number; color: string }> = ({ size = 17, color }) => {
+  const scale = size / 17;
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      {/* Upward shaft */}
+      <View
+        style={{
+          width: 1.8 * scale,
+          height: 8 * scale,
+          borderRadius: 0.9 * scale,
+          backgroundColor: color,
+          marginTop: 1 * scale,
+        }}
+      />
+      {/* Arrowhead */}
+      <View
+        style={{
+          position: 'absolute',
+          top: 2 * scale,
+          width: 6.5 * scale,
+          height: 6.5 * scale,
+          borderTopWidth: 1.8 * scale,
+          borderLeftWidth: 1.8 * scale,
+          borderColor: color,
+          transform: [{ rotate: '45deg' }],
+        }}
+      />
+      {/* Tray */}
+      <View
+        style={{
+          width: 12 * scale,
+          height: 4.5 * scale,
+          borderLeftWidth: 1.7 * scale,
+          borderRightWidth: 1.7 * scale,
+          borderBottomWidth: 1.7 * scale,
+          borderColor: color,
+          borderBottomLeftRadius: 2.5 * scale,
+          borderBottomRightRadius: 2.5 * scale,
+          marginTop: 1 * scale,
+        }}
+      />
+    </View>
+  );
+};
+
+const HeaderStatementIcon: React.FC<{ size?: number; color: string }> = ({ size = 18, color }) => {
+  const scale = size / 18;
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      {/* Outer Statement Page */}
+      <View
+        style={{
+          width: 13 * scale,
+          height: 15.5 * scale,
+          borderRadius: 2.5 * scale,
+          borderWidth: 1.6 * scale,
+          borderColor: color,
+          paddingHorizontal: 2.1 * scale,
+          paddingTop: 2.6 * scale,
+          justifyContent: 'space-between',
+          paddingBottom: 2.6 * scale,
+        }}
+      >
+        <View style={{ width: 4.5 * scale, height: 1.6 * scale, borderRadius: 0.8 * scale, backgroundColor: color }} />
+        <View style={{ width: '100%', height: 1.5 * scale, borderRadius: 0.75 * scale, backgroundColor: color, opacity: 0.88 }} />
+        <View style={{ width: '78%', height: 1.5 * scale, borderRadius: 0.75 * scale, backgroundColor: color, opacity: 0.72 }} />
+      </View>
+    </View>
+  );
+};
 
 const HeaderSearchIcon: React.FC<{ size?: number; color: string }> = ({ size = 18, color }) => {
   const scale = size / 18;
@@ -193,6 +378,16 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
   onHomeSearchChange,
   onHomeSearchSubmit,
   homeSearchPlaceholder = 'Search products, cartons, and brands...',
+  showStatementAction = false,
+  onOpenStatement,
+  showExportAction = false,
+  onExport,
+  showShareAction = false,
+  onShare,
+  showMarkAllReadAction = false,
+  onMarkAllRead,
+  markAllReadUnreadCount = 0,
+  markAllReadLoading = false,
 }) => {
   const { isDark } = useTheme();
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -211,10 +406,10 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
         {
           backgroundColor: isDark
             ? 'rgba(15, 23, 42, 0.85)'
-            : 'rgba(253, 251, 247, 0.92)',
+            : 'rgba(255, 255, 255, 0.94)',
           borderColor: isDark
             ? 'rgba(255, 255, 255, 0.12)'
-            : 'rgba(226, 218, 204, 0.78)',
+            : 'rgba(226, 232, 240, 0.85)',
         },
       ]}
     >
@@ -419,110 +614,114 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
             )}
           </TouchableOpacity>
 
-          {/* Center Brand Identity or Specific Page Title */}
+          {/* Unified Center Brand Identity Stack (Matches Home Page Across All Screens) */}
           <View
             style={[
               styles.centerCol,
-              titleAlign === 'left' && styles.centerColLeft,
+              { minWidth: 0 },
             ]}
           >
-            {title ? (
-              <View
-                style={[
-                  styles.titleCenterBox,
-                  titleAlign === 'left' && styles.titleLeftBox,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.pageTitleHeading,
-                    { color: isDark ? '#ffffff' : '#0f172a' },
-                    showSearchAndFilter && { fontSize: 15, letterSpacing: -0.2 },
-                    titleAlign === 'left' && { textAlign: 'left' },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {title}
-                </Text>
-                {subtitle ? (
+            {(() => {
+              const hasCompactRightIcons = Boolean(
+                showSearchAndFilter ||
+                  showHomeSearchBar ||
+                  showStatementAction ||
+                  showExportAction ||
+                  showShareAction ||
+                  showMarkAllReadAction
+              );
+              const multiRightCount =
+                (showSearchAndFilter || showHomeSearchBar ? 1 : 0) +
+                (showSearchAndFilter && onOpenFilter ? 1 : 0) +
+                (showStatementAction && onOpenStatement ? 1 : 0) +
+                (showExportAction && onExport ? 1 : 0) +
+                (showShareAction && onShare ? 1 : 0) +
+                (showMarkAllReadAction && onMarkAllRead ? 1 : 0) +
+                (showNotificationBell ? 1 : 0) +
+                (rightActionText && onRightAction ? 1 : 0);
+
+              const pageLabelSource = (title || territory || 'Bihar & Eastern Region').trim();
+              const isCheckoutSpecial = pageLabelSource.toLowerCase().includes('checkout');
+              const formattedPageLabel =
+                pageLabelSource.startsWith('📍') ||
+                pageLabelSource.startsWith('👑') ||
+                isCheckoutSpecial
+                  ? pageLabelSource
+                  : `📍 ${pageLabelSource}`;
+
+              return (
+                <>
                   <Text
                     style={[
-                      styles.pageSubtitleHeading,
-                      { color: isDark ? '#94a3b8' : '#64748b' },
-                      showSearchAndFilter && { fontSize: 10.5, marginTop: 1 },
-                      titleAlign === 'left' && { textAlign: 'left' },
+                      styles.companyTitle,
+                      { color: isDark ? '#ffffff' : '#0f172a' },
+                      (hasCompactRightIcons || multiRightCount >= 2) && {
+                        fontSize: 12,
+                        lineHeight: 15,
+                        letterSpacing: 0.35,
+                      },
                     ]}
                     numberOfLines={1}
-                    ellipsizeMode="tail"
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
                   >
-                    {subtitle}
+                    {companyName}
                   </Text>
-                ) : null}
-              </View>
-            ) : (
-              <>
-                <Text
-                  style={[
-                    styles.companyTitle,
-                    { color: isDark ? '#ffffff' : '#0f172a' },
-                    showSearchAndFilter && { fontSize: 13.5, letterSpacing: 0.4 },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {companyName}
-                </Text>
 
-                {/* Micro-Pill Tag with Jewel Aura */}
-                <View
-                  style={[
-                    styles.authorizedPill,
-                    {
-                      backgroundColor: isDark
-                        ? 'rgba(245, 158, 11, 0.16)'
-                        : '#fffbeb',
-                      borderColor: isDark
-                        ? 'rgba(245, 158, 11, 0.38)'
-                        : 'rgba(217, 119, 6, 0.28)',
-                    },
-                  ]}
-                >
+                  {/* Micro-Pill Tag: AUTHORIZED DISTRIBUTOR */}
                   <View
                     style={[
-                      styles.pulsingDot,
-                      { backgroundColor: isDark ? '#fbbf24' : '#d97706' },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.authorizedText,
-                      { color: isDark ? '#fbbf24' : '#b45309' },
+                      styles.authorizedPill,
+                      {
+                        backgroundColor: isDark
+                          ? 'rgba(245, 158, 11, 0.16)'
+                          : '#fffbeb',
+                        borderColor: isDark
+                          ? 'rgba(245, 158, 11, 0.38)'
+                          : 'rgba(217, 119, 6, 0.28)',
+                      },
                     ]}
                   >
-                    {showSearchAndFilter ? 'AUTHORIZED' : 'AUTHORIZED DISTRIBUTOR'}
-                  </Text>
-                </View>
+                    <View
+                      style={[
+                        styles.pulsingDot,
+                        { backgroundColor: isDark ? '#fbbf24' : '#d97706' },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.authorizedText,
+                        { color: isDark ? '#fbbf24' : '#b45309' },
+                        multiRightCount >= 3 && { fontSize: 7.5, letterSpacing: 0.35 },
+                      ]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
+                    >
+                      AUTHORIZED DISTRIBUTOR
+                    </Text>
+                  </View>
 
-                {/* Location Line */}
-                {Boolean(territory) && (
+                  {/* Page Name / Operating Territory Line */}
                   <Text
                     style={[
                       styles.territoryText,
                       { color: isDark ? '#94a3b8' : '#64748b' },
-                      territory!.toLowerCase().includes('checkout') && {
+                      isCheckoutSpecial && {
                         fontWeight: '700',
                         letterSpacing: 0.4,
                         color: isDark ? '#fb923c' : '#ea580c',
                       },
                     ]}
                     numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.76}
                   >
-                    {territory!.startsWith('📍') || territory!.startsWith('👑') || territory!.toLowerCase().includes('checkout')
-                      ? territory
-                      : `📍 ${territory}`}
+                    {formattedPageLabel}
                   </Text>
-                )}
-              </>
-            )}
+                </>
+              );
+            })()}
           </View>
 
           {/* Right Action Buttons */}
@@ -646,11 +845,151 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
               </>
             )}
 
+            {/* Statement Ledger Button - VISIBLE ON WALLET */}
+            {Boolean(showStatementAction && onOpenStatement) && (
+              <TouchableOpacity
+                style={[
+                  styles.glassIconButtonSmall,
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(30, 41, 59, 0.70)'
+                      : 'rgba(255, 255, 255, 0.88)',
+                    borderColor: isDark
+                      ? 'rgba(255, 255, 255, 0.14)'
+                      : 'rgba(226, 218, 204, 0.85)',
+                  },
+                ]}
+                onPress={onOpenStatement}
+                activeOpacity={0.7}
+                delayPressIn={0}
+                accessibilityLabel="Open Commercial Statement"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <View style={styles.buttonSpecularStreak} />
+                <HeaderStatementIcon
+                  size={17}
+                  color={isDark ? '#f8fafc' : '#0f172a'}
+                />
+              </TouchableOpacity>
+            )}
+
+            {/* Icon-Only Export Button - VISIBLE ON ANALYTICS */}
+            {Boolean(showExportAction && onExport) && (
+              <TouchableOpacity
+                style={[
+                  styles.glassIconButtonSmall,
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(30, 41, 59, 0.70)'
+                      : 'rgba(255, 255, 255, 0.88)',
+                    borderColor: isDark
+                      ? 'rgba(255, 255, 255, 0.14)'
+                      : 'rgba(226, 218, 204, 0.85)',
+                  },
+                ]}
+                onPress={onExport}
+                activeOpacity={0.7}
+                delayPressIn={0}
+                accessibilityLabel="Export Analytics Report"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <View style={styles.buttonSpecularStreak} />
+                <HeaderExportIcon
+                  size={17}
+                  color={isDark ? '#f8fafc' : '#0f172a'}
+                />
+              </TouchableOpacity>
+            )}
+
+            {/* Icon-Only Mark All Read Double-Check Button - VISIBLE ON NOTIFICATIONS */}
+            {Boolean(showMarkAllReadAction && onMarkAllRead) && (
+              <TouchableOpacity
+                style={[
+                  styles.glassIconButtonSmall,
+                  {
+                    backgroundColor:
+                      markAllReadUnreadCount > 0
+                        ? isDark
+                          ? 'rgba(16, 185, 129, 0.20)'
+                          : 'rgba(236, 253, 245, 0.95)'
+                        : isDark
+                          ? 'rgba(30, 41, 59, 0.70)'
+                          : 'rgba(255, 255, 255, 0.88)',
+                    borderColor:
+                      markAllReadUnreadCount > 0
+                        ? isDark
+                          ? 'rgba(16, 185, 129, 0.45)'
+                          : 'rgba(16, 185, 129, 0.55)'
+                        : isDark
+                          ? 'rgba(255, 255, 255, 0.14)'
+                          : 'rgba(226, 218, 204, 0.85)',
+                    opacity: markAllReadLoading ? 0.65 : 1,
+                  },
+                ]}
+                onPress={onMarkAllRead}
+                disabled={markAllReadLoading}
+                activeOpacity={0.7}
+                delayPressIn={0}
+                accessibilityLabel="Mark All Notifications as Read"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <View style={styles.buttonSpecularStreak} />
+                <HeaderMarkAllReadIcon
+                  size={17}
+                  color={
+                    markAllReadUnreadCount > 0
+                      ? '#059669'
+                      : isDark
+                        ? '#94a3b8'
+                        : '#64748b'
+                  }
+                />
+                {markAllReadUnreadCount > 0 && (
+                  <View
+                    style={[
+                      styles.activeQueryDot,
+                      { backgroundColor: '#10b981' },
+                    ]}
+                  />
+                )}
+              </TouchableOpacity>
+            )}
+
+            {/* Icon-Only Share Button - VISIBLE ON TRACK ORDER */}
+            {Boolean(showShareAction && onShare) && (
+              <TouchableOpacity
+                style={[
+                  styles.glassIconButtonSmall,
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(30, 41, 59, 0.70)'
+                      : 'rgba(255, 255, 255, 0.88)',
+                    borderColor: isDark
+                      ? 'rgba(255, 255, 255, 0.14)'
+                      : 'rgba(226, 218, 204, 0.85)',
+                  },
+                ]}
+                onPress={onShare}
+                activeOpacity={0.7}
+                delayPressIn={0}
+                accessibilityLabel="Share Tracking"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <View style={styles.buttonSpecularStreak} />
+                <HeaderShareIcon
+                  size={17}
+                  color={isDark ? '#f8fafc' : '#0f172a'}
+                />
+              </TouchableOpacity>
+            )}
+
             {/* Right Notification Bell Button (Frosted Crystal Glass Squircle) */}
             {showNotificationBell && (
               <TouchableOpacity
                 style={[
-                  (showSearchAndFilter || showHomeSearchBar) ? styles.glassIconButtonSmall : styles.glassIconButton,
+                  (showSearchAndFilter || showHomeSearchBar || showStatementAction || showExportAction || showShareAction)
+                    ? styles.glassIconButtonSmall
+                    : styles.glassIconButton,
                   {
                     backgroundColor: isDark
                       ? 'rgba(30, 41, 59, 0.70)'
@@ -670,7 +1009,7 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
                 <View style={styles.buttonSpecularStreak} />
                 
                 <OutlineBellIcon
-                  size={(showSearchAndFilter || showHomeSearchBar) ? 17 : 19}
+                  size={(showSearchAndFilter || showHomeSearchBar || showStatementAction || showExportAction || showShareAction) ? 17 : 19}
                   color={isDark ? '#f8fafc' : '#0f172a'}
                 />
                 
@@ -700,12 +1039,12 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
 const styles = StyleSheet.create({
   container: {
     marginHorizontal: 10,
-    marginTop: Platform.OS === 'ios' ? 2 : 4,
-    marginBottom: 2,
+    marginTop: Platform.OS === 'ios' ? 6 : 6,
+    marginBottom: 4,
     borderRadius: 20,
     paddingHorizontal: 12,
-    paddingTop: Platform.OS === 'ios' ? 5 : 6,
-    paddingBottom: Platform.OS === 'ios' ? 5 : 6,
+    paddingTop: Platform.OS === 'ios' ? 7 : 7,
+    paddingBottom: Platform.OS === 'ios' ? 7 : 7,
     borderWidth: 1.2,
     shadowColor: '#8c7e6c',
     shadowOffset: { width: 0, height: 3 },
@@ -854,21 +1193,21 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   companyTitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '900',
-    letterSpacing: 0.6,
+    letterSpacing: 0.45,
     textAlign: 'center',
-    lineHeight: 17,
+    lineHeight: 16,
   },
   authorizedPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 7.5,
-    paddingVertical: 1.5,
-    borderRadius: 9,
+    paddingHorizontal: 6.5,
+    paddingVertical: 1,
+    borderRadius: 8,
     borderWidth: 1,
     marginTop: 1.5,
-    gap: 4,
+    gap: 3.5,
     shadowColor: '#b45309',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.08,
@@ -882,9 +1221,9 @@ const styles = StyleSheet.create({
   },
   authorizedText: {
     color: '#b45309',
-    fontSize: 8.5,
+    fontSize: 8,
     fontWeight: '900',
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
   },
   territoryText: {
     fontSize: 9.5,

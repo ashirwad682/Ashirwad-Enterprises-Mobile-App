@@ -53,11 +53,11 @@ export const LUNISOLAR_FESTIVAL_CALENDAR: Record<string, any> = {
       badgeLabel: '🪯 GURU NANAK JAYANTI'
     },
     dates: {
-      2024: { start: '2024-11-15', end: '2024-11-15' },
-      2025: { start: '2025-11-05', end: '2025-11-05' },
-      2026: { start: '2026-11-23', end: '2026-11-25' },
-      2027: { start: '2027-11-14', end: '2027-11-14' },
-      2028: { start: '2028-11-02', end: '2028-11-02' }
+      2024: { start: '2024-11-15', end: '2024-11-15', exact: ['2024-11-15'] },
+      2025: { start: '2025-11-05', end: '2025-11-05', exact: ['2025-11-05'] },
+      2026: { start: '2026-11-23', end: '2026-11-25', exact: ['2026-11-24'] },
+      2027: { start: '2027-11-14', end: '2027-11-14', exact: ['2027-11-14'] },
+      2028: { start: '2028-11-02', end: '2028-11-02', exact: ['2028-11-02'] }
     },
     wishes: {
       active: '🪯 Warm greetings on Guru Nanak Jayanti (Gurpurab)! May the divine teachings of Guru Nanak Dev Ji inspire peace, prosperity, and truthful trade for your wholesale enterprise.',
@@ -87,13 +87,13 @@ export const LUNISOLAR_FESTIVAL_CALENDAR: Record<string, any> = {
       badgeLabel: '🌅 CHHATH MAHAPARV'
     },
     dates: {
-      2024: { start: '2024-11-05', end: '2024-11-08' },
-      2025: { start: '2025-10-25', end: '2025-10-28' },
-      2026: { start: '2026-11-13', end: '2026-11-16' },
-      2027: { start: '2027-11-02', end: '2027-11-05' },
-      2028: { start: '2028-10-21', end: '2028-10-24' },
-      2029: { start: '2029-11-09', end: '2029-11-12' },
-      2030: { start: '2030-10-30', end: '2030-11-02' }
+      2024: { start: '2024-11-05', end: '2024-11-08', exact: ['2024-11-07'] },
+      2025: { start: '2025-10-25', end: '2025-10-28', exact: ['2025-10-27'] },
+      2026: { start: '2026-11-13', end: '2026-11-16', exact: ['2026-11-15'] },
+      2027: { start: '2027-11-02', end: '2027-11-05', exact: ['2027-11-04'] },
+      2028: { start: '2028-10-21', end: '2028-10-24', exact: ['2028-10-23'] },
+      2029: { start: '2029-11-09', end: '2029-11-12', exact: ['2029-11-11'] },
+      2030: { start: '2030-10-30', end: '2030-11-02', exact: ['2030-11-01'] }
     },
     wishes: {
       active: '🌅 Shubh Chhath Mahaparv! May Lord Surya and Chhathi Maiya bless your business with prosperity, abundance, and successful trade.',
@@ -122,11 +122,11 @@ export const LUNISOLAR_FESTIVAL_CALENDAR: Record<string, any> = {
       badgeLabel: '🪔 SHUBH DEEPAWALI'
     },
     dates: {
-      2024: { start: '2024-10-29', end: '2024-11-02' },
-      2025: { start: '2025-10-18', end: '2025-10-22' },
-      2026: { start: '2026-11-06', end: '2026-11-10' },
-      2027: { start: '2027-10-27', end: '2027-10-31' },
-      2028: { start: '2028-10-15', end: '2028-10-19' }
+      2024: { start: '2024-10-29', end: '2024-11-02', exact: ['2024-11-01'] },
+      2025: { start: '2025-10-18', end: '2025-10-22', exact: ['2025-10-20'] },
+      2026: { start: '2026-11-06', end: '2026-11-10', exact: ['2026-11-08'] },
+      2027: { start: '2027-10-27', end: '2027-10-31', exact: ['2027-10-29'] },
+      2028: { start: '2028-10-15', end: '2028-10-19', exact: ['2028-10-17'] }
     },
     wishes: {
       active: '🪔 Shubh Deepawali & Dhanteras! Wishing you, your family, and your enterprise immense wealth, joy, and fruitful trade during this auspicious season of lights.',
@@ -155,11 +155,11 @@ export const LUNISOLAR_FESTIVAL_CALENDAR: Record<string, any> = {
       badgeLabel: '🏹 SHUBH VIJAYADASHAMI'
     },
     dates: {
-      2024: { start: '2024-10-09', end: '2024-10-13' },
-      2025: { start: '2025-09-29', end: '2025-10-03' },
-      2026: { start: '2026-10-17', end: '2026-10-21' },
-      2027: { start: '2027-10-07', end: '2027-10-11' },
-      2028: { start: '2028-09-26', end: '2028-09-30' }
+      2024: { start: '2024-10-09', end: '2024-10-13', exact: ['2024-10-12'] },
+      2025: { start: '2025-09-29', end: '2025-10-03', exact: ['2025-10-02'] },
+      2026: { start: '2026-10-17', end: '2026-10-21', exact: ['2026-10-20'] },
+      2027: { start: '2027-10-07', end: '2027-10-11', exact: ['2027-10-09'] },
+      2028: { start: '2028-09-26', end: '2028-09-30', exact: ['2028-09-28'] }
     },
     wishes: {
       active: '🏹 Joyful Durga Puja & Vijayadashami greetings! May Maa Durga bless your business with victory over challenges, vibrant growth, and lasting prosperity.',
@@ -188,11 +188,11 @@ export const LUNISOLAR_FESTIVAL_CALENDAR: Record<string, any> = {
       badgeLabel: '🎨 HAPPY HOLI'
     },
     dates: {
-      2024: { start: '2024-03-24', end: '2024-03-26' },
-      2025: { start: '2025-03-13', end: '2025-03-15' },
-      2026: { start: '2026-03-03', end: '2026-03-05' },
-      2027: { start: '2027-03-22', end: '2027-03-24' },
-      2028: { start: '2028-03-10', end: '2028-03-12' }
+      2024: { start: '2024-03-24', end: '2024-03-26', exact: ['2024-03-25'] },
+      2025: { start: '2025-03-13', end: '2025-03-15', exact: ['2025-03-14'] },
+      2026: { start: '2026-03-03', end: '2026-03-05', exact: ['2026-03-04'] },
+      2027: { start: '2027-03-22', end: '2027-03-24', exact: ['2027-03-22'] },
+      2028: { start: '2028-03-10', end: '2028-03-12', exact: ['2028-03-11'] }
     },
     wishes: {
       active: '🎨 Happy Holi! Wishing you, your family, and your team a vibrant, joyful festival filled with the colors of happiness, health, and commercial success.',
@@ -221,11 +221,11 @@ export const LUNISOLAR_FESTIVAL_CALENDAR: Record<string, any> = {
       badgeLabel: '🌙 EID MUBARAK'
     },
     dates: {
-      2024: { start: '2024-04-10', end: '2024-04-12' },
-      2025: { start: '2025-03-30', end: '2025-04-01' },
-      2026: { start: '2026-03-20', end: '2026-03-22' },
-      2027: { start: '2027-03-09', end: '2027-03-11' },
-      2028: { start: '2028-02-26', end: '2028-02-28' }
+      2024: { start: '2024-04-10', end: '2024-04-12', exact: ['2024-04-11'] },
+      2025: { start: '2025-03-30', end: '2025-04-01', exact: ['2025-03-31'] },
+      2026: { start: '2026-03-20', end: '2026-03-22', exact: ['2026-03-21'] },
+      2027: { start: '2027-03-09', end: '2027-03-11', exact: ['2027-03-10'] },
+      2028: { start: '2028-02-26', end: '2028-02-28', exact: ['2028-02-27'] }
     },
     wishes: {
       active: '🌙 Eid Mubarak! May this joyous day bring peace, divine blessings, prosperity, and success to your enterprise and your loved ones.',
@@ -394,6 +394,68 @@ export const FIXED_ANNUAL_FESTIVALS = [
       'Pre-Holiday Bulk Crate Booking',
       'Explore Wholesale Slabs'
     ]
+  },
+  {
+    id: 'gandhi_jayanti',
+    name: 'Gandhi Jayanti',
+    hindiName: 'गांधी जयंती',
+    icon: '🕊️',
+    category: 'national' as const,
+    month: 10,
+    day: 2,
+    startMonth: 10,
+    startDay: 2,
+    endMonth: 10,
+    endDay: 2,
+    leadDays: 3,
+    theme: {
+      gradient: 'linear-gradient(135deg, #475569 0%, #94a3b8 50%, #334155 100%)',
+      glow: 'rgba(71, 85, 105, 0.35)',
+      border: 'rgba(148, 163, 184, 0.7)',
+      badgeBg: '#f1f5f9',
+      badgeText: '#1e293b',
+      badgeLabel: '🕊️ GANDHI JAYANTI'
+    },
+    wishes: {
+      active: '🕊️ Remembering Mahatma Gandhi on Gandhi Jayanti. Honoring truth, ethics, and integrity in commerce and community partnership.',
+      upcoming: '🕊️ Advance Gandhi Jayanti greetings. Note October 2nd warehouse operational timings.'
+    },
+    quickActions: [
+      'Holiday Warehouse Schedule',
+      'Check Next-Day Dispatches',
+      'Browse Product Catalog'
+    ]
+  },
+  {
+    id: 'christmas',
+    name: 'Christmas',
+    hindiName: 'क्रिसमस की शुभकामनाएं',
+    icon: '🎄',
+    category: 'national' as const,
+    month: 12,
+    day: 25,
+    startMonth: 12,
+    startDay: 24,
+    endMonth: 12,
+    endDay: 25,
+    leadDays: 4,
+    theme: {
+      gradient: 'linear-gradient(135deg, #dc2626 0%, #15803d 50%, #166534 100%)',
+      glow: 'rgba(220, 38, 38, 0.4)',
+      border: 'rgba(248, 113, 113, 0.8)',
+      badgeBg: '#fee2e2',
+      badgeText: '#991b1b',
+      badgeLabel: '🎄 MERRY CHRISTMAS'
+    },
+    wishes: {
+      active: '🎄 Merry Christmas! Wishing you, your family, and your team peace, warmth, and joyful commercial milestones during this holiday season.',
+      upcoming: '🎄 Advance Merry Christmas greetings! Prepare your holiday inventory with festive beverage and confectionery slabs.'
+    },
+    quickActions: [
+      'Christmas Festive Beverage Deals',
+      'Year-End Delivery Timelines',
+      'Check VIP Express Shipment Balance'
+    ]
   }
 ];
 
@@ -432,9 +494,12 @@ export function diffKolkataDays(dateStr1: string, dateStr2: string): number {
 export function getFestivalContext(targetDate: Date | string = new Date()): {
   allActiveFestivals: FestivalData[];
   primaryFestival: FestivalData | null;
+  currentFestival: FestivalData | null;
   allUpcomingFestivals: FestivalData[];
   primaryUpcomingFestival: FestivalData | null;
+  upcomingFestival: FestivalData | null;
   isAnyFestivalActive: boolean;
+  isFestivalActive: boolean;
   isAnyFestivalUpcoming: boolean;
   businessDate: string;
 } {
@@ -559,17 +624,472 @@ export function getFestivalContext(targetDate: Date | string = new Date()): {
   return {
     allActiveFestivals: activeFestivals,
     primaryFestival,
+    currentFestival: primaryFestival,
     allUpcomingFestivals: upcomingFestivals,
     primaryUpcomingFestival,
+    upcomingFestival: primaryUpcomingFestival,
     isAnyFestivalActive: activeFestivals.length > 0,
+    isFestivalActive: activeFestivals.length > 0,
     isAnyFestivalUpcoming: upcomingFestivals.length > 0,
     businessDate: currentStr
   };
+}
+
+export function getExactFestivalContext(targetDate: Date | string = new Date()): {
+  isFestivalToday: boolean;
+  festival: FestivalData | null;
+  businessDate: string;
+} {
+  const currentStr = toKolkataDateStr(targetDate);
+  const currentYear = getKolkataYear(targetDate);
+
+  for (const [festKey, festDef] of Object.entries(LUNISOLAR_FESTIVAL_CALENDAR)) {
+    const yearDates = festDef.dates?.[currentYear];
+    if (!yearDates) continue;
+    const exactList: string[] = Array.isArray(yearDates.exact)
+      ? yearDates.exact
+      : [yearDates.end || yearDates.start];
+
+    if (exactList.includes(currentStr)) {
+      return {
+        isFestivalToday: true,
+        festival: {
+          id: festKey,
+          name: festDef.name,
+          hindiName: festDef.hindiName,
+          icon: festDef.icon,
+          category: festDef.category,
+          theme: festDef.theme,
+          wishes: festDef.wishes,
+          quickActions: festDef.quickActions,
+          startDate: currentStr,
+          endDate: currentStr,
+          status: 'active',
+          wish: festDef.wishes.active,
+          daysUntil: 0,
+          isExpired: false,
+        },
+        businessDate: currentStr,
+      };
+    }
+  }
+
+  for (const festDef of FIXED_ANNUAL_FESTIVALS) {
+    const mm = String(festDef.month).padStart(2, '0');
+    const dd = String(festDef.day).padStart(2, '0');
+    const exactDateStr = `${currentYear}-${mm}-${dd}`;
+    if (currentStr === exactDateStr) {
+      return {
+        isFestivalToday: true,
+        festival: {
+          id: festDef.id,
+          name: festDef.name,
+          hindiName: festDef.hindiName,
+          icon: festDef.icon,
+          category: festDef.category,
+          theme: festDef.theme,
+          wishes: festDef.wishes,
+          quickActions: festDef.quickActions,
+          startDate: exactDateStr,
+          endDate: exactDateStr,
+          status: 'active',
+          wish: festDef.wishes.active,
+          daysUntil: 0,
+          isExpired: false,
+        },
+        businessDate: currentStr,
+      };
+    }
+  }
+
+  return {
+    isFestivalToday: false,
+    festival: null,
+    businessDate: currentStr,
+  };
+}
+
+export type DealCardAnimationStyle =
+  | 'fireworks'
+  | 'diyas'
+  | 'holi'
+  | 'surya'
+  | 'snow'
+  | 'tricolor'
+  | 'crescent'
+  | 'kites'
+  | 'lanterns'
+  | 'heritage';
+
+export interface DealCardFestivalTheme {
+  id: string;
+  name: string;
+  icon: string;
+  badgeLabel: string;
+  daysUntil: number;
+  isFestivalDay: boolean;
+  exactDate: string;
+  animationStyle: DealCardAnimationStyle;
+  isDarkSurface: boolean;
+  bgPrimary: string;
+  bgSecondary: string;
+  borderColor: string;
+  glowColor: string;
+  titleColor: string;
+  subtitleColor: string;
+  metaColor: string;
+  badgeBg: string;
+  badgeText: string;
+  validityBg: string;
+  validityBorder: string;
+  validityText: string;
+  buttonBg: string;
+  buttonText: string;
+  particleColors: string[];
+}
+
+const DEAL_CARD_FESTIVAL_PALETTES: Record<
+  string,
+  Omit<DealCardFestivalTheme, 'id' | 'name' | 'icon' | 'daysUntil' | 'isFestivalDay' | 'exactDate'>
+> = {
+  new_year: {
+    badgeLabel: '✨ NEW YEAR EVE & 2027',
+    animationStyle: 'fireworks',
+    isDarkSurface: true,
+    bgPrimary: '#0f172a',
+    bgSecondary: '#1e1b4b',
+    borderColor: '#fbbf24',
+    glowColor: 'rgba(251, 191, 36, 0.35)',
+    titleColor: '#ffffff',
+    subtitleColor: '#e2e8f0',
+    metaColor: '#fde68a',
+    badgeBg: '#f59e0b',
+    badgeText: '#0f172a',
+    validityBg: 'rgba(251, 191, 36, 0.18)',
+    validityBorder: 'rgba(251, 191, 36, 0.55)',
+    validityText: '#fef3c7',
+    buttonBg: '#fbbf24',
+    buttonText: '#0f172a',
+    particleColors: ['#fbbf24', '#f472b6', '#38bdf8', '#fde047'],
+  },
+  diwali: {
+    badgeLabel: '🪔 SHUBH DEEPAWALI',
+    animationStyle: 'diyas',
+    isDarkSurface: true,
+    bgPrimary: '#451a03',
+    bgSecondary: '#7c2d12',
+    borderColor: '#f59e0b',
+    glowColor: 'rgba(245, 158, 11, 0.4)',
+    titleColor: '#fffbeb',
+    subtitleColor: '#fed7aa',
+    metaColor: '#fde68a',
+    badgeBg: '#f59e0b',
+    badgeText: '#451a03',
+    validityBg: 'rgba(251, 191, 36, 0.2)',
+    validityBorder: 'rgba(251, 191, 36, 0.5)',
+    validityText: '#fef3c7',
+    buttonBg: '#fbbf24',
+    buttonText: '#451a03',
+    particleColors: ['#fbbf24', '#fb923c', '#fde047', '#f97316'],
+  },
+  chhath_puja: {
+    badgeLabel: '🌅 CHHATH MAHAPARV',
+    animationStyle: 'surya',
+    isDarkSurface: true,
+    bgPrimary: '#7c2d12',
+    bgSecondary: '#c2410c',
+    borderColor: '#fb923c',
+    glowColor: 'rgba(251, 146, 60, 0.45)',
+    titleColor: '#ffffff',
+    subtitleColor: '#ffedd5',
+    metaColor: '#fde68a',
+    badgeBg: '#fbbf24',
+    badgeText: '#7c2d12',
+    validityBg: 'rgba(255, 237, 213, 0.2)',
+    validityBorder: 'rgba(253, 186, 116, 0.55)',
+    validityText: '#ffedd5',
+    buttonBg: '#fbbf24',
+    buttonText: '#7c2d12',
+    particleColors: ['#fde047', '#fb923c', '#f59e0b', '#ffffff'],
+  },
+  holi: {
+    badgeLabel: '🎨 HAPPY HOLI',
+    animationStyle: 'holi',
+    isDarkSurface: true,
+    bgPrimary: '#3b0764',
+    bgSecondary: '#701a75',
+    borderColor: '#f472b6',
+    glowColor: 'rgba(236, 72, 153, 0.4)',
+    titleColor: '#ffffff',
+    subtitleColor: '#fae8ff',
+    metaColor: '#f9a8d4',
+    badgeBg: '#ec4899',
+    badgeText: '#ffffff',
+    validityBg: 'rgba(244, 114, 182, 0.22)',
+    validityBorder: 'rgba(249, 168, 212, 0.55)',
+    validityText: '#fdf2f8',
+    buttonBg: '#f472b6',
+    buttonText: '#3b0764',
+    particleColors: ['#ec4899', '#22d3ee', '#facc15', '#a3e635'],
+  },
+  christmas: {
+    badgeLabel: '🎄 MERRY CHRISTMAS',
+    animationStyle: 'snow',
+    isDarkSurface: true,
+    bgPrimary: '#064e3b',
+    bgSecondary: '#14532d',
+    borderColor: '#fca5a5',
+    glowColor: 'rgba(220, 38, 38, 0.35)',
+    titleColor: '#ffffff',
+    subtitleColor: '#dcfce7',
+    metaColor: '#fef08a',
+    badgeBg: '#dc2626',
+    badgeText: '#ffffff',
+    validityBg: 'rgba(255, 255, 255, 0.16)',
+    validityBorder: 'rgba(254, 202, 202, 0.5)',
+    validityText: '#fef2f2',
+    buttonBg: '#ef4444',
+    buttonText: '#ffffff',
+    particleColors: ['#ffffff', '#fca5a5', '#fde047', '#86efac'],
+  },
+  republic_day: {
+    badgeLabel: '🇮🇳 REPUBLIC DAY',
+    animationStyle: 'tricolor',
+    isDarkSurface: true,
+    bgPrimary: '#0a1d53',
+    bgSecondary: '#172554',
+    borderColor: '#fb923c',
+    glowColor: 'rgba(255, 103, 31, 0.35)',
+    titleColor: '#ffffff',
+    subtitleColor: '#e2e8f0',
+    metaColor: '#fed7aa',
+    badgeBg: '#ff671f',
+    badgeText: '#ffffff',
+    validityBg: 'rgba(255, 255, 255, 0.14)',
+    validityBorder: 'rgba(253, 186, 116, 0.5)',
+    validityText: '#ffedd5',
+    buttonBg: '#ff671f',
+    buttonText: '#ffffff',
+    particleColors: ['#ff9933', '#ffffff', '#138808', '#fbbf24'],
+  },
+  independence_day: {
+    badgeLabel: '🇮🇳 INDEPENDENCE DAY',
+    animationStyle: 'tricolor',
+    isDarkSurface: true,
+    bgPrimary: '#0a1d53',
+    bgSecondary: '#064e3b',
+    borderColor: '#fb923c',
+    glowColor: 'rgba(255, 103, 31, 0.35)',
+    titleColor: '#ffffff',
+    subtitleColor: '#e2e8f0',
+    metaColor: '#fed7aa',
+    badgeBg: '#ff671f',
+    badgeText: '#ffffff',
+    validityBg: 'rgba(255, 255, 255, 0.14)',
+    validityBorder: 'rgba(253, 186, 116, 0.5)',
+    validityText: '#ffedd5',
+    buttonBg: '#ff671f',
+    buttonText: '#ffffff',
+    particleColors: ['#ff9933', '#ffffff', '#138808', '#fbbf24'],
+  },
+  eid_ul_fitr: {
+    badgeLabel: '🌙 EID MUBARAK',
+    animationStyle: 'crescent',
+    isDarkSurface: true,
+    bgPrimary: '#022c22',
+    bgSecondary: '#065f46',
+    borderColor: '#34d399',
+    glowColor: 'rgba(16, 185, 129, 0.4)',
+    titleColor: '#ffffff',
+    subtitleColor: '#d1fae5',
+    metaColor: '#fde68a',
+    badgeBg: '#10b981',
+    badgeText: '#022c22',
+    validityBg: 'rgba(52, 211, 153, 0.2)',
+    validityBorder: 'rgba(110, 231, 183, 0.5)',
+    validityText: '#ecfdf5',
+    buttonBg: '#34d399',
+    buttonText: '#022c22',
+    particleColors: ['#fde047', '#34d399', '#a7f3d0', '#ffffff'],
+  },
+  dussehra: {
+    badgeLabel: '🏹 VIJAYADASHAMI',
+    animationStyle: 'lanterns',
+    isDarkSurface: true,
+    bgPrimary: '#450a0a',
+    bgSecondary: '#991b1b',
+    borderColor: '#fca5a5',
+    glowColor: 'rgba(220, 38, 38, 0.4)',
+    titleColor: '#ffffff',
+    subtitleColor: '#fee2e2',
+    metaColor: '#fde68a',
+    badgeBg: '#f59e0b',
+    badgeText: '#450a0a',
+    validityBg: 'rgba(254, 202, 202, 0.18)',
+    validityBorder: 'rgba(252, 165, 165, 0.5)',
+    validityText: '#fef2f2',
+    buttonBg: '#fbbf24',
+    buttonText: '#450a0a',
+    particleColors: ['#fbbf24', '#f87171', '#fb923c', '#ffffff'],
+  },
+  makar_sankranti: {
+    badgeLabel: '🪁 MAKAR SANKRANTI',
+    animationStyle: 'kites',
+    isDarkSurface: true,
+    bgPrimary: '#7c2d12',
+    bgSecondary: '#b45309',
+    borderColor: '#fcd34d',
+    glowColor: 'rgba(245, 158, 11, 0.4)',
+    titleColor: '#ffffff',
+    subtitleColor: '#fef3c7',
+    metaColor: '#fde68a',
+    badgeBg: '#f59e0b',
+    badgeText: '#451a03',
+    validityBg: 'rgba(254, 243, 199, 0.2)',
+    validityBorder: 'rgba(252, 211, 77, 0.55)',
+    validityText: '#fef3c7',
+    buttonBg: '#fbbf24',
+    buttonText: '#451a03',
+    particleColors: ['#fde047', '#38bdf8', '#fb7185', '#ffffff'],
+  },
+  guru_nanak_jayanti: {
+    badgeLabel: '🪯 GURPURAB',
+    animationStyle: 'diyas',
+    isDarkSurface: true,
+    bgPrimary: '#78350f',
+    bgSecondary: '#b45309',
+    borderColor: '#fde047',
+    glowColor: 'rgba(245, 158, 11, 0.4)',
+    titleColor: '#ffffff',
+    subtitleColor: '#fef3c7',
+    metaColor: '#fde68a',
+    badgeBg: '#fbbf24',
+    badgeText: '#451a03',
+    validityBg: 'rgba(254, 243, 199, 0.2)',
+    validityBorder: 'rgba(253, 224, 71, 0.55)',
+    validityText: '#fef3c7',
+    buttonBg: '#fbbf24',
+    buttonText: '#451a03',
+    particleColors: ['#fde047', '#fb923c', '#ffffff'],
+  },
+  bihar_diwas: {
+    badgeLabel: '🏛️ BIHAR DIWAS',
+    animationStyle: 'heritage',
+    isDarkSurface: true,
+    bgPrimary: '#0a1d53',
+    bgSecondary: '#1e3a8a',
+    borderColor: '#38bdf8',
+    glowColor: 'rgba(56, 189, 248, 0.35)',
+    titleColor: '#ffffff',
+    subtitleColor: '#dbeafe',
+    metaColor: '#fde68a',
+    badgeBg: '#f97316',
+    badgeText: '#ffffff',
+    validityBg: 'rgba(255, 255, 255, 0.16)',
+    validityBorder: 'rgba(125, 211, 252, 0.5)',
+    validityText: '#e0f2fe',
+    buttonBg: '#f97316',
+    buttonText: '#ffffff',
+    particleColors: ['#38bdf8', '#fb923c', '#fde047', '#ffffff'],
+  },
+  gandhi_jayanti: {
+    badgeLabel: '🕊️ GANDHI JAYANTI',
+    animationStyle: 'tricolor',
+    isDarkSurface: true,
+    bgPrimary: '#1e293b',
+    bgSecondary: '#334155',
+    borderColor: '#cbd5e1',
+    glowColor: 'rgba(148, 163, 184, 0.35)',
+    titleColor: '#ffffff',
+    subtitleColor: '#e2e8f0',
+    metaColor: '#fed7aa',
+    badgeBg: '#ea580c',
+    badgeText: '#ffffff',
+    validityBg: 'rgba(255, 255, 255, 0.16)',
+    validityBorder: 'rgba(203, 213, 225, 0.5)',
+    validityText: '#f1f5f9',
+    buttonBg: '#ea580c',
+    buttonText: '#ffffff',
+    particleColors: ['#fb923c', '#ffffff', '#22c55e'],
+  },
+};
+
+/**
+ * Resolves the Exclusive Deals Card animated festival theme.
+ * Strictly active from 4 days before each festival (`daysUntil === 4`) through
+ * the festival day itself (`daysUntil === 0`). Afterward returns `null` so the
+ * card transitions smoothly back to its default background.
+ */
+export function getDealCardFestivalTheme(
+  targetDate: Date | string = new Date(),
+  windowDaysBefore = 4
+): DealCardFestivalTheme | null {
+  const currentStr = toKolkataDateStr(targetDate);
+  const currentYear = getKolkataYear(targetDate);
+  const years = [currentYear - 1, currentYear, currentYear + 1];
+
+  const candidates: DealCardFestivalTheme[] = [];
+
+  for (const [festKey, festDef] of Object.entries(LUNISOLAR_FESTIVAL_CALENDAR)) {
+    const palette = DEAL_CARD_FESTIVAL_PALETTES[festKey] || DEAL_CARD_FESTIVAL_PALETTES.diwali;
+    for (const yr of years) {
+      const yearDates = festDef.dates?.[yr];
+      if (!yearDates) continue;
+      const exactList: string[] = Array.isArray(yearDates.exact)
+        ? yearDates.exact
+        : [yearDates.end || yearDates.start];
+
+      for (const exactDate of exactList) {
+        const daysUntil = diffKolkataDays(currentStr, exactDate);
+        if (daysUntil >= 0 && daysUntil <= windowDaysBefore) {
+          candidates.push({
+            ...palette,
+            id: festKey,
+            name: festDef.name,
+            icon: festDef.icon,
+            daysUntil,
+            isFestivalDay: daysUntil === 0,
+            exactDate,
+          });
+        }
+      }
+    }
+  }
+
+  for (const festDef of FIXED_ANNUAL_FESTIVALS) {
+    const palette = DEAL_CARD_FESTIVAL_PALETTES[festDef.id] || DEAL_CARD_FESTIVAL_PALETTES.new_year;
+    const mm = String(festDef.month).padStart(2, '0');
+    const dd = String(festDef.day).padStart(2, '0');
+    for (const yr of years) {
+      const exactDate = `${yr}-${mm}-${dd}`;
+      const daysUntil = diffKolkataDays(currentStr, exactDate);
+      if (daysUntil >= 0 && daysUntil <= windowDaysBefore) {
+        candidates.push({
+          ...palette,
+          id: festDef.id,
+          name: festDef.name,
+          icon: festDef.icon,
+          daysUntil,
+          isFestivalDay: daysUntil === 0,
+          exactDate,
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.daysUntil - b.daysUntil);
+  return candidates[0];
 }
 
 export function getFestiveGreetingPrefix(
   targetDate: Date | string = new Date(),
   baseGreeting: string = 'Welcome back'
 ): string {
-  return baseGreeting;
+  const ctx = getExactFestivalContext(targetDate);
+  const fest = ctx.festival;
+  if (!ctx.isFestivalToday || !fest) {
+    return baseGreeting;
+  }
+  return `${fest.icon || '✨'} ${baseGreeting}`;
 }

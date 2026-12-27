@@ -212,10 +212,10 @@ export const BlurredAmbientBackground: React.FC = () => {
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
-      {/* ── 1. Sunlit Warm Amber / Champagne Bloom (Top-Left) ── */}
+      {/* ── 1. Sunlit Warm Amber / Champagne Bloom (Positioned below status bar so top stays crisp clean) ── */}
       <DiffusedOrb
-        top={-100}
-        left={-80}
+        top={70}
+        left={-90}
         translateX={orb1TranslateX}
         translateY={orb1TranslateY}
         scale={orb1Scale}
@@ -264,7 +264,7 @@ export const BlurredAmbientBackground: React.FC = () => {
       />
 
       {/* ── 4. Full-Screen Frosted Glass Diffuser Veil ── */}
-      {/* Glazes over the orbs to blend colors into the background like genuine frosted glass */}
+      {/* Glazes over the orbs cleanly while keeping the top status bar area crisp and colorless */}
       <View
         pointerEvents="none"
         style={[
@@ -272,7 +272,7 @@ export const BlurredAmbientBackground: React.FC = () => {
           {
             backgroundColor: isDark
               ? 'rgba(11, 17, 32, 0.55)'
-              : 'rgba(240, 235, 225, 0.50)',
+              : 'rgba(255, 255, 255, 0.65)',
           },
         ]}
       />

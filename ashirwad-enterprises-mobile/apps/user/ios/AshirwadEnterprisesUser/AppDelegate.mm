@@ -2,6 +2,15 @@
 
 #import <React/RCTBundleURLProvider.h>
 #import <React/RCTLinkingManager.h>
+#import <React/RCTBridgeModule.h>
+#import <React/RCTEventEmitter.h>
+
+@interface RCT_EXTERN_MODULE(AshirwadVoiceModule, RCTEventEmitter)
+RCT_EXTERN_METHOD(speak:(NSString *)text language:(NSString *)language)
+RCT_EXTERN_METHOD(stopSpeaking)
+RCT_EXTERN_METHOD(startListening:(NSString *)language)
+RCT_EXTERN_METHOD(stopListening)
+@end
 
 @implementation AppDelegate
 
@@ -85,6 +94,9 @@
     self.window = appDelegate.window;
     self.window.windowScene = windowScene;
     [self.window makeKeyAndVisible];
+  }
+  for (UIOpenURLContext *urlContext in connectionOptions.URLContexts) {
+    [[UIApplication sharedApplication].delegate application:[UIApplication sharedApplication] openURL:urlContext.URL options:@{}];
   }
 }
 

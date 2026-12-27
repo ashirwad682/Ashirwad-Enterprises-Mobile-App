@@ -12,6 +12,7 @@ import {
   TextInput,
   RefreshControl,
   Modal,
+  BackHandler,
 } from 'react-native';
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
@@ -20,11 +21,69 @@ import { AshirwadCard, AshirwadLiquidBackground } from '@ashirwad/ui';
 import { releaseNotesApi, API_BASE_URL } from '@ashirwad/api';
 import { ReleaseNote, ReleaseType, ReleasePlatform, ReleaseStatus } from '@ashirwad/types';
 import { AshirwadAppUpdateModal } from '../components/AshirwadAppUpdateModal';
+import { AshirwadGlobalHeader } from '../components/AshirwadGlobalHeader';
+import {
+  GitReleaseUpdateService,
+  compareSemver,
+  gitReleaseToReleaseNote,
+  GITHUB_RELEASES_HTML_URL,
+} from '../services/GitReleaseUpdateService';
 
 // =========================================================================
 // FALLBACK BASELINE RELEASES (Zero-latency instant offline render)
 // =========================================================================
 const FALLBACK_RELEASES: ReleaseNote[] = [
+  {
+    id: 'rel-3-0-0-all',
+    version: '3.0.0',
+    build_number: 30,
+    android_build_number: 30,
+    ios_build_number: 30,
+    release_date: '2026-12-27',
+    release_type: 'major',
+    platform: 'all',
+    status: 'published',
+    codename: 'Executive Frosted-Glass UI, GitHub Auto-Update & Omni-Session Engine',
+    summary:
+      'Milestone v3.0.0 release for Android & iOS featuring automated GitHub Releases update detection and 1-tap APK/IPA delivery, a full Frosted Liquid-Glass redesign across Home, Blinkit-style Product Catalog, Checkout, Orders, Commercial Wallet, Analytics, Profile, and Settings, plus multi-device Active Sessions sync and biometric auto-unlock.',
+    highlights: [
+      'GitHub Releases Auto-Update Engine with instant push notifications & 1-tap APK/IPA installation',
+      'Complete Frosted Liquid-Glass UI across Home, Blinkit-style Product Catalog, Cart & Checkout',
+      'Commercial Metal Debit Card Wallet with full Statement view & instant Razorpay/COD reliability',
+      'Executive Tracking Orders, Analytics Dashboard, Profile & KYC Verification, and Settings Hub',
+      'Multi-Device Active Sessions sync with interactive pan/zoom Leaflet GPS Map',
+      'Video Welcome & Face ID / Fingerprint Auto-Unlock App Lock with 3-attempt PIN fallback',
+    ],
+    new_features: [
+      'Automated GitHub Releases watcher (ashirwad682/Ashirwad-Enterprises-Mobile-App) with push notifications & progress downloader',
+      'Blinkit-inspired Product Catalog grid with scroll-aware disappearing header, Product Image Detail view & live slab offers',
+      'Premium Metal Debit Card Commercial Wallet with top-bar Statement drawer and full transaction telemetry',
+      'Standalone multi-page Legal & Compliance Portal + Registration 18+ Policy & Guidelines compliance card',
+      'Real interactive Leaflet pan/zoom Map inside Active Sessions & Hardware GPS Login Gate',
+      'Enhanced AI Assistant & Voice Chat with auto-detect speech dispatch and IST festival celebration engine',
+    ],
+    improvements: [
+      'Unified global header spacing across all Android & iOS screens with smooth hardware back & swipe-back alignment',
+      'Google Sign-In deep-link callback preserves mobile session natively without bouncing back to browser',
+      'Profile verification, Support Ticket triage, and Order Success animation streamlined in Light & Dark modes',
+    ],
+    bug_fixes: [
+      'Fixed Other Active Devices visibility & heartbeat synchronization across browser and mobile sessions',
+      'Fixed Razorpay checkout callback handling and server auto-refund exception during pre-orders/orders',
+      'Fixed Related Products View All crash and AshirwadPolicyModal scroll-to-unlock layout overflow',
+      'Fixed stock notification formatting and Mark All Read header action in Notifications Center',
+    ],
+    security_updates: [
+      'Automatic Face ID / Fingerprint unlock on cold start with automatic 4-digit App PIN fallback after 3 failed attempts',
+      'Strict hardware GPS coordinate binding during login and active-session telemetry validation',
+    ],
+    database_and_sync: [
+      'Dual-channel Active Sessions merge combining backend API and Supabase user_sessions with instant remote revocation',
+      'GitHub Releases + Supabase fallback release feed parity across Android (versionCode 30) and iOS (Build 30)',
+    ],
+    known_issues: [],
+    is_current: true,
+  },
   {
     id: 'rel-2-8-0-all',
     version: '2.8.0',
@@ -74,7 +133,7 @@ const FALLBACK_RELEASES: ReleaseNote[] = [
       'Full synchronization with web portal commit 935fe04 and PepsiCo distribution architecture',
     ],
     known_issues: [],
-    is_current: true,
+    is_current: false,
   },
   {
     id: 'rel-2-7-1-all',
@@ -309,8 +368,8 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
   const configVersion = (Constants as any)?.expoConfig?.version;
   const configBuild = (Constants as any)?.expoConfig?.ios?.buildNumber || (Constants as any)?.expoConfig?.android?.versionCode;
 
-  const nativeAppVersion = (rawNativeVersion && rawNativeVersion !== '1.0.0') ? rawNativeVersion : (configVersion || '2.8.0');
-  const nativeBuildNumber = (rawNativeBuild && rawNativeBuild !== '1') ? String(rawNativeBuild) : String(configBuild || '29');
+  const nativeAppVersion = (rawNativeVersion && rawNativeVersion !== '1.0.0') ? rawNativeVersion : (configVersion || '3.0.0');
+  const nativeBuildNumber = (rawNativeBuild && rawNativeBuild !== '1') ? String(rawNativeBuild) : String(configBuild || '30');
   const runningPlatform = Platform.OS === 'ios' ? 'iOS' : Platform.OS === 'android' ? 'Android' : 'Web';
 
   // State
@@ -333,7 +392,28 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
   const [showAuditModal, setShowAuditModal] = useState<boolean>(false);
   const [showUpdateModal, setShowUpdateModal] = useState<boolean>(false);
 
-  // Fetch release notes from backend/Supabase
+  // Align Android hardware Back / Swipe Back with open modals
+  useEffect(() => {
+    const onBackPress = () => {
+      if (showAuditModal) {
+        setShowAuditModal(false);
+        return true;
+      }
+      if (showUpdateModal) {
+        setShowUpdateModal(false);
+        return true;
+      }
+      return false;
+    };
+    const unregister = navigation?.registerBackHandler?.(onBackPress);
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => {
+      unregister?.();
+      sub.remove();
+    };
+  }, [navigation, showAuditModal, showUpdateModal]);
+
+  // Fetch release notes from GitHub Releases + backend/Supabase
   const loadReleaseNotes = useCallback(async (isPullRefresh = false) => {
     if (isPullRefresh) {
       setIsRefreshing(true);
@@ -343,18 +423,52 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
     setFetchError(null);
 
     try {
-      const data = await releaseNotesApi.getReleaseNotes({
-        platform: selectedPlatform !== 'all' ? selectedPlatform : undefined,
-        type: selectedType !== 'all' ? selectedType : undefined,
-        search: searchQuery.trim() || undefined,
-        forceRefresh: isPullRefresh,
-      });
+      const [gitList, data] = await Promise.all([
+        GitReleaseUpdateService.fetchGitReleases(isPullRefresh).catch(() => []),
+        releaseNotesApi
+          .getReleaseNotes({
+            platform: selectedPlatform !== 'all' ? selectedPlatform : undefined,
+            type: selectedType !== 'all' ? selectedType : undefined,
+            search: searchQuery.trim() || undefined,
+            forceRefresh: isPullRefresh,
+          })
+          .catch(() => null),
+      ]);
 
-      if (data && Array.isArray(data.releases) && data.releases.length > 0) {
-        setReleases(data.releases);
-      } else {
-        setReleases(FALLBACK_RELEASES);
+      const mergedByVersion = new Map<string, ReleaseNote>();
+
+      for (const fallbackRel of FALLBACK_RELEASES) {
+        mergedByVersion.set(fallbackRel.version, {
+          ...fallbackRel,
+          is_current: compareSemver(fallbackRel.version, nativeAppVersion) === 0,
+        });
       }
+
+      if (data && Array.isArray(data.releases)) {
+        for (const apiRel of data.releases) {
+          const prev = mergedByVersion.get(apiRel.version);
+          mergedByVersion.set(apiRel.version, { ...(prev || {}), ...apiRel });
+        }
+      }
+
+      for (const gitRel of gitList) {
+        const asNote = gitReleaseToReleaseNote(gitRel, nativeAppVersion);
+        const prev = mergedByVersion.get(gitRel.version);
+        mergedByVersion.set(gitRel.version, {
+          ...asNote,
+          ...(prev || {}),
+          highlights:
+            prev?.highlights && prev.highlights.length > 0 ? prev.highlights : asNote.highlights,
+          download_url: (asNote as any).download_url,
+          release_html_url: (asNote as any).release_html_url,
+          is_current: compareSemver(gitRel.version, nativeAppVersion) === 0,
+        } as ReleaseNote);
+      }
+
+      const sorted = Array.from(mergedByVersion.values()).sort((a, b) =>
+        compareSemver(b.version, a.version)
+      );
+      setReleases(sorted.length > 0 ? sorted : FALLBACK_RELEASES);
     } catch (err: any) {
       console.warn('[VersionDetailsScreen] Fetch error:', err?.message);
       setFetchError('Could not sync latest notes with server. Showing cached baseline.');
@@ -363,7 +477,7 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [selectedPlatform, selectedType, searchQuery]);
+  }, [selectedPlatform, selectedType, searchQuery, nativeAppVersion]);
 
   useEffect(() => {
     loadReleaseNotes(false);
@@ -375,9 +489,10 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
   }, [releases]);
 
   const isUpdateAvailable = useMemo(() => {
-    const latestVer = latestRelease?.version || '2.8.0';
-    const targetBuild = Number(latestRelease?.build_number || latestRelease?.android_build_number || 29);
-    return nativeAppVersion < latestVer || Number(nativeBuildNumber) < targetBuild;
+    const latestVer = latestRelease?.version || '3.0.0';
+    const targetBuild = Number(latestRelease?.build_number || latestRelease?.android_build_number || 30);
+    const cmp = compareSemver(latestVer, nativeAppVersion);
+    return cmp > 0 || (cmp === 0 && Number(nativeBuildNumber) < targetBuild);
   }, [latestRelease, nativeAppVersion, nativeBuildNumber]);
 
   // Filtered historical releases (excluding the top featured latest release for the timeline feed)
@@ -416,27 +531,34 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
     }));
   };
 
-  // Check for updates logic with realistic verification feedback
-  const handleCheckUpdate = () => {
+  // Check for live updates directly from GitHub Releases
+  const handleCheckUpdate = async () => {
     setIsCheckingUpdate(true);
-    setTimeout(() => {
-      setIsCheckingUpdate(false);
-      const latestVer = latestRelease?.version || '2.8.0';
-      const isUpToDate = !isUpdateAvailable;
+    try {
+      const checkRes = await GitReleaseUpdateService.checkForUpdates({
+        currentVersion: nativeAppVersion,
+        currentBuild: Number(nativeBuildNumber) || 30,
+        force: true,
+        notifyIfNew: true,
+      });
 
-      if (isUpToDate) {
+      await loadReleaseNotes(true);
+
+      const latestVer = checkRes.latestRelease?.version || latestRelease?.version || '3.0.0';
+      if (!checkRes.hasUpdate && !isUpdateAvailable) {
         Alert.alert(
           'System Verified Up to Date ✅',
-          `Ashirwad Connect is running the current verified mainline release.\n\n• Version: v${nativeAppVersion}\n• Build: #${nativeBuildNumber}\n• Platform: ${runningPlatform}\n• Security Enclave: Active & Synchronized\n\nNo newer packages detected on the server distribution channel.`,
+          `Ashirwad Connect is running the current verified GitHub mainline release.\n\n• Version: v${nativeAppVersion}\n• Build: #${nativeBuildNumber}\n• Platform: ${runningPlatform}\n• Source: github.com/ashirwad682/Ashirwad-Enterprises-Mobile-App\n\nNo newer updates detected.`,
           [
-            { text: 'Perform Re-download / Install', onPress: () => setShowUpdateModal(true) },
+            { text: 'Re-download / GitHub Package', onPress: () => setShowUpdateModal(true) },
             { text: 'Great!', style: 'default' },
           ]
         );
       } else {
+        const summaryMsg = checkRes.latestRelease?.summary || latestRelease.summary;
         Alert.alert(
-          'Update Available 🚀',
-          `A newer release (v${latestVer}) is available on the distribution server.\n\nSummary: ${latestRelease.summary}`,
+          'GitHub Update Available 🚀',
+          `A newer release (v${latestVer}) is published on GitHub Releases.\n\nSummary: ${summaryMsg}`,
           [
             { text: '⚡ Update App Now', onPress: () => setShowUpdateModal(true) },
             { text: 'View Release Notes', onPress: () => toggleExpand(latestVer) },
@@ -444,7 +566,9 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
           ]
         );
       }
-    }, 600);
+    } finally {
+      setIsCheckingUpdate(false);
+    }
   };
 
   // Share release notes
@@ -711,6 +835,17 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
 
   return (
     <AshirwadLiquidBackground>
+      {/* Unified Global Brand Header */}
+      <AshirwadGlobalHeader
+        showBack={true}
+        onBack={() => {
+          if (navigation?.goBack) navigation.goBack();
+          else if (navigation?.navigate) navigation.navigate('Home');
+        }}
+        title="App Version & Releases"
+        showNotificationBell={false}
+      />
+
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: 16, paddingBottom: 130 }}
@@ -1553,7 +1688,7 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
           currentVersion={nativeAppVersion}
           currentBuild={String(nativeBuildNumber)}
           latestVersion={latestRelease.version}
-          latestBuild={String(latestRelease.build_number || latestRelease.android_build_number || 29)}
+          latestBuild={String(latestRelease.build_number || latestRelease.android_build_number || 30)}
           summary={latestRelease.summary}
           highlights={latestRelease.highlights}
           downloadUrl={
@@ -1561,8 +1696,10 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
               ? ((latestRelease as any).download_url.startsWith('http')
                   ? (latestRelease as any).download_url
                   : `${API_BASE_URL}${(latestRelease as any).download_url.startsWith('/') ? '' : '/'}${(latestRelease as any).download_url}`)
-              : `${API_BASE_URL}/api/app-version/download`
+              : GITHUB_RELEASES_HTML_URL
           }
+          releaseHtmlUrl={(latestRelease as any).release_html_url || GITHUB_RELEASES_HTML_URL}
+          source="github_release"
           mandatory={(latestRelease as any).is_mandatory}
         />
 
@@ -1594,6 +1731,38 @@ export const VersionDetailsScreen: React.FC<VersionDetailsScreenProps> = ({ navi
 export default VersionDetailsScreen;
 
 const styles = StyleSheet.create({
+  topNavBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'ios' ? 10 : 10,
+    paddingBottom: 10,
+    minHeight: 56,
+    borderBottomWidth: 1,
+  },
+  topBackBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topBackArrow: {
+    fontSize: 22,
+    fontWeight: '700',
+    marginTop: -2,
+  },
+  topHeaderTitle: {
+    fontSize: 16.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  topHeaderSub: {
+    fontSize: 11,
+    marginTop: 1,
+    fontWeight: '600',
+  },
   // Top Beacon
   topBeaconHeader: {
     marginBottom: 16,

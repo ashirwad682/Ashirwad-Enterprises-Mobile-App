@@ -1,24 +1,37 @@
 /**
  * Live Location Service for Ashirwad User App
- * Multi-layer live geolocation resolver with GPS, reverse geocoding, and network IP fallback.
- * Uses safe Promise timeouts (no AbortController errors) and HTTPS endpoints compliant with iOS ATS.
+ * Mirrors website sessionTelemetry.js strict hardware GPS verification + reverse geocoding + continuous watch.
+ * Uses safe Promise timeouts (no AbortController RedBox errors) and HTTPS endpoints compliant with iOS ATS.
  */
 
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules } from 'react-native';
 
 export interface LiveLocationResult {
   city: string;
   state: string;
   country: string;
+  locality?: string;
+  postcode?: string;
   latitude: number;
   longitude: number;
   label: string;
+  location_label: string;
   accuracy?: number;
+  is_gps: boolean;
   source: 'gps' | 'network_ip' | 'depot_default';
   timestamp: number;
+  detected_at: string;
 }
 
-// Ashirwad Central Hub / Headquarters default fallback
+export interface StrictLocationResponse {
+  ok: boolean;
+  status: 'granted' | 'denied' | 'unavailable';
+  canAskAgain: boolean;
+  location?: LiveLocationResult;
+  error?: string;
+}
+
+// Legacy reference constant retained for backward compatibility where explicit fallback is needed
 export const ASHIRWAD_CENTRAL_DEPOT: LiveLocationResult = {
   city: 'Patna',
   state: 'Bihar',
@@ -26,17 +39,29 @@ export const ASHIRWAD_CENTRAL_DEPOT: LiveLocationResult = {
   latitude: 25.5941,
   longitude: 85.1376,
   label: 'Patna, Bihar, India',
+  location_label: 'Patna, Bihar, India',
+  is_gps: false,
   source: 'depot_default',
   timestamp: Date.now(),
+  detected_at: new Date().toISOString(),
 };
 
-// In-memory cache for fast lookups
 let cachedLocation: LiveLocationResult | null = null;
-const geocodeCache = new Map<string, { city: string; state: string; country: string; label: string }>();
+const geocodeCache = new Map<
+  string,
+  { city: string; state: string; country: string; locality?: string; postcode?: string; label: string }
+>();
+
+export function clearCachedDeviceLocation(): void {
+  cachedLocation = null;
+}
+
+export function getCachedDeviceLocation(): LiveLocationResult | null {
+  return cachedLocation;
+}
 
 /**
- * Safe fetch helper that uses Promise.race for timeouts.
- * Completely avoids AbortController.abort() which triggers "Network request timed out" RedBox errors in React Native.
+ * Safe fetch helper using Promise.race timeouts (avoids RN AbortController RedBox errors).
  */
 async function safeFetchJson<T = any>(url: string, timeoutMs = 3000): Promise<T | null> {
   try {
@@ -71,48 +96,139 @@ async function safeFetchJson<T = any>(url: string, timeoutMs = 3000): Promise<T 
   }
 }
 
+function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    let done = false;
+    const id = setTimeout(() => {
+      if (!done) {
+        done = true;
+        resolve(null);
+      }
+    }, timeoutMs);
+
+    promise
+      .then((res) => {
+        if (!done) {
+          done = true;
+          clearTimeout(id);
+          resolve(res);
+        }
+      })
+      .catch(() => {
+        if (!done) {
+          done = true;
+          clearTimeout(id);
+          resolve(null);
+        }
+      });
+  });
+}
+
 /**
  * Checks if expo-location native module is registered in the current runtime.
  */
 export const isExpoLocationAvailable = (): boolean => {
   try {
-    const { NativeModulesProxy } = require('expo-modules-core');
-    if (NativeModulesProxy && NativeModulesProxy.ExpoLocation) return true;
+    const core = require('expo-modules-core');
+    if (typeof core?.requireOptionalNativeModule === 'function') {
+      if (core.requireOptionalNativeModule('ExpoLocation')) return true;
+    }
+    if (core?.NativeModulesProxy?.ExpoLocation) return true;
     if (NativeModules && (NativeModules.ExpoLocation || NativeModules.EXLocation)) return true;
+    const Location = require('expo-location');
+    if (Location && typeof Location.getForegroundPermissionsAsync === 'function') {
+      return true;
+    }
   } catch (_) {}
   return false;
 };
 
 /**
- * Reverse geocode latitude and longitude to obtain real city, state, country, and readable label.
+ * Inspect current foreground location permission without prompting.
+ */
+export async function getLocationPermissionState(): Promise<{
+  status: 'granted' | 'denied' | 'undetermined' | 'unavailable';
+  canAskAgain: boolean;
+}> {
+  if (!isExpoLocationAvailable()) {
+    return { status: 'unavailable', canAskAgain: false };
+  }
+  try {
+    const Location = require('expo-location');
+    const perm = await Location.getForegroundPermissionsAsync();
+    const canAskAgain = perm?.canAskAgain !== false;
+    if (perm?.status === 'granted') return { status: 'granted', canAskAgain };
+    if (perm?.status === 'denied') return { status: 'denied', canAskAgain };
+    return { status: 'undetermined', canAskAgain };
+  } catch (_) {
+    return { status: 'unavailable', canAskAgain: false };
+  }
+}
+
+/**
+ * Format clean exact address label matching website reverseGeocodeCoordinates.
+ */
+function buildExactLabel(parts: {
+  locality?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  latitude: number;
+  longitude: number;
+}): string {
+  const uniqueParts: string[] = [];
+  for (const raw of [parts.locality, parts.city, parts.state, parts.country]) {
+    const val = (raw || '').trim();
+    if (!val) continue;
+    const lower = val.toLowerCase();
+    if (!uniqueParts.some((p) => p.toLowerCase() === lower)) {
+      uniqueParts.push(val);
+    }
+  }
+  return uniqueParts.length > 0
+    ? uniqueParts.join(', ')
+    : `${Number(parts.latitude).toFixed(4)}°, ${Number(parts.longitude).toFixed(4)}°`;
+}
+
+/**
+ * Reverse geocode latitude & longitude using native OS geocoder + BigDataCloud + Nominatim.
  */
 export async function reverseGeocodeCoordinates(
   latitude: number,
   longitude: number
-): Promise<{ city: string; state: string; country: string; label: string } | null> {
-  const cacheKey = `${Number(latitude).toFixed(2)},${Number(longitude).toFixed(2)}`;
+): Promise<{
+  city: string;
+  state: string;
+  country: string;
+  locality?: string;
+  postcode?: string;
+  label: string;
+} | null> {
+  const cacheKey = `${Number(latitude).toFixed(3)},${Number(longitude).toFixed(3)}`;
   if (geocodeCache.has(cacheKey)) {
     return geocodeCache.get(cacheKey)!;
   }
 
-  // 1. Primary fast reverse geocoder (BigDataCloud - HTTPS)
+  // 1. Primary web reverse geocoder (BigDataCloud - matches website sessionTelemetry.js)
   try {
     const data = await safeFetchJson<any>(
       `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`,
-      2500
+      2800
     );
 
-    if (data) {
-      const city = data.city || data.locality || data.principalSubdivision || '';
-      const state = data.principalSubdivision || '';
-      const country = data.countryName || 'India';
-      const parts = [city, state, country].filter(Boolean);
-      const label = parts.length > 0 ? parts.join(', ') : `${Number(latitude).toFixed(4)}°, ${Number(longitude).toFixed(4)}°`;
+    if (data && (data.city || data.locality || data.principalSubdivision)) {
+      const locality = (data.locality || '').trim();
+      const city = (data.city || data.locality || data.principalSubdivision || '').trim();
+      const state = (data.principalSubdivision || '').trim();
+      const country = (data.countryName || 'India').trim();
+      const label = buildExactLabel({ locality, city, state, country, latitude, longitude });
 
       const result = {
-        city: city || 'Patna',
-        state: state || 'Bihar',
+        city: city || 'Unavailable',
+        state: state || 'Unavailable',
         country: country || 'India',
+        locality,
+        postcode: data.postcode || '',
         label,
       };
       geocodeCache.set(cacheKey, result);
@@ -120,49 +236,313 @@ export async function reverseGeocodeCoordinates(
     }
   } catch (_) {}
 
-  // 2. Secondary fallback (Nominatim - HTTPS)
+  // 2. Native OS reverse geocoder (Apple CoreLocation / Android Geocoder)
+  if (isExpoLocationAvailable()) {
+    try {
+      const Location = require('expo-location');
+      const nativePlaces = await raceWithTimeout<any[]>(
+        Location.reverseGeocodeAsync({ latitude, longitude }),
+        2500
+      );
+      const place = Array.isArray(nativePlaces) && nativePlaces[0] ? nativePlaces[0] : null;
+      if (place) {
+        const locality = (place.subregion || place.district || place.name || '').trim();
+        const city = (place.city || place.subregion || place.district || '').trim();
+        const state = (place.region || '').trim();
+        const country = (place.country || 'India').trim();
+        const label = buildExactLabel({ locality, city, state, country, latitude, longitude });
+        const result = {
+          city: city || 'Unavailable',
+          state: state || 'Unavailable',
+          country: country || 'India',
+          locality,
+          postcode: place.postalCode || '',
+          label,
+        };
+        geocodeCache.set(cacheKey, result);
+        return result;
+      }
+    } catch (_) {}
+  }
+
+  // 3. Secondary fallback (Nominatim)
   try {
     const data2 = await safeFetchJson<any>(
       `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`,
-      2500
+      2800
     );
-
     if (data2) {
       const addr = data2.address || {};
-      const city = addr.city || addr.town || addr.village || addr.county || '';
-      const state = addr.state || '';
-      const country = addr.country || 'India';
-      const parts = [city, state, country].filter(Boolean);
-
+      const locality = (addr.suburb || addr.neighbourhood || addr.road || '').trim();
+      const city = (addr.city || addr.town || addr.village || addr.county || '').trim();
+      const state = (addr.state || '').trim();
+      const country = (addr.country || 'India').trim();
+      const label = buildExactLabel({ locality, city, state, country, latitude, longitude });
       const result = {
-        city: city || 'Patna',
-        state: state || 'Bihar',
+        city: city || 'Unavailable',
+        state: state || 'Unavailable',
         country: country || 'India',
-        label: parts.length > 0 ? parts.join(', ') : `${Number(latitude).toFixed(4)}°, ${Number(longitude).toFixed(4)}°`,
+        locality,
+        postcode: addr.postcode || '',
+        label,
       };
       geocodeCache.set(cacheKey, result);
       return result;
     }
   } catch (_) {}
 
-  return null;
+  const fallback = {
+    city: 'Unavailable',
+    state: 'Unavailable',
+    country: 'India',
+    label: `${Number(latitude).toFixed(4)}°, ${Number(longitude).toFixed(4)}°`,
+  };
+  geocodeCache.set(cacheKey, fallback);
+  return fallback;
 }
 
 /**
- * Fast network/IP-based geolocation lookup using pure HTTPS endpoints.
+ * Resolve fresh hardware GPS fix once permission is granted.
+ */
+async function readFreshHardwareGpsPosition(): Promise<LiveLocationResult | null> {
+  if (!isExpoLocationAvailable()) return null;
+  const Location = require('expo-location');
+
+  let position = await raceWithTimeout<any>(
+    Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.High,
+    }),
+    7500
+  );
+
+  // If high-accuracy lock timed out indoors, try balanced accuracy before last known recent (<30s)
+  if (!position?.coords?.latitude) {
+    position = await raceWithTimeout<any>(
+      Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      }),
+      4500
+    );
+  }
+
+  if (!position?.coords?.latitude) {
+    position = await raceWithTimeout<any>(
+      Location.getLastKnownPositionAsync({
+        maxAge: 30000,
+        requiredAccuracy: 150,
+      }),
+      2000
+    );
+  }
+
+  if (!position?.coords?.latitude || !position?.coords?.longitude) {
+    return null;
+  }
+
+  const lat = Number(position.coords.latitude.toFixed(6));
+  const lon = Number(position.coords.longitude.toFixed(6));
+  const accuracy = position.coords.accuracy != null ? Math.round(position.coords.accuracy) : undefined;
+  const geo = await reverseGeocodeCoordinates(lat, lon);
+  const label = geo?.label || `${lat.toFixed(4)}°, ${lon.toFixed(4)}°`;
+
+  const result: LiveLocationResult = {
+    city: geo?.city || 'Unavailable',
+    state: geo?.state || 'Unavailable',
+    country: geo?.country || 'India',
+    locality: geo?.locality,
+    postcode: geo?.postcode,
+    latitude: lat,
+    longitude: lon,
+    label,
+    location_label: label,
+    accuracy,
+    is_gps: true,
+    source: 'gps',
+    timestamp: Date.now(),
+    detected_at: new Date().toISOString(),
+  };
+
+  cachedLocation = result;
+  return result;
+}
+
+/**
+ * Strict Device Hardware GPS Location Request (Mirrors website requestDeviceGpsLocation(true)).
+ * - Never returns fake hardcoded Patna fallback when permission is denied or hardware GPS fails.
+ * - Clears cachedLocation immediately on permission denial.
+ */
+export async function requestStrictDeviceGpsLocation(
+  promptIfNeeded = true
+): Promise<StrictLocationResponse> {
+  if (!isExpoLocationAvailable()) {
+    clearCachedDeviceLocation();
+    return {
+      ok: false,
+      status: 'unavailable',
+      canAskAgain: false,
+      error: 'Native location module is unavailable in this build.',
+    };
+  }
+
+  try {
+    const Location = require('expo-location');
+    const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
+    if (!servicesEnabled) {
+      clearCachedDeviceLocation();
+      return {
+        ok: false,
+        status: 'denied',
+        canAskAgain: true,
+        error: 'Device Location Services (GPS) are turned off. Please enable Location Services in device Settings.',
+      };
+    }
+
+    let perm = await Location.getForegroundPermissionsAsync();
+    if (perm?.status !== 'granted' && promptIfNeeded && perm?.canAskAgain !== false) {
+      perm = await Location.requestForegroundPermissionsAsync();
+    }
+
+    const canAskAgain = perm?.canAskAgain !== false;
+    if (perm?.status !== 'granted') {
+      clearCachedDeviceLocation();
+      return {
+        ok: false,
+        status: 'denied',
+        canAskAgain,
+        error: canAskAgain
+          ? 'Location permission is required. Please allow location access to verify your device and sign in.'
+          : 'Location permission is blocked in device Settings. Please enable Location Access for Ashirwad Connect in Settings.',
+      };
+    }
+
+    const loc = await readFreshHardwareGpsPosition();
+    if (!loc || !loc.is_gps) {
+      clearCachedDeviceLocation();
+      return {
+        ok: false,
+        status: 'denied',
+        canAskAgain: true,
+        error: 'Accurate device GPS coordinates could not be acquired. Please check GPS signal and try again.',
+      };
+    }
+
+    return {
+      ok: true,
+      status: 'granted',
+      canAskAgain: true,
+      location: loc,
+    };
+  } catch (err: any) {
+    clearCachedDeviceLocation();
+    return {
+      ok: false,
+      status: 'denied',
+      canAskAgain: true,
+      error: err?.message || 'Unable to verify device GPS location.',
+    };
+  }
+}
+
+/**
+ * Watch live device GPS location continuously (mirrors website watchDeviceGpsLocation).
+ * Invokes callback whenever position moves by > ~12 meters. Returns cleanup function.
+ */
+export function watchDeviceGpsLocation(
+  onLocation: (loc: LiveLocationResult) => void,
+  onPermissionDenied?: () => void
+): () => void {
+  if (!isExpoLocationAvailable()) {
+    return () => {};
+  }
+
+  let subscription: { remove: () => void } | null = null;
+  let cancelled = false;
+  let lastLat: number | null = null;
+  let lastLon: number | null = null;
+
+  (async () => {
+    try {
+      const Location = require('expo-location');
+      const perm = await Location.getForegroundPermissionsAsync();
+      if (perm?.status !== 'granted') {
+        if (!cancelled) onPermissionDenied?.();
+        return;
+      }
+
+      const sub = await Location.watchPositionAsync(
+        {
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 8000,
+          distanceInterval: 15,
+        },
+        async (pos: any) => {
+          if (cancelled || !pos?.coords?.latitude || !pos?.coords?.longitude) return;
+
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lon = Number(pos.coords.longitude.toFixed(6));
+
+          if (lastLat !== null && lastLon !== null) {
+            if (Math.abs(lat - lastLat) < 0.0001 && Math.abs(lon - lastLon) < 0.0001) {
+              return;
+            }
+          }
+          lastLat = lat;
+          lastLon = lon;
+
+          const accuracy = pos.coords.accuracy != null ? Math.round(pos.coords.accuracy) : undefined;
+          const geo = await reverseGeocodeCoordinates(lat, lon);
+          const label = geo?.label || `${lat.toFixed(4)}°, ${lon.toFixed(4)}°`;
+
+          const updated: LiveLocationResult = {
+            city: geo?.city || 'Unavailable',
+            state: geo?.state || 'Unavailable',
+            country: geo?.country || 'India',
+            locality: geo?.locality,
+            postcode: geo?.postcode,
+            latitude: lat,
+            longitude: lon,
+            label,
+            location_label: label,
+            accuracy,
+            is_gps: true,
+            source: 'gps',
+            timestamp: Date.now(),
+            detected_at: new Date().toISOString(),
+          };
+          cachedLocation = updated;
+          if (!cancelled) onLocation(updated);
+        }
+      );
+
+      if (cancelled) {
+        sub?.remove?.();
+      } else {
+        subscription = sub;
+      }
+    } catch (_) {}
+  })();
+
+  return () => {
+    cancelled = true;
+    try {
+      subscription?.remove?.();
+    } catch (_) {}
+  };
+}
+
+/**
+ * Network/IP-based geolocation lookup using pure HTTPS endpoints (non-strict fallback helper).
  */
 export async function fetchNetworkIpLocation(): Promise<LiveLocationResult | null> {
-  // 1. ipwho.is (Pure HTTPS, fast, accurate Indian ISP resolution)
   try {
     const data = await safeFetchJson<any>('https://ipwho.is/', 2500);
-
     if (data && data.success) {
-      const city = data.city || 'Patna';
-      const state = data.region || 'Bihar';
+      const city = data.city || 'Unavailable';
+      const state = data.region || 'Unavailable';
       const country = data.country || 'India';
       const lat = data.latitude != null ? Number(Number(data.latitude).toFixed(4)) : 25.5941;
       const lon = data.longitude != null ? Number(Number(data.longitude).toFixed(4)) : 85.1376;
-      const parts = [city, state, country].filter(Boolean);
+      const label = buildExactLabel({ city, state, country, latitude: lat, longitude: lon });
 
       return {
         city,
@@ -170,26 +550,25 @@ export async function fetchNetworkIpLocation(): Promise<LiveLocationResult | nul
         country,
         latitude: lat,
         longitude: lon,
-        label: parts.length > 0 ? parts.join(', ') : 'Patna, Bihar, India',
+        label,
+        location_label: label,
+        is_gps: false,
         source: 'network_ip',
         timestamp: Date.now(),
+        detected_at: new Date().toISOString(),
       };
     }
   } catch (_) {}
 
-  // 2. BigDataCloud client-info (Pure HTTPS secondary fallback)
   try {
-    const bdcData = await safeFetchJson<any>(
-      'https://api.bigdatacloud.net/data/client-info',
-      2500
-    );
+    const bdcData = await safeFetchJson<any>('https://api.bigdatacloud.net/data/client-info', 2500);
     if (bdcData) {
-      const city = bdcData.city || 'Patna';
-      const state = bdcData.principalSubdivision || 'Bihar';
+      const city = bdcData.city || 'Unavailable';
+      const state = bdcData.principalSubdivision || 'Unavailable';
       const country = bdcData.countryName || 'India';
       const lat = bdcData.latitude ? Number(Number(bdcData.latitude).toFixed(4)) : 25.5941;
       const lon = bdcData.longitude ? Number(Number(bdcData.longitude).toFixed(4)) : 85.1376;
-      const parts = [city, state, country].filter(Boolean);
+      const label = buildExactLabel({ city, state, country, latitude: lat, longitude: lon });
 
       return {
         city,
@@ -197,9 +576,12 @@ export async function fetchNetworkIpLocation(): Promise<LiveLocationResult | nul
         country,
         latitude: lat,
         longitude: lon,
-        label: parts.length > 0 ? parts.join(', ') : 'Patna, Bihar, India',
+        label,
+        location_label: label,
+        is_gps: false,
         source: 'network_ip',
         timestamp: Date.now(),
+        detected_at: new Date().toISOString(),
       };
     }
   } catch (_) {}
@@ -208,64 +590,24 @@ export async function fetchNetworkIpLocation(): Promise<LiveLocationResult | nul
 }
 
 /**
- * Request real device live location:
- * 1. Native GPS via expo-location if available and permitted
- * 2. Network IP Geolocation
- * 3. Ashirwad Central Hub depot default
+ * Convenience resolver for non-gating screens (prefers real hardware GPS when permitted).
  */
 export async function getLiveDeviceLocation(forceRefresh = false): Promise<LiveLocationResult> {
   if (!forceRefresh && cachedLocation && Date.now() - cachedLocation.timestamp < 30000) {
     return cachedLocation;
   }
 
-  // 1. Try Native Expo Location (Hardware GPS / CoreLocation) if module is linked
-  if (isExpoLocationAvailable()) {
-    try {
-      const Location = require('expo-location');
-      const { status } = await Location.requestForegroundPermissionsAsync().catch(() => ({ status: 'denied' }));
-      if (status === 'granted') {
-        const position = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        }).catch(() => null);
-
-        if (position?.coords?.latitude && position?.coords?.longitude) {
-          const lat = Number(position.coords.latitude.toFixed(4));
-          const lon = Number(position.coords.longitude.toFixed(4));
-          const accuracy = Math.round(position.coords.accuracy || 10);
-
-          // Reverse geocode coords to real locality
-          const geo = await reverseGeocodeCoordinates(lat, lon);
-          const city = geo?.city || 'Patna';
-          const state = geo?.state || 'Bihar';
-          const country = geo?.country || 'India';
-          const label = geo?.label || `${city}, ${state}, ${country}`;
-
-          const result: LiveLocationResult = {
-            city,
-            state,
-            country,
-            latitude: lat,
-            longitude: lon,
-            label,
-            accuracy,
-            source: 'gps',
-            timestamp: Date.now(),
-          };
-          cachedLocation = result;
-          return result;
-        }
-      }
-    } catch (_) {}
+  const strictRes = await requestStrictDeviceGpsLocation(true);
+  if (strictRes.ok && strictRes.location) {
+    return strictRes.location;
   }
 
-  // 2. Network IP Geolocation Fallback
   const ipResult = await fetchNetworkIpLocation();
   if (ipResult) {
     cachedLocation = ipResult;
     return ipResult;
   }
 
-  // 3. Fallback to Ashirwad Central Hub (Patna, Bihar, India)
-  cachedLocation = { ...ASHIRWAD_CENTRAL_DEPOT, timestamp: Date.now() };
+  cachedLocation = { ...ASHIRWAD_CENTRAL_DEPOT, timestamp: Date.now(), detected_at: new Date().toISOString() };
   return cachedLocation;
 }
