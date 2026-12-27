@@ -162,6 +162,11 @@ export function parseGitHubRelease(raw: GitHubReleaseRaw): ParsedGitRelease | nu
   const ipaAsset = assets.find((a) => /\.ipa$/i.test(a.name || ''));
   const zipAsset = assets.find((a) => /\.zip$/i.test(a.name || ''));
 
+  // Do not surface Android-only APK patch releases on iOS
+  if (Platform.OS === 'ios' && apkAsset && !ipaAsset && !zipAsset) {
+    return null;
+  }
+
   const { summary, highlights, buildNumber, mandatory } = extractSummaryAndHighlights(
     raw.body,
     raw.name

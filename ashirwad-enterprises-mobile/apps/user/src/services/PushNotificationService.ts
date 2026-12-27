@@ -1,6 +1,14 @@
-import { Platform, AppState } from 'react-native';
-import { notificationsApi, supabase, parseDbNotification } from '@ashirwad/api';
-import { safeStore } from '@ashirwad/auth';
+import { Platform, AppState, NativeModules, DeviceEventEmitter } from 'react-native';
+import {
+  notificationsApi,
+  supabase,
+  parseDbNotification,
+  setAuthTokens,
+  SUPABASE_URL,
+  SUPABASE_ANON_KEY,
+  API_BASE_URL,
+} from '@ashirwad/api';
+import { safeStore, SECURE_KEY_SESSION_TOKEN } from '@ashirwad/auth';
 
 // Dynamic native module resolution so Jest / Web / Simulator never crash
 let Notifications: typeof import('expo-notifications') | null = null;
@@ -155,6 +163,58 @@ async function scheduleNativeSystemNotification(
   }
 }
 
+const AndroidBgPush = Platform.OS === 'android' ? NativeModules?.AshirwadBgPush : null;
+
+async function hydrateHeadlessAuthToken(): Promise<string> {
+  try {
+    let token = await safeStore.getItemAsync(SECURE_KEY_SESSION_TOKEN);
+    if (!token) {
+      const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      token = data?.session?.access_token || '';
+    }
+    if (token) {
+      setAuthTokens({ userToken: token });
+      return token;
+    }
+  } catch (_) {}
+  return '';
+}
+
+async function syncAndroidBgPushConfig(options?: {
+  userId?: string | null;
+  pushEnabled?: boolean;
+  soundEnabled?: boolean;
+  deliveredIds?: string[];
+}): Promise<void> {
+  if (Platform.OS !== 'android' || !AndroidBgPush?.configure) return;
+  try {
+    const uid =
+      options?.userId !== undefined
+        ? (options.userId || '')
+        : ((await safeStore.getItemAsync(STORE_KEY_ACTIVE_PUSH_USER)) || '');
+    const pushEnabled =
+      options?.pushEnabled !== undefined ? options.pushEnabled : await readPushPreference();
+    const soundEnabled =
+      options?.soundEnabled !== undefined ? options.soundEnabled : await readSoundPreference();
+    const accessToken = uid ? await hydrateHeadlessAuthToken() : '';
+    const deliveredSet = await loadPersistedDeliveredIds();
+    const delivered = Array.from(
+      new Set([...Array.from(deliveredSet), ...(options?.deliveredIds || [])])
+    ).slice(-160);
+
+    AndroidBgPush.configure({
+      userId: uid,
+      accessToken,
+      pushEnabled,
+      soundEnabled,
+      supabaseUrl: SUPABASE_URL,
+      supabaseAnonKey: SUPABASE_ANON_KEY,
+      apiBaseUrl: API_BASE_URL,
+      deliveredIds: delivered,
+    });
+  } catch (_) {}
+}
+
 // Register top-level headless background task for closed/suspended notification delivery
 if (
   Platform.OS !== 'web' &&
@@ -175,7 +235,8 @@ if (
           return BackgroundFetch?.BackgroundFetchResult?.NoData ?? 1;
         }
 
-        const list = await notificationsApi.getNotifications(uid);
+        await hydrateHeadlessAuthToken();
+        const list = await notificationsApi.getNotifications(uid, true);
         if (!Array.isArray(list) || list.length === 0) {
           return BackgroundFetch?.BackgroundFetchResult?.NoData ?? 1;
         }
@@ -211,6 +272,9 @@ if (
 
         if (deliveredCount > 0) {
           await savePersistedDeliveredIds(deliveredIds);
+          if (Platform.OS === 'android') {
+            AndroidBgPush?.markDeliveredIds?.(Array.from(deliveredIds).slice(-20));
+          }
           return BackgroundFetch?.BackgroundFetchResult?.NewData ?? 2;
         }
         return BackgroundFetch?.BackgroundFetchResult?.NoData ?? 1;
@@ -273,10 +337,25 @@ class PushNotificationManager {
       if (data) handler(data as Record<string, any>);
     });
 
+    let androidTapSub: any = null;
+    if (Platform.OS === 'android') {
+      AndroidBgPush?.consumeInitialNotificationTap?.()
+        ?.then((tapData: any) => {
+          if (active && tapData) handler(tapData as Record<string, any>);
+        })
+        ?.catch(() => {});
+      androidTapSub = DeviceEventEmitter.addListener('AshirwadBgNotificationTap', (tapData: any) => {
+        if (active && tapData) handler(tapData as Record<string, any>);
+      });
+    }
+
     return () => {
       active = false;
       try {
         sub?.remove?.();
+      } catch (_) {}
+      try {
+        androidTapSub?.remove?.();
       } catch (_) {}
     };
   }
@@ -341,8 +420,24 @@ class PushNotificationManager {
     if (userId) {
       await this.syncPushTokenWithBackend(userId, true).catch(() => {});
     }
+    if (Platform.OS === 'android') {
+      await syncAndroidBgPushConfig({ userId: userId ?? this.currentUserId, pushEnabled: true });
+    }
 
     return true;
+  }
+
+  /**
+   * Persist sound preference and keep Android background notifier in sync.
+   */
+  async setSoundEnabled(enabled: boolean): Promise<void> {
+    await safeStore.setItemAsync(PREF_KEY_SOUND_ENABLED, enabled ? 'true' : 'false');
+    if (Platform.OS === 'android') {
+      await syncAndroidBgPushConfig({
+        userId: this.currentUserId,
+        soundEnabled: enabled,
+      });
+    }
   }
 
   /**
@@ -367,6 +462,9 @@ class PushNotificationManager {
           await BackgroundFetch.unregisterTaskAsync(BACKGROUND_NOTIFICATION_TASK);
         }
       } catch (_) {}
+      if (Platform.OS === 'android') {
+        await syncAndroidBgPushConfig({ userId: userId ?? this.currentUserId, pushEnabled: false });
+      }
       if (userId) {
         await this.syncPushTokenWithBackend(userId, false).catch(() => {});
       }
@@ -376,6 +474,9 @@ class PushNotificationManager {
     const granted = await this.ensureOsPermissionsAndBackgroundSync(userId, true);
     if (!granted) {
       await safeStore.setItemAsync(PREF_KEY_PUSH_ENABLED, 'false');
+      if (Platform.OS === 'android') {
+        await syncAndroidBgPushConfig({ userId: userId ?? this.currentUserId, pushEnabled: false });
+      }
       return { enabled: false, permissionDenied: true };
     }
 
@@ -454,6 +555,9 @@ class PushNotificationManager {
       payload.id || 'push_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
     this.shownNotificationIds.add(id);
     savePersistedDeliveredIds(this.shownNotificationIds).catch(() => {});
+    if (Platform.OS === 'android') {
+      AndroidBgPush?.markDeliveredIds?.([id]);
+    }
 
     const notification: PushNotification = {
       id,
@@ -497,12 +601,18 @@ class PushNotificationManager {
       }
       this.currentUserId = null;
       safeStore.deleteItemAsync(STORE_KEY_ACTIVE_PUSH_USER).catch(() => {});
+      if (Platform.OS === 'android') {
+        syncAndroidBgPushConfig({ userId: '' }).catch(() => {});
+      }
       return;
     }
 
     const targetUserId = userId;
     safeStore.setItemAsync(STORE_KEY_ACTIVE_PUSH_USER, targetUserId).catch(() => {});
     this.ensureOsPermissionsAndBackgroundSync(targetUserId, true).catch(() => {});
+    if (Platform.OS === 'android') {
+      syncAndroidBgPushConfig({ userId: targetUserId }).catch(() => {});
+    }
 
     if (this.currentUserId === targetUserId && this.realtimeChannel) {
       this.syncWithDatabase(targetUserId);

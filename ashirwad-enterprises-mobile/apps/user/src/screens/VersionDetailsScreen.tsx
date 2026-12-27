@@ -33,6 +33,46 @@ import {
 // FALLBACK BASELINE RELEASES (Zero-latency instant offline render)
 // =========================================================================
 const FALLBACK_RELEASES: ReleaseNote[] = [
+  ...(Platform.OS === 'android'
+    ? [
+        {
+          id: 'rel-3-0-1-android',
+          version: '3.0.1',
+          build_number: 31,
+          android_build_number: 31,
+          ios_build_number: 30,
+          release_date: '2026-12-27',
+          release_type: 'patch' as ReleaseType,
+          platform: 'android' as ReleasePlatform,
+          status: 'published' as ReleaseStatus,
+          codename: 'Android Razorpay Gateway & Background Push Reliability Patch',
+          summary:
+            'Android-only update (Build 31) resolving Razorpay Checkout/UPI/Wallet/VIP gateway hangs inside Android WebView, adding full UPI app <queries> deep-links, clock-skew-safe stock lock timing, and a native Android background notification sync engine for closed/killed app alerts.',
+          highlights: [
+            'Fixed Razorpay online payment in Checkout, Wallet Top-Up & VIP Upgrade via inline handler + mixedContent + WebView window handling',
+            'Added Android UPI app package queries & deep-link candidates (GPay, PhonePe, Paytm, BHIM, Cred) with App Lock switch protection',
+            'Added native Android AlarmManager + persistent JobScheduler notification sync engine for closed-app system notifications',
+            'Fixed Checkout 2-minute stock lock countdown against Android device clock skew during online payments',
+          ],
+          new_features: [
+            'Native Android Background Push Engine (AshirwadNotificationJobService + AlarmReceiver) delivering Supabase/backend alerts even when app is swiped closed',
+          ],
+          improvements: [
+            'Unified Razorpay WebView viewport, keyboard input focus, and bank 3DS popup handling on Android 11–16',
+          ],
+          bug_fixes: [
+            'Bypassed broken application/octet-stream Razorpay redirect callback on Android by routing standard checkout completion through inline JS handler',
+            'Fixed ERR_UNKNOWN_URL_SCHEME errors when launching installed UPI apps from Razorpay Checkout',
+          ],
+          security_updates: [],
+          database_and_sync: [
+            'Direct Android native REST fallback to Supabase notifications synced with App Settings push & sound preferences',
+          ],
+          known_issues: [],
+          is_current: true,
+        },
+      ]
+    : []),
   {
     id: 'rel-3-0-0-all',
     version: '3.0.0',
@@ -82,7 +122,7 @@ const FALLBACK_RELEASES: ReleaseNote[] = [
       'GitHub Releases + Supabase fallback release feed parity across Android (versionCode 30) and iOS (Build 30)',
     ],
     known_issues: [],
-    is_current: true,
+    is_current: Platform.OS !== 'android',
   },
   {
     id: 'rel-2-8-0-all',

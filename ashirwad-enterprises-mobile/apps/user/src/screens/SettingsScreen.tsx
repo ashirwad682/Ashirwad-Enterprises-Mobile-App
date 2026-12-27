@@ -1404,7 +1404,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const handleToggleSound = async (val: boolean) => {
     setSoundEnabled(val);
     try {
-      await safeSettingsStore.setItem('pref_sound_enabled', val ? 'true' : 'false');
+      await pushNotificationService.setSoundEnabled(val);
     } catch (_) {}
   };
   const handleToggleWhatsApp = async (val: boolean) => {

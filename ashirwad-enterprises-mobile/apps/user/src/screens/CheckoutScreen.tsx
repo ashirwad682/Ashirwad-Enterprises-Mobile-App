@@ -1350,6 +1350,17 @@ export const CheckoutScreen: React.FC<{
 
         if (remainingSeconds <= 0) {
           clearInterval(interval);
+          // On Android, do not yank an active Razorpay WebView/UPI payment mid-flow on clock expiry;
+          // backend verify-and-create-order still validates real-time inventory safely.
+          if (Platform.OS === 'android' && showRazorpayModal) {
+            setActiveLockId(null);
+            setLockExpiresAt(null);
+            setLockSecondsLeft(0);
+            if (activeLockIdRef.current || activeLockId) {
+              paymentsApi.releaseStockLock(activeLockIdRef.current || activeLockId!).catch(() => { });
+            }
+            return;
+          }
           // Lock has expired: immediately release on backend so other users can buy
           const expiredLockId = activeLockIdRef.current || activeLockId;
           setActiveLockId(null);
@@ -1812,9 +1823,14 @@ export const CheckoutScreen: React.FC<{
           } else {
             lockId = lockRes.lockId || null;
             if (lockId) {
+              const durationSec = Number(lockRes.durationSeconds) || 120;
               setActiveLockId(lockId);
-              setLockExpiresAt(lockRes.expiresAt || (Date.now() + 120000));
-              setLockSecondsLeft(120);
+              setLockExpiresAt(
+                Platform.OS === 'android'
+                  ? Date.now() + durationSec * 1000
+                  : lockRes.expiresAt || Date.now() + durationSec * 1000
+              );
+              setLockSecondsLeft(durationSec);
             }
           }
         } catch (lockErr: any) {

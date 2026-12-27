@@ -1,12 +1,15 @@
 package com.ashirwadenterprises.user
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import com.facebook.react.modules.core.DeviceEventManagerModule
 
 import expo.modules.ReactActivityDelegateWrapper
 
@@ -17,6 +20,28 @@ class MainActivity : ReactActivity() {
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     super.onCreate(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    val notifId = intent.getStringExtra("notificationId")
+    val screen = intent.getStringExtra("screen")
+    if (!notifId.isNullOrBlank() || !screen.isNullOrBlank()) {
+      try {
+        val ctx = reactInstanceManager?.currentReactContext
+        if (ctx != null && ctx.hasActiveReactInstance()) {
+          val map = Arguments.createMap().apply {
+            if (!notifId.isNullOrBlank()) putString("notificationId", notifId)
+            if (!screen.isNullOrBlank()) putString("screen", screen)
+            intent.getStringExtra("orderId")?.takeIf { it.isNotBlank() }?.let { putString("orderId", it) }
+            intent.getStringExtra("actionLink")?.takeIf { it.isNotBlank() }?.let { putString("actionLink", it) }
+          }
+          ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+            .emit("AshirwadBgNotificationTap", map)
+        }
+      } catch (_: Exception) {}
+    }
   }
 
   /**

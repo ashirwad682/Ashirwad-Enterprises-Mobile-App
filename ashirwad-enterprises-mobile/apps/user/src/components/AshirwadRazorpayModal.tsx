@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { API_BASE_URL, PRODUCTION_API_URL } from '@ashirwad/api';
+import { suppressNextAppLock } from '@ashirwad/auth';
 
 type WebViewMessageEvent = any;
 let WebView: any = null;
@@ -69,6 +70,93 @@ interface AshirwadRazorpayModalProps {
   onDismiss: () => void;
 }
 
+function extractRazorpayParamsFromUrl(
+  url: string,
+  fallbackOrderId?: string
+): RazorpayPaymentSuccessData | null {
+  const lower = url.toLowerCase();
+  if (!lower.includes('razorpay_payment_id')) return null;
+  const matchPayment = url.match(/[?&#]razorpay_payment_id=([^&#]+)/);
+  if (!matchPayment?.[1]) return null;
+  const matchOrder = url.match(/[?&#]razorpay_order_id=([^&#]+)/);
+  const matchSig = url.match(/[?&#]razorpay_signature=([^&#]+)/);
+  if (!matchSig?.[1] && !lower.includes('razorpay_callback')) return null;
+  return {
+    razorpay_payment_id: decodeURIComponent(matchPayment[1]),
+    razorpay_order_id: matchOrder?.[1] ? decodeURIComponent(matchOrder[1]) : (fallbackOrderId || ''),
+    razorpay_signature: matchSig?.[1] ? decodeURIComponent(matchSig[1]) : '',
+  };
+}
+
+function buildAndroidExternalUrlCandidates(rawUrl: string): string[] {
+  const trimmed = rawUrl.trim();
+  const candidates: string[] = [];
+  const pushUnique = (u?: string | null) => {
+    const clean = (u || '').trim();
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  if (trimmed.toLowerCase().startsWith('intent:')) {
+    const schemeMatch = trimmed.match(/#Intent;[^]*?scheme=([^;]+);/i);
+    const fallbackMatch = trimmed.match(/S\.browser_fallback_url=([^;]+)/i);
+    const targetScheme = (schemeMatch?.[1] || 'upi').trim();
+    const beforeIntent = trimmed.split('#Intent;')[0];
+    const pathAfterScheme = beforeIntent.replace(/^intent:\/\//i, '').replace(/^intent:/i, '');
+    const normalizedPath = pathAfterScheme.replace(/^\/+/, '');
+
+    if (targetScheme.toLowerCase() === 'tez' && !/^upi\//i.test(normalizedPath)) {
+      pushUnique(`tez://upi/${normalizedPath}`);
+    }
+    pushUnique(`${targetScheme}://${normalizedPath}`);
+    if (targetScheme.toLowerCase() !== 'upi' && normalizedPath.includes('pa=')) {
+      pushUnique(`upi://${normalizedPath}`);
+    }
+    if (fallbackMatch?.[1]) {
+      try {
+        const fb = decodeURIComponent(fallbackMatch[1]);
+        if (/^https?:/i.test(fb)) pushUnique(fb);
+      } catch (_) {}
+    }
+    return candidates;
+  }
+
+  pushUnique(trimmed);
+  const qIndex = trimmed.indexOf('?');
+  if (!trimmed.toLowerCase().startsWith('upi:') && qIndex > 0 && trimmed.includes('pa=')) {
+    pushUnique(`upi://pay${trimmed.slice(qIndex)}`);
+  }
+  return candidates;
+}
+
+async function openExternalAndroidPaymentUrl(rawUrl: string): Promise<void> {
+  suppressNextAppLock(180000);
+  const candidates = buildAndroidExternalUrlCandidates(rawUrl);
+  for (const candidate of candidates) {
+    try {
+      await Linking.openURL(candidate);
+      return;
+    } catch (_) {}
+  }
+  Alert.alert(
+    'UPI App Not Found',
+    'Could not open this UPI app on your device. Please enter your UPI ID directly or choose Card / Netbanking.'
+  );
+}
+
+function isNonHttpExternalScheme(url: string): boolean {
+  const lower = url.trim().toLowerCase();
+  if (!lower) return false;
+  return !(
+    lower.startsWith('http://') ||
+    lower.startsWith('https://') ||
+    lower.startsWith('about:') ||
+    lower.startsWith('data:') ||
+    lower.startsWith('blob:') ||
+    lower.startsWith('javascript:') ||
+    lower.startsWith('file:')
+  );
+}
+
 function normalizeExternalUpiUrl(url: string): string {
   if (!url.toLowerCase().startsWith('intent:')) {
     return url;
@@ -121,47 +209,92 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
     return null;
   }
 
+  const isAndroid = Platform.OS === 'android';
   const primaryColor = options.theme?.color || '#ff671f';
   const backendOrigin = (API_BASE_URL || PRODUCTION_API_URL || 'https://pepsico-backend.vercel.app').replace(/\/$/, '');
   const resolvedCallbackUrl = options.callback_url || `${backendOrigin}/api/payments/razorpay-callback`;
 
-  const razorpayConfig: Record<string, any> = {
-    key: options.key,
-    amount: options.amount,
-    currency: options.currency || 'INR',
-    name: options.name || 'Ashirwad Enterprises',
-    description: options.description || 'Official Commercial Wholesale Order Payment',
-    image: options.image || 'https://pepsico-frontend.vercel.app/ashirwad_logo_icon.png',
-    order_id: options.order_id,
-    callback_url: resolvedCallbackUrl,
-    redirect: options.redirect !== false,
-    prefill: {
-      name: options.prefill?.name || '',
-      email: options.prefill?.email || '',
-      contact: options.prefill?.contact || '',
-    },
-    notes: options.notes || {
-      distributor: 'Ashirwad Enterprises',
-      network: 'Authorized Commercial Network',
-    },
-    method: options.method || {
-      upi: true,
-      card: true,
-      netbanking: true,
-      wallet: false,
-      paylater: false,
-      emi: false,
-    },
-    theme: {
-      color: primaryColor,
-      backdrop_color: options.theme?.backdrop_color || 'rgba(0,0,0,0.6)',
-      hide_topbar: false,
-    },
-    retry: { enabled: false },
-  };
-  if (options.config) {
-    razorpayConfig.config = options.config;
-  }
+  const sanitizedAndroidContact = (() => {
+    const raw = String(options.prefill?.contact || '').trim();
+    if (!raw) return '';
+    const digits = raw.replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+  })();
+
+  const androidHiddenMethods = (() => {
+    if (!options.method || options.config?.display?.hide) return null;
+    const hideList = Object.entries(options.method)
+      .filter(([, enabled]) => enabled === false)
+      .map(([methodName]) => ({ method: methodName }));
+    return hideList.length > 0
+      ? { display: { hide: hideList, preferences: { show_default_blocks: true } } }
+      : null;
+  })();
+
+  const useAndroidRedirect = options.redirect === true;
+
+  const razorpayConfig: Record<string, any> = isAndroid
+    ? {
+        key: options.key,
+        amount: Math.round(Number(options.amount || 0)),
+        currency: options.currency || 'INR',
+        name: options.name || 'Ashirwad Enterprises',
+        description: options.description || 'Official Commercial Wholesale Order Payment',
+        image: options.image || 'https://pepsico-frontend.vercel.app/ashirwad_logo_icon.png',
+        order_id: options.order_id,
+        ...(useAndroidRedirect ? { callback_url: resolvedCallbackUrl, redirect: true } : { redirect: false }),
+        prefill: {
+          name: options.prefill?.name || '',
+          email: options.prefill?.email || '',
+          ...(sanitizedAndroidContact ? { contact: sanitizedAndroidContact } : {}),
+        },
+        notes: options.notes || {
+          distributor: 'Ashirwad Enterprises',
+          network: 'Authorized Commercial Network',
+        },
+        theme: {
+          color: primaryColor,
+          backdrop_color: options.theme?.backdrop_color || 'rgba(0,0,0,0.6)',
+          hide_topbar: false,
+        },
+        retry: { enabled: false },
+        ...(options.config || androidHiddenMethods ? { config: options.config || androidHiddenMethods } : {}),
+      }
+    : {
+        key: options.key,
+        amount: options.amount,
+        currency: options.currency || 'INR',
+        name: options.name || 'Ashirwad Enterprises',
+        description: options.description || 'Official Commercial Wholesale Order Payment',
+        image: options.image || 'https://pepsico-frontend.vercel.app/ashirwad_logo_icon.png',
+        order_id: options.order_id,
+        callback_url: resolvedCallbackUrl,
+        redirect: options.redirect !== false,
+        prefill: {
+          name: options.prefill?.name || '',
+          email: options.prefill?.email || '',
+          contact: options.prefill?.contact || '',
+        },
+        notes: options.notes || {
+          distributor: 'Ashirwad Enterprises',
+          network: 'Authorized Commercial Network',
+        },
+        method: options.method || {
+          upi: true,
+          card: true,
+          netbanking: true,
+          wallet: false,
+          paylater: false,
+          emi: false,
+        },
+        theme: {
+          color: primaryColor,
+          backdrop_color: options.theme?.backdrop_color || 'rgba(0,0,0,0.6)',
+          hide_topbar: false,
+        },
+        retry: { enabled: false },
+        ...(options.config ? { config: options.config } : {}),
+      };
 
   const emitSuccessOnce = (data: RazorpayPaymentSuccessData) => {
     if (hasSettledRef.current) return;
@@ -236,8 +369,15 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
   </style>
   <script>
     var _origOpen = window.open;
+    var _isAndroid = ${isAndroid ? 'true' : 'false'};
     window.open = function(url) {
-      if (url) {
+      if (url && typeof url === 'string') {
+        if (_isAndroid && !/^https?:/i.test(url) && !/^about:/i.test(url)) {
+          if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({ event: 'EXTERNAL_URL', url: url }));
+          }
+          return null;
+        }
         window.location.href = url;
         return window;
       }
@@ -351,6 +491,10 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
             razorpay_signature: signature,
           });
         }
+      } else if (payload.event === 'EXTERNAL_URL' && payload.url) {
+        if (isAndroid) {
+          openExternalAndroidPaymentUrl(String(payload.url)).catch(() => {});
+        }
       } else if (payload.event === 'DISMISSED') {
         emitDismissOnce();
       } else if (payload.event === 'FAILED') {
@@ -381,6 +525,7 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
       visible={visible}
       animationType="slide"
       presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
+      statusBarTranslucent={isAndroid ? false : undefined}
       onRequestClose={handleConfirmClose}
       onDismiss={emitDismissOnce}
     >
@@ -413,9 +558,40 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
               javaScriptEnabled: true,
               domStorageEnabled: true,
               javaScriptCanOpenWindowsAutomatically: true,
-              setSupportMultipleWindows: false,
+              setSupportMultipleWindows: isAndroid ? true : false,
               thirdPartyCookiesEnabled: true,
               sharedCookiesEnabled: true,
+              ...(isAndroid
+                ? {
+                    mixedContentMode: 'always',
+                    nestedScrollEnabled: true,
+                    cacheEnabled: true,
+                    keyboardDisplayRequiresUserAction: false,
+                    onOpenWindow: (syntheticEvent: any) => {
+                      const targetUrl = String(syntheticEvent?.nativeEvent?.targetUrl || '');
+                      if (!targetUrl) return;
+                      if (isNonHttpExternalScheme(targetUrl)) {
+                        openExternalAndroidPaymentUrl(targetUrl).catch(() => {});
+                      } else if (webViewRef.current?.injectJavaScript) {
+                        webViewRef.current.injectJavaScript(
+                          `window.location.href = ${JSON.stringify(targetUrl)}; true;`
+                        );
+                      }
+                    },
+                    onNavigationStateChange: (navState: any) => {
+                      const navUrl = String(navState?.url || '');
+                      const extracted = extractRazorpayParamsFromUrl(navUrl, options.order_id);
+                      if (extracted) {
+                        emitSuccessOnce(extracted);
+                      }
+                    },
+                    onRenderProcessGone: () => {
+                      if (!hasSettledRef.current) {
+                        emitErrorOnce({ description: 'Payment view restarted unexpectedly. Please retry your payment.' });
+                      }
+                    },
+                  }
+                : {}),
               allowsInlineMediaPlayback: true,
               allowsBackForwardNavigationGestures: false,
               mediaPlaybackRequiresUserAction: false,
@@ -434,15 +610,19 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
                 const url = String(request?.url || '');
                 const lower = url.toLowerCase();
 
-                // 1. External UPI payment intent apps (PhonePe, GPay, Paytm, BHIM, Cred, intent://)
-                if (isExternalUpiScheme(url)) {
-                  const openableUrl = normalizeExternalUpiUrl(url);
-                  Linking.openURL(openableUrl).catch(() => {
-                    Alert.alert(
-                      'UPI App Not Found',
-                      'Could not open this UPI app on your device. Please enter your UPI ID directly or choose Card / Netbanking.'
-                    );
-                  });
+                // 1. External UPI & banking app intents
+                if (isAndroid ? isNonHttpExternalScheme(url) : isExternalUpiScheme(url)) {
+                  if (isAndroid) {
+                    openExternalAndroidPaymentUrl(url).catch(() => {});
+                  } else {
+                    const openableUrl = normalizeExternalUpiUrl(url);
+                    Linking.openURL(openableUrl).catch(() => {
+                      Alert.alert(
+                        'UPI App Not Found',
+                        'Could not open this UPI app on your device. Please enter your UPI ID directly or choose Card / Netbanking.'
+                      );
+                    });
+                  }
                   return false;
                 }
 
