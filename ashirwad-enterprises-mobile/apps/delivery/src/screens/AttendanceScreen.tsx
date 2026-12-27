@@ -15,6 +15,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { deliveryApi } from '@ashirwad/api';
 import {
@@ -114,6 +115,7 @@ const getMapsLink = (lat: number | null | undefined, lon: number | null | undefi
 };
 
 export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
+  const ft = useFestivalTheme();
   const partnerId = partner?.id || partner?.delivery_partner_id || '';
   const displayPartnerCode =
     partner?.delivery_partner_id || (partnerId ? partnerId.slice(0, 12).toUpperCase() : 'PARTNER');
@@ -498,9 +500,9 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
           : { text: COLORS.textSecondary, bg: COLORS.borderLight };
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { backgroundColor: ft.bg }]}>
       <ScrollView
-        style={styles.scroll}
+        style={[styles.scroll, { backgroundColor: ft.bg }]}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -513,7 +515,7 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
         }
       >
         {/* ==================== DEEP NAVY HERO PANEL ==================== */}
-        <View style={styles.heroPanel}>
+        <View style={[styles.heroPanel, { backgroundColor: ft.heroBg, borderColor: ft.border }]}>
           <View style={styles.heroTopRow}>
             <View style={styles.avatarWrap}>
               {photoUrl ? (

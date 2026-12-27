@@ -27,7 +27,7 @@ LogBox.ignoreLogs([
 ]);
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeProvider } from '@ashirwad/theme';
-import { AuthProvider, AppLockService, safeStore } from '@ashirwad/auth';
+import { AuthProvider, AppLockService, BiometricService, safeStore } from '@ashirwad/auth';
 import { Order } from '@ashirwad/types';
 import { deliveryApi, persistentCache } from '@ashirwad/api';
 // Main Delivery App with real database milestones & status sync
@@ -41,13 +41,35 @@ import { DeliverySettingsScreen } from './src/screens/DeliverySettingsScreen';
 import { DeliveryPasswordScreen } from './src/screens/DeliveryPasswordScreen';
 import { DeliveryLoginScreen } from './src/screens/DeliveryLoginScreen';
 import { DeliveryAppLockScreen } from './src/components/DeliveryAppLockScreen';
+import { WinterSnowOverlay, StoredSnowCap } from './src/components/WinterSnowOverlay';
+import { FestivalThemeProvider, useFestivalTheme } from './src/context/FestivalThemeContext';
 
 type Tab = 'Tasks' | 'Attendance' | 'Profile';
 type StackEntry = { screen: string; params?: any; originTab: Tab };
 
 const PARTNER_STORAGE_KEY = 'ashirwad_delivery_partner_session';
 const PERMANENT_SESSION_KEY = 'ashirwad_delivery_partner_permanent_session';
+const APPLOCK_DEFAULT_INIT_PREFIX = 'ashirwad_delivery_applock_default_init_';
 const HUNDRED_YEARS_MS = 100 * 365 * 24 * 60 * 60 * 1000;
+
+async function ensureDefaultAppLockEnabled(pid: string): Promise<boolean> {
+  if (!pid) return false;
+  try {
+    const initKey = `${APPLOCK_DEFAULT_INIT_PREFIX}${pid}`;
+    const alreadyInitialized = await safeStore.getItemAsync(initKey);
+    if (!alreadyInitialized) {
+      const caps = await BiometricService.getCapabilities();
+      await AppLockService.setEnabled(pid, true);
+      if (caps.available) {
+        await AppLockService.setUseBiometrics(pid, true);
+      }
+      await safeStore.setItemAsync(initKey, '1');
+    }
+    return await AppLockService.shouldLockOnLaunch(pid);
+  } catch {
+    return false;
+  }
+}
 
 function MainDeliveryApp() {
   const [currentPartner, setCurrentPartner] = useState<any | null>(() => {
@@ -112,8 +134,8 @@ function MainDeliveryApp() {
           setCurrentPartner(partnerData);
           const pid = partnerData.id || partnerData.delivery_partner_id;
           if (pid) {
-            const cfg = await AppLockService.getConfig(pid);
-            if (mounted && cfg.enabled) {
+            const shouldLock = await ensureDefaultAppLockEnabled(pid);
+            if (mounted && shouldLock) {
               setIsAppLocked(true);
             }
           }
@@ -125,6 +147,8 @@ function MainDeliveryApp() {
       mounted = false;
     };
   }, []);
+
+  const festivalTheme = useFestivalTheme();
 
   // Re-lock app when returning from background if App Lock is enabled
   useEffect(() => {
@@ -145,8 +169,9 @@ function MainDeliveryApp() {
         backgroundedAtRef.current = null;
         if (bgAt === null) return;
         try {
+          const shouldLock = await AppLockService.shouldLockOnLaunch(pid);
+          if (!shouldLock) return;
           const cfg = await AppLockService.getConfig(pid);
-          if (!cfg.enabled) return;
           const elapsedSec = (Date.now() - bgAt) / 1000;
           if (cfg.lockTimeoutSeconds === 0 || elapsedSec >= cfg.lockTimeoutSeconds) {
             setIsAppLocked(true);
@@ -468,6 +493,10 @@ function MainDeliveryApp() {
         onLoginSuccess={(partner) => {
           persistentCache.set(PARTNER_STORAGE_KEY, partner, HUNDRED_YEARS_MS);
           safeStore.setItemAsync(PERMANENT_SESSION_KEY, JSON.stringify(partner)).catch(() => {});
+          const pid = partner?.id || partner?.delivery_partner_id;
+          if (pid) {
+            ensureDefaultAppLockEnabled(pid).catch(() => {});
+          }
           setIsAppLocked(false);
           setCurrentPartner(partner);
           setCurrentTab('Tasks');
@@ -528,7 +557,7 @@ function MainDeliveryApp() {
     }
   };
 
-  const topSafeBg = '#FDF4F5';
+  const topSafeBg = festivalTheme.bg;
   const prevStackEntry = navStack.length > 1 ? navStack[navStack.length - 2] : null;
   const backButtonLabel = prevStackEntry
     ? prevStackEntry.screen === 'Route'
@@ -547,11 +576,14 @@ function MainDeliveryApp() {
   });
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: festivalTheme.bg }]}>
       <SafeAreaView style={[styles.topSafeArea, { backgroundColor: topSafeBg }]} />
       <StatusBar barStyle="dark-content" backgroundColor={topSafeBg} />
 
-      <View style={styles.swipeContainer} {...edgeSwipePanResponder.panHandlers}>
+      <View
+        style={[styles.swipeContainer, { backgroundColor: festivalTheme.bg }]}
+        {...edgeSwipePanResponder.panHandlers}
+      >
         {activeStack && (
           <Animated.View
             pointerEvents="none"
@@ -563,21 +595,39 @@ function MainDeliveryApp() {
           style={[
             styles.animatedPage,
             {
+              backgroundColor: festivalTheme.bg,
               transform: [{ translateX: swipeX }],
             },
             activeStack ? styles.animatedPageElevated : null,
           ]}
         >
           {activeStack && (
-            <View style={styles.subHeader}>
+            <View
+              style={[
+                styles.subHeader,
+                {
+                  backgroundColor: festivalTheme.bg,
+                  borderBottomColor: festivalTheme.border,
+                },
+              ]}
+            >
               <TouchableOpacity
                 onPress={navigation.goBack}
-                style={styles.backBtn}
+                style={[
+                  styles.backBtn,
+                  {
+                    backgroundColor: festivalTheme.primarySoft,
+                    borderColor: festivalTheme.primaryBorder,
+                  },
+                ]}
                 activeOpacity={0.75}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 14 }}
               >
-                <Ionicons name="chevron-back" size={16} color="#E11D48" />
-                <Text style={styles.backText} numberOfLines={1}>
+                <Ionicons name="chevron-back" size={16} color={festivalTheme.primary} />
+                <Text
+                  style={[styles.backText, { color: festivalTheme.primary }]}
+                  numberOfLines={1}
+                >
                   {backButtonLabel}
                 </Text>
               </TouchableOpacity>
@@ -598,7 +648,18 @@ function MainDeliveryApp() {
 
       {!activeStack && (
         <View style={styles.floatingBarWrapper} pointerEvents="box-none">
-          <View style={styles.floatingBar}>
+          <View
+            style={[
+              styles.floatingBar,
+              {
+                backgroundColor: festivalTheme.tabBg,
+                borderColor: festivalTheme.border,
+              },
+            ]}
+          >
+            {/* Resting stored snow cap during winter season */}
+            <StoredSnowCap visible={festivalTheme.isWinter} />
+
             {[
               {
                 key: 'Tasks',
@@ -621,7 +682,7 @@ function MainDeliveryApp() {
               },
             ].map((tab) => {
               const isActive = currentTab === tab.key;
-              const iconColor = isActive ? '#E11D48' : '#64748B';
+              const iconColor = isActive ? festivalTheme.primary : '#64748B';
               return (
                 <TouchableOpacity
                   key={tab.key}
@@ -630,7 +691,15 @@ function MainDeliveryApp() {
                     swipeX.setValue(0);
                     switchToTab(tab.key as Tab);
                   }}
-                  style={[styles.tabBtn, isActive && styles.tabBtnActive]}
+                  style={[
+                    styles.tabBtn,
+                    isActive && {
+                      backgroundColor: festivalTheme.primarySoft,
+                      borderWidth: 1,
+                      borderColor: festivalTheme.primaryBorder,
+                      marginHorizontal: 3,
+                    },
+                  ]}
                 >
                   <View style={styles.iconWrapper}>
                     <Ionicons
@@ -639,14 +708,24 @@ function MainDeliveryApp() {
                       color={iconColor}
                     />
                     {tab.badge !== undefined && tab.badge !== null && (
-                      <View style={styles.tabBadge}>
+                      <View
+                        style={[
+                          styles.tabBadge,
+                          { backgroundColor: festivalTheme.primary },
+                        ]}
+                      >
                         <Text style={styles.tabBadgeText}>
                           {tab.badge > 99 ? '99+' : tab.badge}
                         </Text>
                       </View>
                     )}
                   </View>
-                  <Text style={[styles.tabLabel, isActive && styles.tabLabelActive]}>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      isActive && { color: festivalTheme.primary, fontWeight: '800' },
+                    ]}
+                  >
                     {tab.label}
                   </Text>
                 </TouchableOpacity>
@@ -655,6 +734,9 @@ function MainDeliveryApp() {
           </View>
         </View>
       )}
+
+      {/* Subtle 60 FPS Winter Snowfall Overlay (non-blocking, auto-pauses in background) */}
+      <WinterSnowOverlay active={festivalTheme.isWinter && !isAppLocked} />
 
       {/* Cash Validation Modal (COD Verification) */}
       <CashValidationModal
@@ -695,7 +777,9 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider initialRole="delivery_partner">
-        <MainDeliveryApp />
+        <FestivalThemeProvider>
+          <MainDeliveryApp />
+        </FestivalThemeProvider>
       </AuthProvider>
     </ThemeProvider>
   );

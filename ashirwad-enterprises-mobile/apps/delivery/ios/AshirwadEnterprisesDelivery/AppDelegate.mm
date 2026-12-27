@@ -2,6 +2,7 @@
 
 #import <React/RCTBundleURLProvider.h>
 #import <React/RCTLinkingManager.h>
+#import <React/RCTBridgeModule.h>
 
 @implementation AppDelegate
 
@@ -98,6 +99,70 @@
 {
   for (UIOpenURLContext *urlContext in URLContexts) {
     [[UIApplication sharedApplication].delegate application:[UIApplication sharedApplication] openURL:urlContext.URL options:@{}];
+  }
+}
+
+@end
+
+#pragma mark - Dynamic Festival App Icon Native Module
+
+@interface FestivalIconModule : NSObject <RCTBridgeModule>
+@end
+
+@implementation FestivalIconModule
+
+RCT_EXPORT_MODULE(FestivalIconModule);
+
++ (BOOL)requiresMainQueueSetup
+{
+  return YES;
+}
+
+- (dispatch_queue_t)methodQueue
+{
+  return dispatch_get_main_queue();
+}
+
+RCT_EXPORT_METHOD(getCurrentIcon:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (@available(iOS 10.3, *)) {
+    resolve([UIApplication sharedApplication].alternateIconName ?: @"primary");
+  } else {
+    resolve(@"primary");
+  }
+}
+
+RCT_EXPORT_METHOD(setFestivalIcon:(NSString *)iconName
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (@available(iOS 10.3, *)) {
+    if (![UIApplication sharedApplication].supportsAlternateIcons) {
+      resolve(@{ @"changed": @NO, @"reason": @"unsupported" });
+      return;
+    }
+
+    NSString *targetName = (iconName == nil || iconName.length == 0 || [iconName isEqualToString:@"primary"])
+      ? nil
+      : iconName;
+    NSString *currentName = [UIApplication sharedApplication].alternateIconName;
+
+    if ((targetName == nil && currentName == nil) ||
+        (targetName != nil && currentName != nil && [targetName isEqualToString:currentName])) {
+      resolve(@{ @"changed": @NO, @"icon": currentName ?: @"primary" });
+      return;
+    }
+
+    [[UIApplication sharedApplication] setAlternateIconName:targetName completionHandler:^(NSError * _Nullable error) {
+      if (error) {
+        reject(@"ICON_CHANGE_FAILED", error.localizedDescription ?: @"Unable to switch app icon", error);
+      } else {
+        resolve(@{ @"changed": @YES, @"icon": targetName ?: @"primary" });
+      }
+    }];
+  } else {
+    resolve(@{ @"changed": @NO, @"reason": @"ios_version" });
   }
 }
 

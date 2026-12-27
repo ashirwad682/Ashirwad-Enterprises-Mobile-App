@@ -34,6 +34,43 @@ import {
 // =========================================================================
 const FALLBACK_RELEASES: ReleaseNote[] = [
   {
+    id: 'rel-3-1-0-all',
+    version: '3.1.0',
+    build_number: 33,
+    android_build_number: 33,
+    ios_build_number: 33,
+    release_date: '2026-12-28',
+    release_type: 'minor',
+    platform: 'all',
+    status: 'published',
+    codename: 'Zero-Update Dynamic Festival App Icons (iOS & Android)',
+    summary:
+      'Introduces a zero-update native Festival App Icon Engine across iOS & Android with 11 full-bleed 1024x1024 icons, IST timezone date windows, overlap priority handling, and clean Ashirwad Connect branding.',
+    highlights: [
+      'Zero-update automatic Home Screen app icon switching on both iOS (CFBundleAlternateIcons) & Android (<activity-alias> + 5-density mipmaps)',
+      '11 bespoke full-bleed 1024x1024 icons: Madhubani Ashirwad Connect, New Year, Makar Sankranti, Guru Gobind Singh Jayanti, Republic/Independence Day Tricolor, Holi, Raksha Bandhan, Ganesh Chaturthi, Dussehra, Diwali & Christmas',
+      'IST (UTC+05:30) active date windows ([festival - 3d, festival + 7d]) with Rank 0 festival-day override and +7d/-3d overlap priority',
+      'Clean repository & APK size optimization (~12 MB smaller APK after removing duplicate/unused assets)',
+    ],
+    new_features: [
+      'Native FestivalIconModule on iOS (Objective-C) & Android (Kotlin PackageManager alias switching)',
+      'Full Bihar Madhubani default icon tailored with Ashirwad Connect crest + 10 festival editions keeping the Ashirwad Enterprises seal intact',
+    ],
+    improvements: [
+      'Unified app display name to "Ashirwad Connect" across app.json, iOS Info.plist, and Android strings.xml',
+      'Auto-syncs active festival icon on cold launch and foreground resume via AppState listener',
+    ],
+    bug_fixes: [
+      'Removed duplicate/unused components and media assets for cleaner, lighter builds across all 5 workspace apps',
+    ],
+    security_updates: [],
+    database_and_sync: [
+      'Persists applied festival icon key in safeStore to avoid redundant OS icon prompts',
+    ],
+    known_issues: [],
+    is_current: true,
+  },
+  {
     id: 'rel-3-0-2-all',
     version: '3.0.2',
     build_number: 32,
@@ -68,7 +105,7 @@ const FALLBACK_RELEASES: ReleaseNote[] = [
       'Synchronized doorstep latitude/longitude coordinates and closed-app notification delivery tracking',
     ],
     known_issues: [],
-    is_current: true,
+    is_current: false,
   },
   ...(Platform.OS === 'android'
     ? [

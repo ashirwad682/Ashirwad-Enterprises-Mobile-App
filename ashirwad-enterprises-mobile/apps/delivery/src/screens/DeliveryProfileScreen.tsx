@@ -16,6 +16,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { deliveryApi } from '@ashirwad/api';
 
@@ -89,6 +90,7 @@ export const DeliveryProfileScreen: React.FC<{
   navigation?: any;
   onLogout?: () => void;
 }> = ({ partner, navigation, onLogout }) => {
+  const ft = useFestivalTheme();
   const partnerUuid = partner?.id || '';
   const [profile, setProfile] = useState<any>(partner || {});
   const [documents, setDocuments] = useState<any[]>([]);
@@ -553,9 +555,9 @@ export const DeliveryProfileScreen: React.FC<{
   const displayedBank = approvedBank || pendingBank;
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { backgroundColor: ft.bg }]}>
       <ScrollView
-        style={styles.scroll}
+        style={[styles.scroll, { backgroundColor: ft.bg }]}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -563,13 +565,13 @@ export const DeliveryProfileScreen: React.FC<{
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => loadAllProfileData(true)}
-            tintColor={COLORS.brand}
-            colors={[COLORS.brand]}
+            tintColor={ft.primary}
+            colors={[ft.primary]}
           />
         }
       >
         {/* ==================== 1. PROFILE SUMMARY HERO CARD ==================== */}
-        <View style={styles.heroPanel}>
+        <View style={[styles.heroPanel, { backgroundColor: ft.heroBg, borderColor: ft.border }]}>
           <TouchableOpacity
             activeOpacity={0.75}
             style={styles.heroSettingsBtn}

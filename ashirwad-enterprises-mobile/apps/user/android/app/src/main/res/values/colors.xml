@@ -1,6 +1,17 @@
 <resources>
   <color name="splashscreen_background">#ff671f</color>
-  <color name="iconBackground">#ffffff</color>
+  <color name="iconBackground">#0E4E34</color>
+  <color name="iconBackground_default">#FFF7EE</color>
+  <color name="iconBackground_new_year">#0A1D53</color>
+  <color name="iconBackground_makar_sankranti">#0D5CC7</color>
+  <color name="iconBackground_guru_gobind_singh">#122157</color>
+  <color name="iconBackground_tricolor">#FF8C1A</color>
+  <color name="iconBackground_holi">#B83280</color>
+  <color name="iconBackground_raksha_bandhan">#750D47</color>
+  <color name="iconBackground_ganesh_chaturthi">#AD240A</color>
+  <color name="iconBackground_dussehra">#6B0A14</color>
+  <color name="iconBackground_diwali">#6E0E14</color>
+  <color name="iconBackground_christmas">#0E4E34</color>
   <color name="colorPrimary">#023c69</color>
   <color name="colorPrimaryDark">#ff671f</color>
 </resources>

@@ -26,6 +26,7 @@ class MainApplication : Application(), ReactApplication {
             val packages = PackageList(this).packages.toMutableList()
             packages.add(AshirwadVoicePackage())
             packages.add(AshirwadBgPushPackage())
+            packages.add(FestivalIconPackage())
             return packages
           }
 
