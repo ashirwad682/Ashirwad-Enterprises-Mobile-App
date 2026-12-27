@@ -33,41 +33,45 @@ import {
 // FALLBACK BASELINE RELEASES (Zero-latency instant offline render)
 // =========================================================================
 const FALLBACK_RELEASES: ReleaseNote[] = [
+  {
+    id: 'rel-3-0-2-all',
+    version: '3.0.2',
+    build_number: 32,
+    android_build_number: 32,
+    ios_build_number: 32,
+    release_date: '2026-12-27',
+    release_type: 'patch',
+    platform: 'all',
+    status: 'published',
+    codename: 'Unified v3.0.2 Release — Delivery Pin, Live GPS Pincode, Android Pay & Adaptive Fit',
+    summary:
+      'Unified v3.0.2 (Build 32) release for both Android & iOS featuring Google Maps doorstep pin precision with accurate 6-digit live GPS pincode autofill, Android Razorpay WebView inline completion + UPI deep-links, native Android closed-app notification sync, and responsive screen-fit / overlap fixes.',
+    highlights: [
+      'Unified Build 32 release for Android (APK) and iOS (IPA & AppBundle) via GitHub Releases Auto-Update Engine',
+      'Fixed live GPS & Google Maps pin 6-digit Indian PIN code auto-fill across Profile and Settings address forms',
+      'Fixed Android Razorpay online checkout, Wallet & VIP payments plus UPI app deep-links and closed-app notifications',
+      'Native Android edge-to-edge WindowInsetsCompat screen fit eliminating Cart/BottomNav & Checkout CTA overlaps',
+    ],
+    new_features: [
+      'Live Android WindowInsetsCompat bridge and native closed-app AlarmManager + persistent JobScheduler notification engine',
+      'Cross-platform 3-tier reverse geocoder (BigDataCloud + Apple CoreLocation/Android Geocoder + Nominatim) for reliable 6-digit PINs',
+    ],
+    improvements: [
+      'Adaptive pod widths, OS font-scale clamping on Android, and synchronized v3.0.2 Build 32 metadata across iOS & Android',
+    ],
+    bug_fixes: [
+      'Fixed Cart Checkout Dock & Checkout CTA bar overlaps on Android 3-button/gesture navigation bars',
+      'Bypassed broken Razorpay callback redirect on Android and prevented clock-skew 2-minute lock cancellations',
+    ],
+    security_updates: [],
+    database_and_sync: [
+      'Synchronized doorstep latitude/longitude coordinates and closed-app notification delivery tracking',
+    ],
+    known_issues: [],
+    is_current: true,
+  },
   ...(Platform.OS === 'android'
     ? [
-        {
-          id: 'rel-3-0-2-android',
-          version: '3.0.2',
-          build_number: 32,
-          android_build_number: 32,
-          ios_build_number: 30,
-          release_date: '2026-12-27',
-          release_type: 'patch' as ReleaseType,
-          platform: 'android' as ReleasePlatform,
-          status: 'published' as ReleaseStatus,
-          codename: 'Android Adaptive Screen Fit & Edge-to-Edge Inset Engine',
-          summary:
-            'Android-only responsive layout update (Build 32) measuring native status-bar, cutout, and 3-button/gesture navigation bar insets, eliminating Cart/BottomNav and Checkout CTA overlaps, normalizing OS font scaling, and auto-fitting compact Android phone grids & buttons.',
-          highlights: [
-            'Native Android WindowInsetsCompat bridge measuring exact status-bar & navigation-bar heights across Android 8–16',
-            'Fixed Cart Checkout Dock overlapping Floating Bottom Navigation and Android Checkout CTA overlapping 3-button nav bar',
-            'Capped Android OS font scaling inflation & added auto-shrinking fits for Product cards, Quick-Adjust pills, Headers & Checkout tiles',
-          ],
-          new_features: [
-            'Live useAndroidSystemInsets() hook synced from Kotlin ViewCompat window insets across all screens and modals',
-          ],
-          improvements: [
-            'Adaptive pod widths on GlassmorphicBottomNav and live window-width product grid sizing across compact Android phones',
-          ],
-          bug_fixes: [
-            'Fixed Cart Checkout Dock & Product Detail Dock bottom overlap with Android gesture / 3-button navigation bars',
-            'Fixed narrow-screen text wrapping/clipping on -100/-10/+100 pills, Express 24H speed tile, and Product ADD/stepper controls',
-          ],
-          security_updates: [],
-          database_and_sync: [],
-          known_issues: [],
-          is_current: true,
-        },
         {
           id: 'rel-3-0-1-android',
           version: '3.0.1',
@@ -155,7 +159,7 @@ const FALLBACK_RELEASES: ReleaseNote[] = [
       'GitHub Releases + Supabase fallback release feed parity across Android (versionCode 30) and iOS (Build 30)',
     ],
     known_issues: [],
-    is_current: Platform.OS !== 'android',
+    is_current: false,
   },
   {
     id: 'rel-2-8-0-all',

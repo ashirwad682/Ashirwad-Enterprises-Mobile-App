@@ -93,6 +93,99 @@ export const getGoogleMapsUrl = (lat: number, lon: number, label?: string): stri
   return `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
 };
 
+export const formatDistance = (meters: number): string => {
+  if (!Number.isFinite(meters) || meters < 0) return '—';
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+};
+
+/**
+ * Estimates realistic urban delivery ETA in minutes from distance in meters.
+ * Assumes ~22 km/h average city driving speed plus a 2-minute stop/traffic buffer.
+ */
+export const calculateEtaMinutes = (distanceMeters: number): number => {
+  if (!Number.isFinite(distanceMeters) || distanceMeters <= 0) return 0;
+  const speedMetersPerMin = (22 * 1000) / 60; // ~367 m/min
+  return Math.max(2, Math.round(distanceMeters / speedMetersPerMin + 2));
+};
+
+/**
+ * Forward-geocodes a customer delivery address to latitude/longitude via OpenStreetMap Nominatim.
+ * Falls back cleanly to a broader pincode/city query if the full street address has no exact hit.
+ */
+export const geocodeAddress = async (
+  fullAddress: string,
+  pincode?: string | null,
+  city?: string | null,
+  state?: string | null
+): Promise<{ latitude: number; longitude: number; displayName: string; exact: boolean } | null> => {
+  const queries: Array<{ q: string; exact: boolean }> = [];
+  const trimmed = (fullAddress || '').trim();
+  if (trimmed && trimmed.toLowerCase() !== 'customer delivery location') {
+    queries.push({ q: `${trimmed}, India`, exact: true });
+  }
+  const fallbackParts = [pincode, city, state, 'India'].filter(Boolean).join(', ');
+  if (fallbackParts && fallbackParts !== 'India') {
+    queries.push({ q: fallbackParts, exact: false });
+  }
+
+  for (const item of queries) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(item.q)}`,
+        {
+          headers: {
+            'User-Agent': 'AshirwadDeliveryApp/1.0',
+            Accept: 'application/json',
+          },
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timer);
+
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0 && data[0].lat && data[0].lon) {
+          return {
+            latitude: parseFloat(data[0].lat),
+            longitude: parseFloat(data[0].lon),
+            displayName: data[0].display_name || item.q,
+            exact: item.exact,
+          };
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+};
+
+/**
+ * Builds turn-by-turn navigation URLs for Google Maps and Apple Maps.
+ */
+export const getDirectionsUrls = (
+  origin: { latitude: number; longitude: number } | null,
+  destination: { latitude: number; longitude: number } | null,
+  destAddress: string
+) => {
+  const destParam = destination
+    ? `${destination.latitude},${destination.longitude}`
+    : encodeURIComponent(destAddress);
+  const originParam = origin ? `${origin.latitude},${origin.longitude}` : '';
+
+  const googleMapsUrl = originParam
+    ? `https://www.google.com/maps/dir/?api=1&origin=${originParam}&destination=${destParam}&travelmode=driving`
+    : `https://www.google.com/maps/dir/?api=1&destination=${destParam}&travelmode=driving`;
+
+  const appleMapsUrl = originParam
+    ? `maps://?saddr=${originParam}&daddr=${destParam}&dirflg=d`
+    : `maps://?daddr=${destParam}&dirflg=d`;
+
+  return { googleMapsUrl, appleMapsUrl };
+};
+
 /**
  * Multi-layer live location resolver:
  * 1. Checks native Expo Location module if linked

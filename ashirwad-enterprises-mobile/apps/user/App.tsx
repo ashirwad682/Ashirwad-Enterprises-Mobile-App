@@ -117,8 +117,8 @@ type Tab = 'Home' | 'Products' | 'Cart' | 'Orders' | 'Wallet' | 'Profile';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const DRAWER_WIDTH = Math.min(340, Math.floor(SCREEN_WIDTH * 0.84));
 
-const CURRENT_APP_VERSION = Platform.OS === 'android' ? '3.0.2' : '3.0.0';
-const CURRENT_APP_BUILD = Platform.OS === 'android' ? '32' : '30';
+const CURRENT_APP_VERSION = '3.0.2';
+const CURRENT_APP_BUILD = '32';
 
 const getEffectiveAppVersion = (): string => {
   const nativeVer = Application.nativeApplicationVersion;

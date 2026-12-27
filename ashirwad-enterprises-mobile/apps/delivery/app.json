@@ -16,7 +16,8 @@
       "bundleIdentifier": "com.ashirwadenterprises.delivery",
       "infoPlist": {
         "NSCameraUsageDescription": "Allow camera access for daily delivery attendance selfie and biometric verification.",
-        "NSLocationWhenInUseUsageDescription": "Allow GPS location access to verify delivery depot arrival."
+        "NSLocationWhenInUseUsageDescription": "Allow GPS location access to verify delivery depot arrival.",
+        "NSFaceIDUsageDescription": "Allow Face ID to unlock the Ashirwad Delivery Partner app securely."
       }
     },
     "web": {
@@ -35,7 +36,10 @@
         "CAMERA",
         "INTERNET",
         "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION"
+        "ACCESS_COARSE_LOCATION",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "VIBRATE"
       ]
     },
     "plugins": [

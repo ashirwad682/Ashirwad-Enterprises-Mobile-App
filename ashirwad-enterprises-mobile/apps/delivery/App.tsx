@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { registerRootComponent } from 'expo';
 import {
   View,
@@ -10,16 +10,24 @@ import {
   BackHandler,
   Platform,
   LogBox,
+  AppState,
+  AppStateStatus,
+  Animated,
+  PanResponder,
+  Dimensions,
+  Easing,
 } from 'react-native';
 
 const ToastAndroid = (require('react-native') as any).ToastAndroid;
+const SCREEN_WIDTH = Dimensions.get('window').width;
 
 LogBox.ignoreLogs([
   'Unable to open the Phone app in the simulator',
   'Cannot open telephone URLs',
 ]);
+import { Ionicons } from '@expo/vector-icons';
 import { ThemeProvider } from '@ashirwad/theme';
-import { AuthProvider } from '@ashirwad/auth';
+import { AuthProvider, AppLockService, safeStore } from '@ashirwad/auth';
 import { Order } from '@ashirwad/types';
 import { deliveryApi, persistentCache } from '@ashirwad/api';
 // Main Delivery App with real database milestones & status sync
@@ -29,179 +37,136 @@ import { JourneyMapScreen } from './src/screens/JourneyMapScreen';
 import { CashValidationModal } from './src/screens/CashValidationModal';
 import { OTPVerificationModal } from './src/screens/OTPVerificationModal';
 import { DeliveryProfileScreen } from './src/screens/DeliveryProfileScreen';
+import { DeliverySettingsScreen } from './src/screens/DeliverySettingsScreen';
+import { DeliveryPasswordScreen } from './src/screens/DeliveryPasswordScreen';
 import { DeliveryLoginScreen } from './src/screens/DeliveryLoginScreen';
+import { DeliveryAppLockScreen } from './src/components/DeliveryAppLockScreen';
 
 type Tab = 'Tasks' | 'Attendance' | 'Profile';
+type StackEntry = { screen: string; params?: any; originTab: Tab };
 
 const PARTNER_STORAGE_KEY = 'ashirwad_delivery_partner_session';
-
-// ==================== ADVANCED PROFESSIONAL VECTOR ICONS ====================
-
-const DeliveriesIcon: React.FC<{ focused: boolean; color: string }> = ({ focused, color }) => (
-  <View style={iconStyles.container}>
-    <View
-      style={[
-        iconStyles.boxBody,
-        {
-          borderColor: color,
-          backgroundColor: focused ? 'rgba(234, 88, 12, 0.12)' : 'transparent',
-        },
-      ]}
-    >
-      <View style={[iconStyles.boxFoldLine, { backgroundColor: color }]} />
-      <View
-        style={[
-          iconStyles.boxBand,
-          {
-            backgroundColor: focused ? color : 'rgba(100, 116, 139, 0.4)',
-          },
-        ]}
-      />
-    </View>
-  </View>
-);
-
-const AttendanceIcon: React.FC<{ focused: boolean; color: string }> = ({ focused, color }) => (
-  <View style={iconStyles.container}>
-    <View style={[iconStyles.chronoCrown, { backgroundColor: color }]} />
-    <View
-      style={[
-        iconStyles.chronoDial,
-        {
-          borderColor: color,
-          backgroundColor: focused ? 'rgba(234, 88, 12, 0.12)' : 'transparent',
-        },
-      ]}
-    >
-      <View style={[iconStyles.chronoPivot, { backgroundColor: color }]} />
-      <View style={[iconStyles.chronoHourHand, { backgroundColor: color }]} />
-      <View style={[iconStyles.chronoMinuteHand, { backgroundColor: color }]} />
-    </View>
-  </View>
-);
-
-const ProfileIcon: React.FC<{ focused: boolean; color: string }> = ({ focused, color }) => (
-  <View style={iconStyles.container}>
-    <View
-      style={[
-        iconStyles.userHead,
-        {
-          borderColor: color,
-          backgroundColor: focused ? color : 'transparent',
-        },
-      ]}
-    />
-    <View
-      style={[
-        iconStyles.userTorso,
-        {
-          borderColor: color,
-          backgroundColor: focused ? 'rgba(234, 88, 12, 0.18)' : 'transparent',
-        },
-      ]}
-    />
-  </View>
-);
-
-const iconStyles = StyleSheet.create({
-  container: {
-    width: 22,
-    height: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  boxBody: {
-    width: 17,
-    height: 14,
-    borderRadius: 3.5,
-    borderWidth: 1.6,
-    position: 'relative',
-    overflow: 'hidden',
-    alignItems: 'center',
-  },
-  boxFoldLine: {
-    position: 'absolute',
-    top: 3.5,
-    left: 0,
-    right: 0,
-    height: 1.2,
-    opacity: 0.8,
-  },
-  boxBand: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 3.2,
-    borderRadius: 0.5,
-  },
-  chronoCrown: {
-    position: 'absolute',
-    top: 0,
-    width: 3.8,
-    height: 1.4,
-    borderRadius: 0.7,
-  },
-  chronoDial: {
-    width: 15,
-    height: 15,
-    borderRadius: 7.5,
-    borderWidth: 1.6,
-    marginTop: 1.6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  chronoPivot: {
-    width: 2.2,
-    height: 2.2,
-    borderRadius: 1.1,
-    position: 'absolute',
-  },
-  chronoHourHand: {
-    position: 'absolute',
-    top: 2.6,
-    width: 1.3,
-    height: 4.2,
-    borderRadius: 0.65,
-  },
-  chronoMinuteHand: {
-    position: 'absolute',
-    left: 6.8,
-    width: 3.8,
-    height: 1.3,
-    borderRadius: 0.65,
-  },
-  userHead: {
-    width: 6.8,
-    height: 6.8,
-    borderRadius: 3.4,
-    borderWidth: 1.6,
-    marginBottom: 1.2,
-  },
-  userTorso: {
-    width: 14.5,
-    height: 6,
-    borderTopLeftRadius: 6,
-    borderTopRightRadius: 6,
-    borderBottomLeftRadius: 1.5,
-    borderBottomRightRadius: 1.5,
-    borderWidth: 1.6,
-    borderBottomWidth: 1.6,
-  },
-});
+const PERMANENT_SESSION_KEY = 'ashirwad_delivery_partner_permanent_session';
+const HUNDRED_YEARS_MS = 100 * 365 * 24 * 60 * 60 * 1000;
 
 function MainDeliveryApp() {
   const [currentPartner, setCurrentPartner] = useState<any | null>(() => {
     return persistentCache.getSync<any>(PARTNER_STORAGE_KEY) || null;
   });
+  const [sessionHydrating, setSessionHydrating] = useState<boolean>(() => {
+    return !persistentCache.getSync<any>(PARTNER_STORAGE_KEY);
+  });
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(false);
+  const backgroundedAtRef = useRef<number | null>(null);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+
   const [currentTab, setCurrentTab] = useState<Tab>('Tasks');
-  const [activeStack, setActiveStack] = useState<{ screen: string; params?: any } | null>(null);
+  const [tabHistory, setTabHistory] = useState<Tab[]>(['Tasks']);
+  const [navStack, setNavStack] = useState<StackEntry[]>([]);
+  const activeStack = navStack.length > 0 ? navStack[navStack.length - 1] : null;
+
+  // Refs for gesture/back handlers so PanResponder always reads latest state
+  const navStackRef = useRef<StackEntry[]>(navStack);
+  const tabHistoryRef = useRef<Tab[]>(tabHistory);
+  const currentTabRef = useRef<Tab>(currentTab);
+  const isAppLockedRef = useRef<boolean>(isAppLocked);
+  const cashModalVisibleRef = useRef<boolean>(false);
+  const otpModalVisibleRef = useRef<boolean>(false);
+  const isAnimatingBackRef = useRef<boolean>(false);
+
+  const swipeX = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    navStackRef.current = navStack;
+  }, [navStack]);
+  useEffect(() => {
+    tabHistoryRef.current = tabHistory;
+  }, [tabHistory]);
+  useEffect(() => {
+    currentTabRef.current = currentTab;
+  }, [currentTab]);
+  useEffect(() => {
+    isAppLockedRef.current = isAppLocked;
+  }, [isAppLocked]);
 
   const [activeTasksCount, setActiveTasksCount] = useState<number>(0);
+  const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
 
-  const handleLogout = () => {
+  // Hydrate permanent session from SecureStore (never auto-logs out until user logs out)
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        let partnerData = persistentCache.getSync<any>(PARTNER_STORAGE_KEY) || null;
+        if (!partnerData) {
+          const raw = await safeStore.getItemAsync(PERMANENT_SESSION_KEY);
+          if (raw) {
+            partnerData = JSON.parse(raw);
+            if (partnerData) {
+              persistentCache.set(PARTNER_STORAGE_KEY, partnerData, HUNDRED_YEARS_MS);
+            }
+          }
+        }
+        if (!mounted) return;
+        if (partnerData) {
+          setCurrentPartner(partnerData);
+          const pid = partnerData.id || partnerData.delivery_partner_id;
+          if (pid) {
+            const cfg = await AppLockService.getConfig(pid);
+            if (mounted && cfg.enabled) {
+              setIsAppLocked(true);
+            }
+          }
+        }
+      } catch {}
+      if (mounted) setSessionHydrating(false);
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Re-lock app when returning from background if App Lock is enabled
+  useEffect(() => {
+    const pid = currentPartner?.id || currentPartner?.delivery_partner_id;
+    if (!pid) return;
+
+    const sub = AppState.addEventListener('change', async (nextState) => {
+      const prev = appStateRef.current;
+      appStateRef.current = nextState;
+
+      if (nextState === 'background') {
+        backgroundedAtRef.current = Date.now();
+        return;
+      }
+
+      if ((prev === 'background' || prev === 'inactive') && nextState === 'active') {
+        const bgAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        if (bgAt === null) return;
+        try {
+          const cfg = await AppLockService.getConfig(pid);
+          if (!cfg.enabled) return;
+          const elapsedSec = (Date.now() - bgAt) / 1000;
+          if (cfg.lockTimeoutSeconds === 0 || elapsedSec >= cfg.lockTimeoutSeconds) {
+            setIsAppLocked(true);
+          }
+        } catch {}
+      }
+    });
+
+    return () => sub.remove();
+  }, [currentPartner?.id, currentPartner?.delivery_partner_id]);
+
+  const handleLogout = async () => {
+    setIsAppLocked(false);
+    setNavStack([]);
+    setTabHistory(['Tasks']);
+    setCurrentTab('Tasks');
     persistentCache.invalidate(PARTNER_STORAGE_KEY);
+    try {
+      await safeStore.deleteItemAsync(PERMANENT_SESSION_KEY);
+    } catch {}
     setCurrentPartner(null);
   };
 
@@ -213,7 +178,12 @@ function MainDeliveryApp() {
         .getProfile(pid)
         .then((profile) => {
           if (profile) {
-            setCurrentPartner((prev: any) => ({ ...prev, ...profile }));
+            setCurrentPartner((prev: any) => {
+              const merged = { ...prev, ...profile };
+              persistentCache.set(PARTNER_STORAGE_KEY, merged, HUNDRED_YEARS_MS);
+              safeStore.setItemAsync(PERMANENT_SESSION_KEY, JSON.stringify(merged)).catch(() => {});
+              return merged;
+            });
           }
         })
         .catch(() => {});
@@ -244,17 +214,178 @@ function MainDeliveryApp() {
   const [otpModalVisible, setOtpModalVisible] = useState(false);
   const [codAmountReceived, setCodAmountReceived] = useState<number | undefined>(undefined);
 
-  const navigation = {
-    navigate: (screen: string, params?: any) => {
+  useEffect(() => {
+    cashModalVisibleRef.current = cashModalVisible;
+  }, [cashModalVisible]);
+  useEffect(() => {
+    otpModalVisibleRef.current = otpModalVisible;
+  }, [otpModalVisible]);
+
+  const switchToTab = useCallback((nextTab: Tab) => {
+    setNavStack([]);
+    setCurrentTab(nextTab);
+    setTabHistory((prev) => {
+      if (nextTab === 'Tasks') return ['Tasks'];
+      if (prev[prev.length - 1] === nextTab) return prev;
+      return [...prev.slice(-6), nextTab];
+    });
+  }, []);
+
+  const popHistoryImmediate = useCallback(() => {
+    const stack = navStackRef.current;
+    if (stack.length > 0) {
+      const popped = stack[stack.length - 1];
+      const nextStack = stack.slice(0, -1);
+      setNavStack(nextStack);
+      if (nextStack.length === 0 && popped.originTab && popped.originTab !== currentTabRef.current) {
+        setCurrentTab(popped.originTab);
+      }
+      return true;
+    }
+
+    const history = tabHistoryRef.current;
+    if (history.length > 1) {
+      const nextHistory = history.slice(0, -1);
+      const prevTab = nextHistory[nextHistory.length - 1] || 'Tasks';
+      setTabHistory(nextHistory);
+      setCurrentTab(prevTab);
+      return true;
+    }
+
+    if (currentTabRef.current !== 'Tasks') {
+      setTabHistory(['Tasks']);
+      setCurrentTab('Tasks');
+      return true;
+    }
+
+    return false;
+  }, []);
+
+  const animateBackAndPop = useCallback(() => {
+    if (isAnimatingBackRef.current) return;
+    if (navStackRef.current.length > 0) {
+      isAnimatingBackRef.current = true;
+      Animated.timing(swipeX, {
+        toValue: SCREEN_WIDTH,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        popHistoryImmediate();
+        swipeX.setValue(0);
+        isAnimatingBackRef.current = false;
+      });
+    } else {
+      popHistoryImmediate();
+      swipeX.setValue(0);
+    }
+  }, [popHistoryImmediate, swipeX]);
+
+  const navigateTo = useCallback(
+    (screen: string, params?: any) => {
       if (['Tasks', 'Attendance', 'Profile'].includes(screen)) {
-        setActiveStack(null);
-        setCurrentTab(screen as Tab);
+        swipeX.setValue(0);
+        switchToTab(screen as Tab);
       } else {
-        setActiveStack({ screen, params });
+        setNavStack((prev) => {
+          const top = prev[prev.length - 1];
+          if (top && top.screen === screen) {
+            return [...prev.slice(0, -1), { screen, params, originTab: top.originTab }];
+          }
+          return [...prev, { screen, params, originTab: currentTabRef.current }];
+        });
+        swipeX.setValue(SCREEN_WIDTH * 0.28);
+        Animated.timing(swipeX, {
+          toValue: 0,
+          duration: 210,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start();
       }
     },
-    goBack: () => setActiveStack(null),
-  };
+    [switchToTab, swipeX]
+  );
+
+  const navigation = useMemo(
+    () => ({
+      navigate: navigateTo,
+      goBack: () => {
+        if (isAnimatingBackRef.current) return;
+        animateBackAndPop();
+      },
+      canGoBack: () =>
+        navStackRef.current.length > 0 ||
+        tabHistoryRef.current.length > 1 ||
+        currentTabRef.current !== 'Tasks',
+    }),
+    [navigateTo, animateBackAndPop]
+  );
+
+  // Native-feeling Left-Edge Swipe-Back Gesture (iOS & Android)
+  const edgeSwipePanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onStartShouldSetPanResponderCapture: () => false,
+        onMoveShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponderCapture: (evt, gs) => {
+          if (isAppLockedRef.current || isAnimatingBackRef.current) return false;
+          if (cashModalVisibleRef.current || otpModalVisibleRef.current) return false;
+
+          const hasBack =
+            navStackRef.current.length > 0 ||
+            tabHistoryRef.current.length > 1 ||
+            currentTabRef.current !== 'Tasks';
+          if (!hasBack) return false;
+
+          const topScreen = navStackRef.current[navStackRef.current.length - 1]?.screen;
+          const edgeLimit = topScreen === 'Route' ? 28 : 42;
+          const startedAtEdge = gs.x0 <= edgeLimit || evt.nativeEvent.pageX <= edgeLimit + 18;
+          if (!startedAtEdge) return false;
+
+          return gs.dx > 10 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.35;
+        },
+        onPanResponderGrant: () => {
+          swipeX.stopAnimation();
+        },
+        onPanResponderMove: (_evt, gs) => {
+          const clampedX = Math.max(0, Math.min(SCREEN_WIDTH, gs.dx));
+          swipeX.setValue(clampedX);
+        },
+        onPanResponderRelease: (_evt, gs) => {
+          const shouldPop = gs.dx > SCREEN_WIDTH * 0.28 || gs.vx > 0.45;
+          if (shouldPop) {
+            isAnimatingBackRef.current = true;
+            Animated.timing(swipeX, {
+              toValue: SCREEN_WIDTH,
+              duration: 165,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }).start(() => {
+              popHistoryImmediate();
+              swipeX.setValue(0);
+              isAnimatingBackRef.current = false;
+            });
+          } else {
+            Animated.spring(swipeX, {
+              toValue: 0,
+              tension: 70,
+              friction: 11,
+              useNativeDriver: true,
+            }).start();
+          }
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(swipeX, {
+            toValue: 0,
+            tension: 70,
+            friction: 11,
+            useNativeDriver: true,
+          }).start();
+        },
+      }),
+    [popHistoryImmediate, swipeX]
+  );
 
   const handleOpenCashModal = (order: Order) => {
     setSelectedOrder(order);
@@ -274,10 +405,24 @@ function MainDeliveryApp() {
     }
   };
 
-  // Hardware Back Button Handler
+  // Unified Hardware Back Button Handler (Android & iOS)
   const lastBackPressTimeRef = useRef(0);
   useEffect(() => {
     const onBackPress = () => {
+      // Never allow back button to bypass App Lock
+      if (isAppLocked) {
+        const now = Date.now();
+        if (Platform.OS === 'android' && now - lastBackPressTimeRef.current < 2000) {
+          BackHandler.exitApp();
+          return true;
+        }
+        lastBackPressTimeRef.current = now;
+        if (Platform.OS === 'android') {
+          ToastAndroid.show('Unlock app or press back again to exit', ToastAndroid.SHORT);
+        }
+        return true;
+      }
+
       if (cashModalVisible) {
         setCashModalVisible(false);
         return true;
@@ -286,15 +431,15 @@ function MainDeliveryApp() {
         setOtpModalVisible(false);
         return true;
       }
-      if (activeStack) {
-        setActiveStack(null);
+      if (navStackRef.current.length > 0) {
+        animateBackAndPop();
         return true;
       }
-      if (currentTab !== 'Tasks') {
-        setCurrentTab('Tasks');
+      if (tabHistoryRef.current.length > 1 || currentTabRef.current !== 'Tasks') {
+        popHistoryImmediate();
         return true;
       }
-      // Double-back exit confirmation at Tasks
+      // Double-back exit confirmation at root Tasks
       const now = Date.now();
       if (now - lastBackPressTimeRef.current < 2000) {
         BackHandler.exitApp();
@@ -309,14 +454,21 @@ function MainDeliveryApp() {
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => subscription.remove();
-  }, [cashModalVisible, otpModalVisible, activeStack, currentTab]);
+  }, [isAppLocked, cashModalVisible, otpModalVisible, animateBackAndPop, popHistoryImmediate]);
+
+  // Wait briefly while restoring permanent session from SecureStore
+  if (sessionHydrating) {
+    return <View style={[styles.root, { backgroundColor: '#FDF4F5' }]} />;
+  }
 
   // If logged out, render website-styled Login Screen
   if (!currentPartner) {
     return (
       <DeliveryLoginScreen
         onLoginSuccess={(partner) => {
-          persistentCache.set(PARTNER_STORAGE_KEY, partner, 30 * 24 * 60 * 60 * 1000);
+          persistentCache.set(PARTNER_STORAGE_KEY, partner, HUNDRED_YEARS_MS);
+          safeStore.setItemAsync(PERMANENT_SESSION_KEY, JSON.stringify(partner)).catch(() => {});
+          setIsAppLocked(false);
           setCurrentPartner(partner);
           setCurrentTab('Tasks');
         }}
@@ -328,6 +480,24 @@ function MainDeliveryApp() {
     if (activeStack) {
       if (activeStack.screen === 'Route') {
         return <JourneyMapScreen navigation={navigation} route={{ params: activeStack.params }} />;
+      }
+      if (activeStack.screen === 'Settings') {
+        return (
+          <DeliverySettingsScreen
+            partner={currentPartner}
+            navigation={navigation}
+            onLogout={handleLogout}
+            onLockAppNow={() => setIsAppLocked(true)}
+          />
+        );
+      }
+      if (activeStack.screen === 'ChangePassword') {
+        return (
+          <DeliveryPasswordScreen
+            partner={currentPartner}
+            navigation={navigation}
+          />
+        );
       }
     }
 
@@ -342,6 +512,7 @@ function MainDeliveryApp() {
             onOpenAttendance={() => setCurrentTab('Attendance')}
             onLogout={handleLogout}
             onActiveTasksCountChange={setActiveTasksCount}
+            refreshTrigger={refreshTrigger}
           />
         );
       case 'Attendance':
@@ -350,69 +521,134 @@ function MainDeliveryApp() {
         return (
           <DeliveryProfileScreen
             partner={currentPartner}
+            navigation={navigation}
             onLogout={handleLogout}
           />
         );
     }
   };
 
+  const topSafeBg = '#FDF4F5';
+  const prevStackEntry = navStack.length > 1 ? navStack[navStack.length - 2] : null;
+  const backButtonLabel = prevStackEntry
+    ? prevStackEntry.screen === 'Route'
+      ? 'Route'
+      : prevStackEntry.screen === 'Settings'
+        ? 'Settings'
+        : prevStackEntry.screen
+    : activeStack?.originTab === 'Tasks'
+      ? 'Deliveries'
+      : activeStack?.originTab || 'Back';
+
+  const backdropOpacity = swipeX.interpolate({
+    inputRange: [0, SCREEN_WIDTH],
+    outputRange: [0.16, 0],
+    extrapolate: 'clamp',
+  });
+
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F8FAFC" />
+    <View style={styles.root}>
+      <SafeAreaView style={[styles.topSafeArea, { backgroundColor: topSafeBg }]} />
+      <StatusBar barStyle="dark-content" backgroundColor={topSafeBg} />
 
-      {activeStack && (
-        <View style={styles.subHeader}>
-          <TouchableOpacity onPress={navigation.goBack} style={styles.backBtn}>
-            <Text style={styles.backText}>← Back</Text>
-          </TouchableOpacity>
-          <Text style={styles.subTitle}>{activeStack.screen}</Text>
-          <View style={{ width: 60 }} />
-        </View>
-      )}
+      <View style={styles.swipeContainer} {...edgeSwipePanResponder.panHandlers}>
+        {activeStack && (
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.swipeBackdrop, { opacity: backdropOpacity }]}
+          />
+        )}
 
-      <View style={styles.body}>{renderScreen()}</View>
+        <Animated.View
+          style={[
+            styles.animatedPage,
+            {
+              transform: [{ translateX: swipeX }],
+            },
+            activeStack ? styles.animatedPageElevated : null,
+          ]}
+        >
+          {activeStack && (
+            <View style={styles.subHeader}>
+              <TouchableOpacity
+                onPress={navigation.goBack}
+                style={styles.backBtn}
+                activeOpacity={0.75}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 14 }}
+              >
+                <Ionicons name="chevron-back" size={16} color="#E11D48" />
+                <Text style={styles.backText} numberOfLines={1}>
+                  {backButtonLabel}
+                </Text>
+              </TouchableOpacity>
+              <Text style={styles.subTitle} numberOfLines={1}>
+                {activeStack.screen === 'Route'
+                  ? 'Route Navigation'
+                  : activeStack.screen === 'ChangePassword'
+                    ? 'Change Password'
+                    : activeStack.screen}
+              </Text>
+              <View style={{ width: 82 }} />
+            </View>
+          )}
+
+          <View style={styles.body}>{renderScreen()}</View>
+        </Animated.View>
+      </View>
 
       {!activeStack && (
         <View style={styles.floatingBarWrapper} pointerEvents="box-none">
           <View style={styles.floatingBar}>
-            {/* Top specular reflection highlight */}
-            <View style={styles.glassReflection} />
-
             {[
               {
                 key: 'Tasks',
-                icon: DeliveriesIcon,
+                activeIcon: 'cube' as const,
+                inactiveIcon: 'cube-outline' as const,
                 label: 'Deliveries',
                 badge: activeTasksCount > 0 ? activeTasksCount : undefined,
               },
-              { key: 'Attendance', icon: AttendanceIcon, label: 'Duty Attendance' },
-              { key: 'Profile', icon: ProfileIcon, label: 'Profile Hub' },
+              {
+                key: 'Attendance',
+                activeIcon: 'time' as const,
+                inactiveIcon: 'time-outline' as const,
+                label: 'Attendance',
+              },
+              {
+                key: 'Profile',
+                activeIcon: 'person' as const,
+                inactiveIcon: 'person-outline' as const,
+                label: 'Profile',
+              },
             ].map((tab) => {
               const isActive = currentTab === tab.key;
-              const IconComp = tab.icon;
-              const iconColor = isActive ? '#EA580C' : '#64748B';
+              const iconColor = isActive ? '#E11D48' : '#64748B';
               return (
                 <TouchableOpacity
                   key={tab.key}
-                  activeOpacity={0.7}
+                  activeOpacity={0.75}
                   onPress={() => {
-                    setActiveStack(null);
-                    setCurrentTab(tab.key as Tab);
+                    swipeX.setValue(0);
+                    switchToTab(tab.key as Tab);
                   }}
                   style={[styles.tabBtn, isActive && styles.tabBtnActive]}
                 >
                   <View style={styles.iconWrapper}>
-                    <IconComp focused={isActive} color={iconColor} />
+                    <Ionicons
+                      name={isActive ? tab.activeIcon : tab.inactiveIcon}
+                      size={20}
+                      color={iconColor}
+                    />
                     {tab.badge !== undefined && tab.badge !== null && (
                       <View style={styles.tabBadge}>
-                        <Text style={styles.tabBadgeText}>{tab.badge}</Text>
+                        <Text style={styles.tabBadgeText}>
+                          {tab.badge > 99 ? '99+' : tab.badge}
+                        </Text>
                       </View>
                     )}
                   </View>
                   <Text style={[styles.tabLabel, isActive && styles.tabLabelActive]}>
                     {tab.label}
                   </Text>
-                  {isActive && <View style={styles.activeDot} />}
                 </TouchableOpacity>
               );
             })}
@@ -439,9 +675,19 @@ function MainDeliveryApp() {
         onSuccess={() => {
           setOtpModalVisible(false);
           setSelectedOrder(null);
+          setCodAmountReceived(undefined);
+          setRefreshTrigger((prev) => prev + 1);
         }}
       />
-    </SafeAreaView>
+
+      {/* Full-Screen App Lock Overlay (Face ID / Touch ID / 4-Digit PIN) */}
+      <DeliveryAppLockScreen
+        visible={isAppLocked}
+        partner={currentPartner}
+        onUnlock={() => setIsAppLocked(false)}
+        onLogout={handleLogout}
+      />
+    </View>
   );
 }
 
@@ -458,37 +704,66 @@ export default function App() {
 registerRootComponent(App);
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#FDF4F5',
+  },
+  topSafeArea: {
+    flex: 0,
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0,
+  },
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FDF4F5',
   },
   body: {
     flex: 1,
   },
+  swipeContainer: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: '#FDF4F5',
+  },
+  swipeBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#0F172A',
+  },
+  animatedPage: {
+    flex: 1,
+    backgroundColor: '#FDF4F5',
+  },
+  animatedPageElevated: {
+    shadowColor: '#0F172A',
+    shadowOffset: { width: -6, height: 0 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    elevation: 12,
+  },
   subHeader: {
-    height: 54,
+    height: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    paddingHorizontal: 14,
+    backgroundColor: '#FDF4F5',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(226, 232, 240, 0.8)',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    borderBottomColor: '#F0E6DE',
   },
   backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
     paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 107, 0, 0.08)',
+    backgroundColor: '#FFF1F2',
+    borderWidth: 1,
+    borderColor: '#FECDD3',
   },
   backText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
-    color: '#FF6B00',
+    color: '#E11D48',
   },
   subTitle: {
     fontSize: 16,
@@ -497,52 +772,43 @@ const styles = StyleSheet.create({
   },
   floatingBarWrapper: {
     position: 'absolute',
-    bottom: Platform.OS === 'ios' ? 16 : 10,
-    left: 20,
-    right: 20,
+    bottom: Platform.OS === 'ios' ? 18 : 12,
+    left: 16,
+    right: 16,
     alignItems: 'center',
   },
   floatingBar: {
     flexDirection: 'row',
     width: '100%',
-    height: 56,
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-    borderRadius: 28,
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
-    borderTopColor: '#FFFFFF',
-    borderBottomColor: 'rgba(226, 232, 240, 0.75)',
+    height: 62,
+    backgroundColor: 'rgba(255, 255, 255, 0.97)',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#EFE3DA',
     alignItems: 'center',
     justifyContent: 'space-around',
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.12,
-    shadowRadius: 20,
-    elevation: 14,
-    overflow: 'hidden',
+    shadowOpacity: 0.1,
+    shadowRadius: 18,
+    elevation: 10,
   },
   glassReflection: {
-    position: 'absolute',
-    top: 0,
-    left: 18,
-    right: 18,
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    borderRadius: 1,
+    display: 'none',
   },
   tabBtn: {
     alignItems: 'center',
     justifyContent: 'center',
     flex: 1,
-    paddingVertical: 4,
-    borderRadius: 18,
+    height: 46,
+    borderRadius: 16,
     position: 'relative',
   },
   tabBtnActive: {
-    backgroundColor: 'rgba(255, 107, 0, 0.08)',
+    backgroundColor: '#FFF1F2',
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.22)',
+    borderColor: '#FECDD3',
     marginHorizontal: 3,
   },
   iconWrapper: {
@@ -552,38 +818,33 @@ const styles = StyleSheet.create({
   },
   tabBadge: {
     position: 'absolute',
-    top: -4,
-    right: -8,
-    backgroundColor: '#FF3B30',
-    borderRadius: 8,
-    minWidth: 15,
-    height: 15,
+    top: -5,
+    right: -11,
+    backgroundColor: '#E11D48',
+    borderRadius: 9,
+    minWidth: 17,
+    height: 17,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 3,
+    paddingHorizontal: 4,
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
-    shadowColor: '#FF3B30',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.35,
-    shadowRadius: 2,
-    elevation: 4,
   },
   tabBadgeText: {
-    fontSize: 8.5,
+    fontSize: 9,
     fontWeight: '900',
     color: '#FFFFFF',
   },
   tabLabel: {
-    fontSize: 9.5,
+    fontSize: 10.5,
     marginTop: 2,
     color: '#64748B',
-    fontWeight: '700',
-    letterSpacing: 0.1,
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
   tabLabelActive: {
-    color: '#EA580C',
-    fontWeight: '900',
+    color: '#E11D48',
+    fontWeight: '800',
   },
   activeDot: {
     width: 3,
