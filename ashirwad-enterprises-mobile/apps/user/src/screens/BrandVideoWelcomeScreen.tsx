@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { AshirwadVideoBackground } from '../components/AshirwadVideoBackground';
 import { AshirwadFestiveLogo } from '../components/AshirwadFestiveLogo';
-import { useResponsiveLayout } from '../utils/responsive';
+import { useResponsiveLayout, useAndroidSystemInsets } from '../utils/responsive';
 
 const EXECUTIVE_WELCOME_SCRIM =
   'linear-gradient(180deg, rgba(7,10,20,0.52) 0%, rgba(7,10,20,0.06) 26%, rgba(7,10,20,0.08) 54%, rgba(7,10,20,0.88) 100%)';
@@ -29,6 +29,8 @@ export const BrandVideoWelcomeScreen: React.FC<BrandVideoWelcomeScreenProps> = (
   isActive = true,
 }) => {
   const responsive = useResponsiveLayout();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(20)).current;
 
@@ -60,6 +62,10 @@ export const BrandVideoWelcomeScreen: React.FC<BrandVideoWelcomeScreenProps> = (
         style={[
           styles.safeArea,
           { paddingHorizontal: responsive.isSmallPhone ? 16 : 22 },
+          isAndroid && {
+            paddingTop: Math.max(36, androidInsets.top + 8),
+            paddingBottom: Math.max(20, androidInsets.bottom + 12),
+          },
         ]}
       >
         {/* Sleek Top Brand Bar */}

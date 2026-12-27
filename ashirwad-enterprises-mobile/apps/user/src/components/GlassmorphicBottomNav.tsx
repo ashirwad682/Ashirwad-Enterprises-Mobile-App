@@ -15,6 +15,7 @@ const useWindowDimensions: () => { width: number; height: number } =
 import { useTheme } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
 import { AshirwadFestiveLogo } from './AshirwadFestiveLogo';
+import { getAndroidFloatingNavBottom, useAndroidSystemInsets } from '../utils/responsive';
 
 export type NavTab = 'Home' | 'Products' | 'Cart' | 'Orders' | 'Profile';
 
@@ -343,8 +344,10 @@ const AnimatedNavTab: React.FC<{
   onPress: () => void;
   accessibilityLabel: string;
   badgeCount?: number;
+  podWidth?: number;
+  podHeight?: number;
   renderIcon: (active: boolean) => React.ReactNode;
-}> = ({ isActive, onPress, accessibilityLabel, badgeCount = 0, renderIcon }) => {
+}> = ({ isActive, onPress, accessibilityLabel, badgeCount = 0, podWidth, podHeight, renderIcon }) => {
   const scaleAnim = useRef(new Animated.Value(isActive ? 1.08 : 0.92)).current;
   const opacityAnim = useRef(new Animated.Value(isActive ? 1.0 : 0.8)).current;
 
@@ -364,6 +367,9 @@ const AnimatedNavTab: React.FC<{
     ]).start();
   }, [isActive]);
 
+  const responsivePodSize =
+    podWidth && podHeight ? { width: podWidth, height: podHeight } : undefined;
+
   return (
     <TouchableOpacity
       activeOpacity={0.75}
@@ -372,6 +378,7 @@ const AnimatedNavTab: React.FC<{
       style={[
         styles.tabTouchCell,
         isActive ? styles.activeSquircleCapsule : styles.inactiveIconWrapper,
+        responsivePodSize,
       ]}
       accessibilityLabel={accessibilityLabel}
     >
@@ -410,11 +417,18 @@ export const GlassmorphicBottomNav: React.FC<GlassmorphicBottomNavProps> = ({
   const { user } = useAuth();
   const effectivePhoto = profilePhotoUrl || user?.profile_photo_url;
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
   const isLandscape = windowWidth > windowHeight;
-  const bottomOffset = isLandscape
-    ? (Platform.OS === 'ios' ? 10 : 16)
-    : (Platform.OS === 'ios' ? 24 : 56);
-  const pillWidth = Math.min(windowWidth - 24, 430);
+  const bottomOffset = isAndroid
+    ? getAndroidFloatingNavBottom(androidInsets.bottom, isLandscape)
+    : isLandscape
+      ? 10
+      : 24;
+  const pillWidth = Math.min(windowWidth - (isAndroid && windowWidth < 360 ? 16 : 24), 430);
+  const compactAndroidPod = isAndroid && windowWidth < 370;
+  const podWidth = compactAndroidPod ? Math.min(48, Math.floor((pillWidth - 20) / 6)) : undefined;
+  const podHeight = compactAndroidPod ? 44 : undefined;
 
   return (
     <View style={[styles.floatingWrapper, { bottom: bottomOffset }]} pointerEvents="box-none">
@@ -449,6 +463,8 @@ export const GlassmorphicBottomNav: React.FC<GlassmorphicBottomNavProps> = ({
             isActive={currentTab === 'Home'}
             onPress={() => onSelectTab('Home')}
             accessibilityLabel="Home"
+            podWidth={podWidth}
+            podHeight={podHeight}
             renderIcon={(active) => <SimpleHomeIcon isActive={active} isDark={isDark} />}
           />
 
@@ -457,11 +473,13 @@ export const GlassmorphicBottomNav: React.FC<GlassmorphicBottomNavProps> = ({
             isActive={currentTab === 'Products'}
             onPress={() => onSelectTab('Products')}
             accessibilityLabel="Product"
+            podWidth={podWidth}
+            podHeight={podHeight}
             renderIcon={(active) => <SimpleProductsIcon isActive={active} isDark={isDark} />}
           />
 
           {/* 3. Center AI Medallion */}
-          <View style={styles.centerMedallionCell}>
+          <View style={[styles.centerMedallionCell, compactAndroidPod && { width: 42, height: 42 }]}>
             <CenterAiMedallion onPress={onOpenAiAssistant} />
           </View>
 
@@ -471,6 +489,8 @@ export const GlassmorphicBottomNav: React.FC<GlassmorphicBottomNavProps> = ({
             onPress={() => onSelectTab('Cart')}
             accessibilityLabel="Cart"
             badgeCount={cartCount}
+            podWidth={podWidth}
+            podHeight={podHeight}
             renderIcon={(active) => <SimpleCartIcon isActive={active} isDark={isDark} />}
           />
 
@@ -479,6 +499,8 @@ export const GlassmorphicBottomNav: React.FC<GlassmorphicBottomNavProps> = ({
             isActive={currentTab === 'Orders'}
             onPress={() => onSelectTab('Orders')}
             accessibilityLabel="Orders"
+            podWidth={podWidth}
+            podHeight={podHeight}
             renderIcon={(active) => <SimpleOrdersIcon isActive={active} isDark={isDark} />}
           />
 
@@ -487,6 +509,8 @@ export const GlassmorphicBottomNav: React.FC<GlassmorphicBottomNavProps> = ({
             isActive={currentTab === 'Profile'}
             onPress={() => onSelectTab('Profile')}
             accessibilityLabel="Profile"
+            podWidth={podWidth}
+            podHeight={podHeight}
             renderIcon={(active) => (
               <UserProfileAvatarIcon profilePhotoUrl={effectivePhoto} isActive={active} isDark={isDark} />
             )}

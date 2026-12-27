@@ -36,6 +36,39 @@ const FALLBACK_RELEASES: ReleaseNote[] = [
   ...(Platform.OS === 'android'
     ? [
         {
+          id: 'rel-3-0-2-android',
+          version: '3.0.2',
+          build_number: 32,
+          android_build_number: 32,
+          ios_build_number: 30,
+          release_date: '2026-12-27',
+          release_type: 'patch' as ReleaseType,
+          platform: 'android' as ReleasePlatform,
+          status: 'published' as ReleaseStatus,
+          codename: 'Android Adaptive Screen Fit & Edge-to-Edge Inset Engine',
+          summary:
+            'Android-only responsive layout update (Build 32) measuring native status-bar, cutout, and 3-button/gesture navigation bar insets, eliminating Cart/BottomNav and Checkout CTA overlaps, normalizing OS font scaling, and auto-fitting compact Android phone grids & buttons.',
+          highlights: [
+            'Native Android WindowInsetsCompat bridge measuring exact status-bar & navigation-bar heights across Android 8–16',
+            'Fixed Cart Checkout Dock overlapping Floating Bottom Navigation and Android Checkout CTA overlapping 3-button nav bar',
+            'Capped Android OS font scaling inflation & added auto-shrinking fits for Product cards, Quick-Adjust pills, Headers & Checkout tiles',
+          ],
+          new_features: [
+            'Live useAndroidSystemInsets() hook synced from Kotlin ViewCompat window insets across all screens and modals',
+          ],
+          improvements: [
+            'Adaptive pod widths on GlassmorphicBottomNav and live window-width product grid sizing across compact Android phones',
+          ],
+          bug_fixes: [
+            'Fixed Cart Checkout Dock & Product Detail Dock bottom overlap with Android gesture / 3-button navigation bars',
+            'Fixed narrow-screen text wrapping/clipping on -100/-10/+100 pills, Express 24H speed tile, and Product ADD/stepper controls',
+          ],
+          security_updates: [],
+          database_and_sync: [],
+          known_issues: [],
+          is_current: true,
+        },
+        {
           id: 'rel-3-0-1-android',
           version: '3.0.1',
           build_number: 31,
@@ -69,7 +102,7 @@ const FALLBACK_RELEASES: ReleaseNote[] = [
             'Direct Android native REST fallback to Supabase notifications synced with App Settings push & sound preferences',
           ],
           known_issues: [],
-          is_current: true,
+          is_current: false,
         },
       ]
     : []),

@@ -28,7 +28,7 @@ import {
 import { AshirwadPinModal } from './AshirwadPinModal';
 import { AshirwadVideoBackground } from './AshirwadVideoBackground';
 import { AshirwadFestiveLogo } from './AshirwadFestiveLogo';
-import { useResponsiveLayout } from '../utils/responsive';
+import { useResponsiveLayout, useAndroidSystemInsets } from '../utils/responsive';
 
 const MINIMAL_LOCK_SCRIM =
   'linear-gradient(180deg, rgba(7,10,20,0.42) 0%, rgba(7,10,20,0.04) 26%, rgba(7,10,20,0.08) 54%, rgba(7,10,20,0.72) 100%)';
@@ -237,6 +237,8 @@ export const AshirwadAppLockScreen: React.FC<AshirwadAppLockScreenProps> = ({
 }) => {
   const { isDark } = useTheme();
   const responsive = useResponsiveLayout();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
   const {
     user,
     appLockConfig,
@@ -773,6 +775,10 @@ export const AshirwadAppLockScreen: React.FC<AshirwadAppLockScreenProps> = ({
         style={[
           styles.safeArea,
           { paddingHorizontal: responsive.isSmallPhone ? 16 : 22 },
+          isAndroid && {
+            paddingTop: Math.max(36, androidInsets.top + 8),
+            paddingBottom: Math.max(18, androidInsets.bottom + 10),
+          },
         ]}
       >
         {/* Cohesive Sleek Top Brand Bar */}

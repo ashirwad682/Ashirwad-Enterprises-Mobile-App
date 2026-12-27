@@ -24,13 +24,13 @@ import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import { releaseNotesApi } from '@ashirwad/api';
 import { SwipeBackContainer } from './src/components/SwipeBackContainer';
-import { useResponsiveLayout } from './src/utils/responsive';
+import { useResponsiveLayout, useAndroidSystemInsets } from './src/utils/responsive';
 
 // Auto-fit font scaling guard so extreme OS Display/Font settings never overlap cards across screens
 if (!(Text as any).defaultProps) (Text as any).defaultProps = {};
-(Text as any).defaultProps.maxFontSizeMultiplier = 1.2;
+(Text as any).defaultProps.maxFontSizeMultiplier = Platform.OS === 'android' ? 1.0 : 1.2;
 if (!(TextInput as any).defaultProps) (TextInput as any).defaultProps = {};
-(TextInput as any).defaultProps.maxFontSizeMultiplier = 1.2;
+(TextInput as any).defaultProps.maxFontSizeMultiplier = Platform.OS === 'android' ? 1.0 : 1.2;
 
 const RNLogBox = (require('react-native') as any).LogBox;
 if (RNLogBox && RNLogBox.ignoreLogs) {
@@ -117,8 +117,8 @@ type Tab = 'Home' | 'Products' | 'Cart' | 'Orders' | 'Wallet' | 'Profile';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const DRAWER_WIDTH = Math.min(340, Math.floor(SCREEN_WIDTH * 0.84));
 
-const CURRENT_APP_VERSION = Platform.OS === 'android' ? '3.0.1' : '3.0.0';
-const CURRENT_APP_BUILD = Platform.OS === 'android' ? '31' : '30';
+const CURRENT_APP_VERSION = Platform.OS === 'android' ? '3.0.2' : '3.0.0';
+const CURRENT_APP_BUILD = Platform.OS === 'android' ? '32' : '30';
 
 const getEffectiveAppVersion = (): string => {
   const nativeVer = Application.nativeApplicationVersion;
@@ -139,6 +139,7 @@ const getEffectiveAppBuild = (): string => {
 function MainApp() {
   const { theme, isDark } = useTheme();
   const responsive = useResponsiveLayout();
+  const androidInsets = useAndroidSystemInsets();
   const { isAuthenticated, user, logout, loading, isAppLocked, isPrivacyShielded, refreshUser } = useAuth();
   const prevVerifiedRef = useRef<boolean | undefined>(user?.is_verified);
 
@@ -1350,7 +1351,7 @@ function MainApp() {
       ) : (
         <View
           style={{
-            height: StatusBar.currentHeight || 28,
+            height: Math.max(StatusBar.currentHeight || 24, androidInsets.top),
             backgroundColor: 'transparent',
           }}
         />
@@ -2105,7 +2106,10 @@ function MainApp() {
             {/* Enterprise Platform Footer Stamp */}
             <TouchableOpacity
               activeOpacity={0.7}
-              style={styles.drawerFooterStamp}
+              style={[
+                styles.drawerFooterStamp,
+                Platform.OS === 'android' && { paddingBottom: Math.max(20, androidInsets.bottom + 12) },
+              ]}
               onPress={() => {
                 setShowUpdateModal(true);
               }}

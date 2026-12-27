@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, Image, StyleSheet, Platform } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
 import { isSlabActive } from '@ashirwad/utils';
 import { OrderItem, Product, ProductSlab } from '@ashirwad/types';
@@ -69,6 +69,7 @@ export const AshirwadProductCard: React.FC<AshirwadProductCardProps> = ({
 
   const BLINKIT_GREEN = '#0c831f';
   const actionGreen = isDark ? '#22c55e' : BLINKIT_GREEN;
+  const isTightAndroidCard = Platform.OS === 'android' && cardWidth < 174;
 
   return (
     <View
@@ -288,32 +289,53 @@ export const AshirwadProductCard: React.FC<AshirwadProductCardProps> = ({
         )}
 
         {/* ── 3. Blinkit Bottom Row: Price on Left + ADD / Stepper on Right ── */}
-        <View style={styles.bottomPriceActionRow}>
-          <View style={{ flex: 1, paddingRight: 4 }}>
+        <View style={[styles.bottomPriceActionRow, isTightAndroidCard && { gap: 4 }]}>
+          <View style={{ flex: 1, minWidth: 0, paddingRight: isTightAndroidCard ? 2 : 4 }}>
             <Text
               style={[
                 styles.pricingBoldValue,
-                { color: isDark ? '#ffffff' : '#0f172a', fontSize: compactMode ? 13.5 : 15 },
+                {
+                  color: isDark ? '#ffffff' : '#0f172a',
+                  fontSize: compactMode ? 13 : isTightAndroidCard ? 14 : 15,
+                },
               ]}
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.74}
             >
               ₹{unitPrice}
             </Text>
             {Boolean(mrp) ? (
-              <Text style={[styles.pricingMrpPiece, { color: theme.textMuted, fontSize: 9.5 }]} numberOfLines={1}>
+              <Text
+                style={[styles.pricingMrpPiece, { color: theme.textMuted, fontSize: isTightAndroidCard ? 9 : 9.5 }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+              >
                 MRP ₹{mrp}/pc
               </Text>
             ) : (
-              <Text style={[styles.stockUnitsText, { color: inStock ? actionGreen : '#dc2626', fontSize: 9.5 }]} numberOfLines={1}>
+              <Text
+                style={[styles.stockUnitsText, { color: inStock ? actionGreen : '#dc2626', fontSize: 9.5 }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+              >
                 {inStock ? `${activeProduct.stock} units` : 'Out of stock'}
               </Text>
             )}
           </View>
 
-          <View style={{ alignItems: 'center' }}>
+          <View style={{ alignItems: 'center', flexShrink: 0 }}>
             {quantityInCart > 0 ? (
               <>
-                <View style={[styles.cardStepper, { backgroundColor: BLINKIT_GREEN }]}>
+                <View
+                  style={[
+                    styles.cardStepper,
+                    isTightAndroidCard && { minWidth: 66, height: 29, paddingHorizontal: 5 },
+                    { backgroundColor: BLINKIT_GREEN },
+                  ]}
+                >
                   <TouchableOpacity
                     style={styles.cardStepperBtn}
                     onPress={() => onUpdateQuantity?.(activeProduct.id, -1)}
@@ -354,6 +376,7 @@ export const AshirwadProductCard: React.FC<AshirwadProductCardProps> = ({
                   activeOpacity={0.85}
                   style={[
                     styles.cardAddBtn,
+                    isTightAndroidCard && { minWidth: 58, height: 29, paddingHorizontal: 8 },
                     {
                       borderColor: actionGreen,
                       backgroundColor: isDark ? 'rgba(12, 131, 31, 0.16)' : '#f0fdf4',

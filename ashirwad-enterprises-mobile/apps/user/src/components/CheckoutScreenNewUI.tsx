@@ -14,6 +14,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
+import { useAndroidSystemInsets } from '../utils/responsive';
 import {
   formatCurrency,
   formatSlabRuleText,
@@ -170,6 +171,8 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
 }) => {
   const { isDark } = useTheme();
   const { width } = useWindowDimensions();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
   const isCompact = width < 380;
 
   const [itemsExpanded, setItemsExpanded] = useState(true);
@@ -448,7 +451,14 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
           <View style={styles.sectionHeaderRow}>
             <Text style={[styles.sectionTitle, { color: inkPrimary }]}>Delivery Speed</Text>
             <View style={[styles.estPill, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
-              <Text style={[styles.estPillText, { color: inkPrimary }]}>Est: {estimatedDeliveryLabel}</Text>
+              <Text
+            style={[styles.estPillText, isAndroid && isCompact && { fontSize: 10 }, { color: inkPrimary }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.78}
+          >
+            Est: {estimatedDeliveryLabel}
+          </Text>
             </View>
           </View>
 
@@ -478,7 +488,12 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
                   {shippingMethod === 'standard' && <View style={styles.miniRadioDot} />}
                 </View>
               </View>
-              <Text style={[styles.speedTitle, { color: inkPrimary }]} numberOfLines={1}>
+              <Text
+                style={[styles.speedTitle, isAndroid && isCompact && { fontSize: 11.5 }, { color: inkPrimary }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 Standard
               </Text>
               <Text style={[styles.speedMeta, { color: inkMuted }]} numberOfLines={1}>
@@ -517,7 +532,12 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
                   {shippingMethod === 'express' && <View style={styles.miniRadioDot} />}
                 </View>
               </View>
-              <Text style={[styles.speedTitle, { color: inkPrimary }]} numberOfLines={1}>
+              <Text
+                style={[styles.speedTitle, isAndroid && isCompact && { fontSize: 11.5 }, { color: inkPrimary }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 Express 24H
               </Text>
               <Text
@@ -559,7 +579,12 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
                   {shippingMethod === 'pickup_drive' && <View style={styles.miniRadioDot} />}
                 </View>
               </View>
-              <Text style={[styles.speedTitle, { color: inkPrimary }]} numberOfLines={1}>
+              <Text
+                style={[styles.speedTitle, isAndroid && isCompact && { fontSize: 11.5 }, { color: inkPrimary }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 Self Pickup
               </Text>
               <Text style={[styles.speedMeta, { color: inkMuted }]} numberOfLines={1}>
@@ -1014,21 +1039,35 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
           </View>
         </View>
 
-        <View style={{ height: 112 }} />
+        <View style={{ height: isAndroid ? 116 + androidInsets.bottom : 112 }} />
       </ScrollView>
 
       {/* ─── Fast Sticky Bottom Order Dock (hidden while keyboard is active so inputs stay unobstructed) ─── */}
       {!isKeyboardVisible && (
-        <View style={[styles.bottomDock, { backgroundColor: surface, borderTopColor: borderCol }]}>
-          <View style={styles.dockLeft}>
-            <Text style={[styles.dockLabel, { color: inkMuted }]}>
+        <View
+          style={[
+            styles.bottomDock,
+            isAndroid && {
+              paddingBottom: Math.max(14, androidInsets.bottom + 10),
+              gap: isCompact ? 8 : 12,
+            },
+            { backgroundColor: surface, borderTopColor: borderCol },
+          ]}
+        >
+          <View style={[styles.dockLeft, isAndroid && { minWidth: isCompact ? 76 : 92, flexShrink: 1 }]}>
+            <Text style={[styles.dockLabel, { color: inkMuted }]} numberOfLines={1}>
               {isFullyPaidByWallet ? 'WALLET PAID' : 'TO PAY'}
             </Text>
-            <Text style={[styles.dockAmount, { color: inkPrimary }]}>
+            <Text
+              style={[styles.dockAmount, isAndroid && isCompact && { fontSize: 15.5 }, { color: inkPrimary }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+            >
               {formatCurrency(remainingPayable)}
             </Text>
             {totalDiscounts > 0 && (
-              <Text style={styles.dockSaved} numberOfLines={1}>
+              <Text style={styles.dockSaved} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                 Saved {formatCurrency(totalDiscounts)}
               </Text>
             )}
@@ -1040,6 +1079,7 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
             activeOpacity={0.9}
             style={[
               styles.ctaBtn,
+              isAndroid && isCompact && { paddingHorizontal: 10 },
               isFullyPaidByWallet && { backgroundColor: '#15803d' },
               !isFormComplete && !isButtonLoading && { backgroundColor: isDark ? '#334155' : '#94a3b8' },
             ]}
@@ -1057,8 +1097,8 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
               </View>
             ) : (
               <View style={styles.ctaContentRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.ctaTitle}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.ctaTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                     {isFullyPaidByWallet ? 'CONFIRM ORDER' : 'PLACE ORDER'}
                   </Text>
                   <Text style={styles.ctaSub} numberOfLines={1}>
