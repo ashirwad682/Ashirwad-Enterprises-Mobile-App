@@ -82,7 +82,6 @@ import {
 } from './src/services/GitReleaseUpdateService';
 import { Ashirwad3DLoader } from './src/components/Ashirwad3DLoader';
 import { AshirwadChatbotModal } from './src/components/AshirwadChatbotModal';
-import { AshirwadChatbotLauncher } from './src/components/AshirwadChatbotLauncher';
 import { OutlineBellIcon } from './src/components/OutlineBellIcon';
 import { GlassmorphicBottomNav } from './src/components/GlassmorphicBottomNav';
 import { AshirwadGlobalHeader } from './src/components/AshirwadGlobalHeader';
@@ -2883,28 +2882,5 @@ const styles = StyleSheet.create({
   drawerFooterSubText: {
     fontSize: 9.5,
     fontWeight: '600',
-  },
-  floatingChatbotBtn: {
-    position: 'absolute',
-    bottom: 76,
-    right: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ff671f',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 25,
-    shadowColor: '#ff671f',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 8,
-    zIndex: 90,
-    gap: 6,
-  },
-  floatingChatbotText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '900',
   },
 });

@@ -5,7 +5,6 @@ import { isSlabActive } from '@ashirwad/utils';
 import { OrderItem, Product, ProductSlab } from '@ashirwad/types';
 import {
   BRAND_ORANGE,
-  BRAND_ORANGE_LIGHT,
   DEFAULT_PRODUCT_IMAGE,
   ProductGroup,
   getEffectiveTiers,
