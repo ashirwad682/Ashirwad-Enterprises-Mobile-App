@@ -1728,6 +1728,26 @@ export const LoginScreen: React.FC<{
                   ? 'Sign in to your Ashirwad Enterprises partner account'
                   : 'Register your retail business for authorized wholesale access'}
               </Text>
+
+              <TouchableOpacity
+                activeOpacity={0.82}
+                onPress={() => setShowDevAuthModal(true)}
+                style={[
+                  styles.devAuthTriggerPill,
+                  {
+                    backgroundColor: isDark ? 'rgba(15, 23, 42, 0.88)' : '#0f172a',
+                    borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.18)',
+                  },
+                ]}
+              >
+                <Text style={styles.devAuthFlask}>🧪</Text>
+                <Text style={styles.devAuthTriggerText}>Local Dev Auth Active</Text>
+                <View style={styles.devAuthRoleBadge}>
+                  <Text style={styles.devAuthRoleBadgeText}>
+                    {Object.keys(DEV_TEST_ACCOUNTS).length} ROLES
+                  </Text>
+                </View>
+              </TouchableOpacity>
             </View>
 
             {/* Sleek Liquid-Glass Mode Switcher */}
@@ -3343,6 +3363,42 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     textAlign: 'center',
     paddingHorizontal: 12,
+  },
+  devAuthTriggerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 6.5,
+    borderRadius: 999,
+    borderWidth: 1,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  devAuthFlask: {
+    fontSize: 13,
+  },
+  devAuthTriggerText: {
+    color: '#f8fafc',
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: 0.1,
+  },
+  devAuthRoleBadge: {
+    backgroundColor: '#ea580c',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  devAuthRoleBadgeText: {
+    color: '#ffffff',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
   },
 
   segmentedWrap: {
