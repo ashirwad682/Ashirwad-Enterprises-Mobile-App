@@ -65,3 +65,5 @@
 -keepattributes Exceptions,InnerClasses
 
 # Add any project specific keep options here:
+-keep class com.ashirwadenterprises.user.** { *; }
+-keepclassmembers class com.ashirwadenterprises.user.** { *; }

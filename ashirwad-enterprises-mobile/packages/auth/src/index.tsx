@@ -16,7 +16,17 @@ import {
 } from './session';
 import { AppLockService, AppLockConfig, AppLockTimeoutSeconds, PinVerificationResult } from './appLock';
 
-export { BiometricService, SessionService, AppLockService, safeStore, SECURE_KEY_REVOKED_NOTICE };
+let suppressAppLockUntilMs = 0;
+
+/**
+ * Temporarily skips automatic App Lock when leaving the app briefly for external flows
+ * such as UPI payment apps on Android.
+ */
+export function suppressNextAppLock(durationMs = 180000): void {
+  suppressAppLockUntilMs = Math.max(suppressAppLockUntilMs, Date.now() + durationMs);
+}
+
+export { BiometricService, SessionService, AppLockService, safeStore, SECURE_KEY_REVOKED_NOTICE, SECURE_KEY_SESSION_TOKEN };
 export type {
   BiometricType,
   BiometricCapabilities,
@@ -388,7 +398,8 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       }
 
       if (nextAppState === 'background') {
-        if (!biometricPromptActiveRef.current) {
+        const isSuppressed = Date.now() < suppressAppLockUntilMs;
+        if (!biometricPromptActiveRef.current && !isSuppressed) {
           backgroundedAtRef.current = Date.now();
           const cfg = appLockConfigRef.current;
           if (cfg?.enabled) {
@@ -402,7 +413,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       }
 
       if (nextAppState === 'inactive') {
-        if (!biometricPromptActiveRef.current && appLockConfigRef.current?.enabled) {
+        if (!biometricPromptActiveRef.current && Date.now() >= suppressAppLockUntilMs && appLockConfigRef.current?.enabled) {
           setIsPrivacyShielded(true);
         }
         return;
@@ -414,8 +425,10 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
           SessionService.updateActivity(activeSessionIdRef.current).catch(() => {});
         }
 
+        const isSuppressed = Date.now() < suppressAppLockUntilMs;
+        suppressAppLockUntilMs = 0;
         const uid = userIdRef.current;
-        if (!biometricPromptActiveRef.current && uid && prevState !== 'active') {
+        if (!biometricPromptActiveRef.current && !isSuppressed && uid && prevState !== 'active') {
           const cfg = await AppLockService.getConfig(uid);
           appLockConfigRef.current = cfg;
           setAppLockConfig(cfg);

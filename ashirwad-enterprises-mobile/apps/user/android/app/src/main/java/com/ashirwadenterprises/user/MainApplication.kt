@@ -25,6 +25,7 @@ class MainApplication : Application(), ReactApplication {
             // packages.add(new MyReactNativePackage());
             val packages = PackageList(this).packages.toMutableList()
             packages.add(AshirwadVoicePackage())
+            packages.add(AshirwadBgPushPackage())
             return packages
           }
 
@@ -48,6 +49,7 @@ class MainApplication : Application(), ReactApplication {
       load()
     }
     ApplicationLifecycleDispatcher.onApplicationCreate(this)
+    AshirwadNotificationAlarmReceiver.ensureScheduledFromPrefs(this)
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
