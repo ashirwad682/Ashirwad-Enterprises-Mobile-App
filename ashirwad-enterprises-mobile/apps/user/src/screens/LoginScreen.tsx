@@ -43,6 +43,7 @@ import { AshirwadDevAuthModal } from '../components/AshirwadDevAuthModal';
 import { AshirwadPinModal } from '../components/AshirwadPinModal';
 import { AnimatedAuthBackground } from '../components/AnimatedAuthBackground';
 import { AshirwadFestiveLogo } from '../components/AshirwadFestiveLogo';
+import { useAndroidSystemInsets, useResponsiveLayout } from '../utils/responsive';
 
 const processedOAuthCallbacks = new Set<string>();
 const STORE_REMEMBER_PREF = 'ashirwad_remember_me_pref';
@@ -103,6 +104,9 @@ export const LoginScreen: React.FC<{
 }) => {
   const { isDark } = useTheme();
   const { verifyCredentials, completeAuthenticatedLogin, loginUser } = useAuth();
+  const androidInsets = useAndroidSystemInsets();
+  const responsive = useResponsiveLayout();
+  const isAndroid = Platform.OS === 'android';
 
   // Biometric Authentication States
   const [biometricCaps, setBiometricCaps] = useState<BiometricCapabilities | null>(null);
@@ -1630,7 +1634,11 @@ export const LoginScreen: React.FC<{
         <View
           style={[
             styles.minimalTopRow,
-            { marginTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 8 : 6 },
+            {
+              marginTop: isAndroid
+                ? Math.max(StatusBar.currentHeight || 24, androidInsets.top) + 8
+                : 6,
+            },
           ]}
         >
           {onBackToWelcome ? (
@@ -1719,7 +1727,13 @@ export const LoginScreen: React.FC<{
         <ScrollView
           ref={scrollViewRef}
           style={styles.scrollContainer}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            isAndroid && {
+              paddingHorizontal: responsive.isSmallPhone ? 12 : 16,
+              paddingBottom: Math.max(34, androidInsets.bottom + 20),
+            },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           overScrollMode="always"

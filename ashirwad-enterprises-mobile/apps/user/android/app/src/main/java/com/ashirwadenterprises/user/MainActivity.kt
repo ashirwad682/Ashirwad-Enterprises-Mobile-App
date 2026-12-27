@@ -3,6 +3,8 @@ package com.ashirwadenterprises.user
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -20,6 +22,28 @@ class MainActivity : ReactActivity() {
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     super.onCreate(null)
+    try {
+      ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+        val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val topDp = (sysBars.top / density).toDouble()
+        val bottomDp = (navBars.bottom / density).toDouble()
+        AshirwadBgPushModule.updateCachedInsets(topDp, bottomDp)
+        try {
+          val ctx = reactInstanceManager?.currentReactContext
+          if (ctx != null && ctx.hasActiveReactInstance()) {
+            val payload = Arguments.createMap().apply {
+              putDouble("top", topDp)
+              putDouble("bottom", bottomDp)
+            }
+            ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+              .emit("AshirwadSystemInsets", payload)
+          }
+        } catch (_: Exception) {}
+        ViewCompat.onApplyWindowInsets(view, insets)
+      }
+    } catch (_: Exception) {}
   }
 
   override fun onNewIntent(intent: Intent) {

@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
+import { getAndroidFloatingNavBottom, useAndroidSystemInsets } from '../utils/responsive';
 import { useAuth } from '@ashirwad/auth';
 import {
   formatCurrency,
@@ -180,6 +181,13 @@ export const CartScreen: React.FC<CartScreenProps> = ({
   const { isDark } = useTheme();
   const { user, refreshUser } = useAuth();
   const { width, height } = useWindowDimensions();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
+  const isCompactAndroid = isAndroid && width < 380;
+  const androidNavBottom = isAndroid
+    ? getAndroidFloatingNavBottom(androidInsets.bottom, width > height)
+    : 0;
+  const androidCheckoutBottom = isAndroid ? androidNavBottom + 64 + 10 : undefined;
   const canOrder = user?.can_order ?? user?.is_verified ?? false;
 
   const scrollRef = useRef<ScrollView>(null);
@@ -925,6 +933,7 @@ export const CartScreen: React.FC<CartScreenProps> = ({
                           activeOpacity={0.72}
                           style={[
                             s.quickAdjustPill,
+                            isCompactAndroid && { paddingVertical: 5, paddingHorizontal: 2 },
                             {
                               backgroundColor: isDark ? 'rgba(239, 68, 68, 0.14)' : '#fef2f2',
                               borderColor: isDark ? 'rgba(248, 113, 113, 0.28)' : '#fecaca',
@@ -932,7 +941,16 @@ export const CartScreen: React.FC<CartScreenProps> = ({
                             },
                           ]}
                         >
-                          <Text style={[s.quickAdjustText, { color: isDark ? '#fca5a5' : '#dc2626' }]}>
+                          <Text
+                            style={[
+                              s.quickAdjustText,
+                              isCompactAndroid && { fontSize: 10 },
+                              { color: isDark ? '#fca5a5' : '#dc2626' },
+                            ]}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.72}
+                          >
                             {dec}
                           </Text>
                         </TouchableOpacity>
@@ -949,13 +967,23 @@ export const CartScreen: React.FC<CartScreenProps> = ({
                           activeOpacity={0.72}
                           style={[
                             s.quickAdjustPill,
+                            isCompactAndroid && { paddingVertical: 5, paddingHorizontal: 2 },
                             {
                               backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#f0fdf4',
                               borderColor: isDark ? 'rgba(52, 211, 153, 0.28)' : '#bbf7d0',
                             },
                           ]}
                         >
-                          <Text style={[s.quickAdjustText, { color: actionGreen }]}>
+                          <Text
+                            style={[
+                              s.quickAdjustText,
+                              isCompactAndroid && { fontSize: 10 },
+                              { color: actionGreen },
+                            ]}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.72}
+                          >
                             +{inc}
                           </Text>
                         </TouchableOpacity>
@@ -967,7 +995,7 @@ export const CartScreen: React.FC<CartScreenProps> = ({
             );
           })}
 
-          <View style={{ height: 145 }} />
+          <View style={{ height: isAndroid ? androidNavBottom + 64 + 100 : 145 }} />
         </ScrollView>
       </Animated.View>
 
@@ -975,19 +1003,29 @@ export const CartScreen: React.FC<CartScreenProps> = ({
       <View
         style={[
           s.checkoutBar,
+          isAndroid && { bottom: androidCheckoutBottom, gap: isCompactAndroid ? 8 : 12 },
           {
             backgroundColor: surface,
             borderColor: borderCol,
           },
         ]}
       >
-        <View style={s.checkoutInfo}>
-          <Text style={[s.checkoutLabel, { color: inkMuted }]}>
+        <View style={[s.checkoutInfo, isAndroid && { minWidth: isCompactAndroid ? 78 : 92, flexShrink: 1 }]}>
+          <Text style={[s.checkoutLabel, { color: inkMuted }]} numberOfLines={1}>
             {totalItemCount} {totalItemCount === 1 ? 'UNIT' : 'UNITS'} · TOTAL
           </Text>
-          <Text style={[s.checkoutTotal, { color: inkPrimary }]}>{formatCurrency(grandTotal)}</Text>
+          <Text
+            style={[s.checkoutTotal, isCompactAndroid && { fontSize: 16.5 }, { color: inkPrimary }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+          >
+            {formatCurrency(grandTotal)}
+          </Text>
           {totalSavings > 0 && (
-            <Text style={s.checkoutSaved}>Saved {formatCurrency(totalSavings)}</Text>
+            <Text style={s.checkoutSaved} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+              Saved {formatCurrency(totalSavings)}
+            </Text>
           )}
         </View>
 
@@ -1832,6 +1870,7 @@ export const CartScreen: React.FC<CartScreenProps> = ({
                 <View
                   style={[
                     s.detailBottomDock,
+                    isAndroid && { paddingBottom: Math.max(18, androidInsets.bottom + 12) },
                     {
                       backgroundColor: isDark ? '#0f172a' : '#ffffff',
                       borderTopColor: isDark ? '#1e293b' : '#e2e8f0',

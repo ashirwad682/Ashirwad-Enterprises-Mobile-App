@@ -8,7 +8,12 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Keyboard,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { deliveryApi } from '@ashirwad/api';
 import { Order } from '@ashirwad/types';
 
@@ -31,6 +36,7 @@ export const OTPVerificationModal: React.FC<{
   const [customerName, setCustomerName] = useState<string | null>(null);
   const [fallbackOtp, setFallbackOtp] = useState<string | null>(null);
   const [resendCountdown, setResendCountdown] = useState(60);
+  const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const inputRefs = useRef<Array<TextInput | null>>([]);
 
   const requestOTP = async () => {
@@ -48,7 +54,6 @@ export const OTPVerificationModal: React.FC<{
         setCustomerName((res as any).customerName || null);
         setResendCountdown(60);
 
-        // Only show OTP if email failed (fallback mode)
         if (!res.emailSent && res.otp) {
           setFallbackOtp(res.otp);
         }
@@ -66,10 +71,12 @@ export const OTPVerificationModal: React.FC<{
       setError(null);
       setOtpSent(false);
       setFallbackOtp(null);
+      setFocusedIndex(0);
       requestOTP();
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         inputRefs.current[0]?.focus();
-      }, 300);
+      }, 380);
+      return () => clearTimeout(timer);
     }
   }, [visible, order?.id]);
 
@@ -89,11 +96,11 @@ export const OTPVerificationModal: React.FC<{
     setError(null);
     const clean = val.replace(/[^0-9]/g, '');
 
-    // Handle full paste
     if (clean.length === 6) {
       const arr = clean.split('');
       setDigits(arr);
-      inputRefs.current[5]?.focus();
+      setFocusedIndex(5);
+      Keyboard.dismiss();
       return;
     }
 
@@ -101,13 +108,19 @@ export const OTPVerificationModal: React.FC<{
     newDigits[index] = clean.slice(-1);
     setDigits(newDigits);
 
-    if (clean && index < 5) {
-      inputRefs.current[index + 1]?.focus();
+    if (clean) {
+      if (index < 5) {
+        setFocusedIndex(index + 1);
+        inputRefs.current[index + 1]?.focus();
+      } else {
+        Keyboard.dismiss();
+      }
     }
   };
 
   const handleKeyPress = (e: any, index: number) => {
     if (e.nativeEvent.key === 'Backspace' && !digits[index] && index > 0) {
+      setFocusedIndex(index - 1);
       inputRefs.current[index - 1]?.focus();
     }
   };
@@ -120,6 +133,7 @@ export const OTPVerificationModal: React.FC<{
       return;
     }
 
+    Keyboard.dismiss();
     setLoading(true);
     setError(null);
     try {
@@ -131,12 +145,17 @@ export const OTPVerificationModal: React.FC<{
       );
       if (res.success) {
         Alert.alert(
-          '🎉 Delivery Confirmed!',
-          `Order #${order.id.slice(0, 8).toUpperCase()} has been confirmed and marked as Delivered.\n\n📧 Delivery confirmation email sent to customer.\n📱 In-app notification delivered.`,
-          [{ text: 'Continue ➔', onPress: () => {
-            onSuccess();
-            onClose();
-          }}]
+          'Delivery Confirmed',
+          `Order #${order.id.slice(0, 8).toUpperCase()} has been verified and marked as Delivered.\n\nConfirmation email and notification have been sent to the customer.`,
+          [
+            {
+              text: 'Done',
+              onPress: () => {
+                onSuccess();
+                onClose();
+              },
+            },
+          ]
         );
       } else {
         setError(res.message || 'Invalid OTP code. Please ask the customer to check their email.');
@@ -149,134 +168,196 @@ export const OTPVerificationModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
-      <View style={styles.overlay}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.overlay}
+        keyboardVerticalOffset={0}
+      >
+        <TouchableOpacity style={styles.backdropDismiss} activeOpacity={1} onPress={Keyboard.dismiss} />
+
         <View style={styles.sheet}>
-          {/* Drag Handle */}
           <View style={styles.dragHandle} />
 
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.iconCircle}>
-              <Text style={{ fontSize: 24 }}>🔐</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title}>Delivery Verification</Text>
-              <Text style={styles.subtitle}>
-                Order #{order.id.slice(0, 8).toUpperCase()} • {(order as any).customer_name || customerName || 'Customer'}
-              </Text>
-            </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Text style={styles.closeBtnText}>✕</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* OTP Delivery Status */}
-          {otpSent && (
-            <View style={[styles.statusCard, emailSent ? styles.statusCardSuccess : styles.statusCardWarning]}>
-              <View style={styles.statusRow}>
-                <View style={[styles.statusDot, emailSent ? styles.statusDotSuccess : styles.statusDotWarning]} />
-                <Text style={[styles.statusTitle, emailSent ? styles.statusTitleSuccess : styles.statusTitleWarning]}>
-                  {emailSent ? 'OTP Sent to Customer' : 'Email Unavailable'}
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            contentContainerStyle={styles.scrollInner}
+          >
+            {/* Header */}
+            <View style={styles.header}>
+              <View style={styles.iconCircle}>
+                <Ionicons name="shield-checkmark" size={22} color="#2563EB" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.title}>Delivery Verification</Text>
+                <Text style={styles.subtitle} numberOfLines={1}>
+                  Order #{order.id.slice(0, 8).toUpperCase()} • {(order as any).customer_name || customerName || 'Customer'}
                 </Text>
               </View>
-              {emailSent && customerEmail ? (
-                <View style={styles.statusDetailsCol}>
-                  <Text style={styles.statusDetailRow}>
-                    📧  Sent to: <Text style={styles.statusDetailBold}>{customerEmail}</Text>
-                  </Text>
-                  {customerPhone ? (
-                    <Text style={styles.statusDetailRow}>
-                      📱  Phone: <Text style={styles.statusDetailBold}>{customerPhone}</Text>
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
-              {!emailSent && fallbackOtp ? (
-                <View style={styles.statusDetailsCol}>
-                  <Text style={styles.fallbackNotice}>
-                    Email could not be sent. Share this code verbally:
-                  </Text>
-                  <Text style={styles.fallbackCode}>{fallbackOtp}</Text>
-                </View>
-              ) : null}
-            </View>
-          )}
-
-          {/* Instruction */}
-          <Text style={styles.instructionText}>
-            {emailSent
-              ? 'Ask the customer for the 6-digit OTP sent to their registered email to verify delivery.'
-              : fallbackOtp
-              ? 'Share the code above with the customer, then enter it below to confirm handover.'
-              : 'A 6-digit verification code is being generated for the customer...'}
-          </Text>
-
-          {error && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>⚠️ {error}</Text>
-            </View>
-          )}
-
-          {/* 6-Cell Split PIN Inputs */}
-          <View style={styles.pinContainer}>
-            {digits.map((digit, idx) => (
-              <TextInput
-                key={idx}
-                ref={(r) => { inputRefs.current[idx] = r; }}
-                value={digit}
-                onChangeText={(val) => handleDigitChange(val, idx)}
-                onKeyPress={(e) => handleKeyPress(e, idx)}
-                keyboardType="number-pad"
-                maxLength={1}
-                selectTextOnFocus
-                style={[
-                  styles.pinCell,
-                  digit ? styles.pinCellFilled : null,
-                  idx === digits.findIndex((d) => d === '') ? styles.pinCellActive : null,
-                ]}
-              />
-            ))}
-          </View>
-
-          {/* Resend Timer */}
-          <View style={styles.resendRow}>
-            {resendCountdown > 0 ? (
-              <Text style={styles.resendTimer}>
-                Resend new code in <Text style={{ color: '#EA580C', fontWeight: '800' }}>{resendCountdown}s</Text>
-              </Text>
-            ) : (
-              <TouchableOpacity onPress={requestOTP} disabled={sending}>
-                <Text style={styles.resendLink}>
-                  {sending ? 'Sending OTP...' : '🔄 Resend OTP to Customer'}
-                </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  Keyboard.dismiss();
+                  onClose();
+                }}
+                style={styles.closeBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={18} color="#64748B" />
               </TouchableOpacity>
+            </View>
+
+            {/* OTP Delivery Status */}
+            {sending && !otpSent && (
+              <View style={styles.sendingBanner}>
+                <ActivityIndicator size="small" color="#2563EB" />
+                <Text style={styles.sendingText}>Sending 6-digit OTP to customer...</Text>
+              </View>
             )}
-          </View>
 
-          {/* Bottom Actions */}
-          <View style={styles.actionRow}>
-            <TouchableOpacity onPress={onClose} style={styles.cancelBtn}>
-              <Text style={styles.cancelBtnText}>Cancel</Text>
-            </TouchableOpacity>
+            {otpSent && (
+              <View
+                style={[
+                  styles.statusCard,
+                  emailSent ? styles.statusCardSuccess : styles.statusCardWarning,
+                ]}
+              >
+                <View style={styles.statusHeaderRow}>
+                  <Ionicons
+                    name={emailSent ? 'checkmark-circle' : 'alert-circle'}
+                    size={16}
+                    color={emailSent ? '#059669' : '#D97706'}
+                  />
+                  <Text
+                    style={[
+                      styles.statusTitle,
+                      { color: emailSent ? '#065F46' : '#92400E' },
+                    ]}
+                  >
+                    {emailSent ? 'OTP Sent to Customer' : 'Fallback Verification Code'}
+                  </Text>
+                </View>
 
-            <TouchableOpacity
-              onPress={handleVerify}
-              disabled={loading || fullCode.length !== 6}
-              style={[
-                styles.verifyBtn,
-                (loading || fullCode.length !== 6) && { opacity: 0.55 },
-              ]}
-            >
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" />
+                {emailSent && customerEmail ? (
+                  <View style={styles.statusDetailsRow}>
+                    <Ionicons name="mail-outline" size={13} color="#059669" />
+                    <Text style={styles.statusDetailText} numberOfLines={1}>
+                      {customerEmail}
+                    </Text>
+                    {customerPhone ? (
+                      <>
+                        <Text style={styles.detailDot}>•</Text>
+                        <Text style={styles.statusDetailText}>{customerPhone}</Text>
+                      </>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {!emailSent && fallbackOtp ? (
+                  <View style={styles.fallbackBox}>
+                    <Text style={styles.fallbackHint}>Share code verbally with customer:</Text>
+                    <Text style={styles.fallbackCode}>{fallbackOtp}</Text>
+                  </View>
+                ) : null}
+              </View>
+            )}
+
+            {/* Instruction */}
+            <Text style={styles.instructionText}>
+              Enter the 6-digit handover OTP received by the customer
+            </Text>
+
+            {error && (
+              <View style={styles.errorBox}>
+                <Ionicons name="alert-circle" size={15} color="#DC2626" />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            )}
+
+            {/* 6-Cell Split PIN Inputs — Always Visible Above Keyboard */}
+            <View style={styles.pinContainer}>
+              {digits.map((digit, idx) => {
+                const isFocused = focusedIndex === idx;
+                return (
+                  <TextInput
+                    key={idx}
+                    ref={(r) => {
+                      inputRefs.current[idx] = r;
+                    }}
+                    value={digit}
+                    onChangeText={(val) => handleDigitChange(val, idx)}
+                    onKeyPress={(e) => handleKeyPress(e, idx)}
+                    onFocus={() => setFocusedIndex(idx)}
+                    keyboardType="number-pad"
+                    maxLength={1}
+                    selectTextOnFocus
+                    textContentType="oneTimeCode"
+                    style={[
+                      styles.pinCell,
+                      digit ? styles.pinCellFilled : null,
+                      isFocused ? styles.pinCellActive : null,
+                    ]}
+                  />
+                );
+              })}
+            </View>
+
+            {/* Resend Timer + Dismiss Keyboard */}
+            <View style={styles.metaBar}>
+              {resendCountdown > 0 ? (
+                <Text style={styles.resendTimer}>
+                  Resend in <Text style={styles.resendCount}>{resendCountdown}s</Text>
+                </Text>
               ) : (
-                <Text style={styles.verifyBtnText}>Verify & Deliver ✓</Text>
+                <TouchableOpacity onPress={requestOTP} disabled={sending} style={styles.resendBtn}>
+                  <Ionicons name="refresh" size={13} color="#2563EB" />
+                  <Text style={styles.resendLink}>
+                    {sending ? 'Sending...' : 'Resend OTP'}
+                  </Text>
+                </TouchableOpacity>
               )}
-            </TouchableOpacity>
-          </View>
+
+              <TouchableOpacity onPress={Keyboard.dismiss} style={styles.hideKbBtn}>
+                <Ionicons name="chevron-down" size={13} color="#64748B" />
+                <Text style={styles.hideKbText}>Hide Keypad</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Action Buttons */}
+            <View style={styles.actionRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  Keyboard.dismiss();
+                  onClose();
+                }}
+                style={styles.cancelBtn}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleVerify}
+                disabled={loading || fullCode.length !== 6}
+                activeOpacity={0.85}
+                style={[
+                  styles.verifyBtn,
+                  (loading || fullCode.length !== 6) && styles.verifyBtnDisabled,
+                ]}
+              >
+                {loading ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="checkmark-done" size={17} color="#FFFFFF" />
+                    <Text style={styles.verifyBtnText}>Verify & Deliver</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -284,19 +365,27 @@ export const OTPVerificationModal: React.FC<{
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
+  backdropDismiss: {
+    flex: 1,
+  },
   sheet: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFDFB',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    padding: 24,
-    paddingBottom: 38,
-    shadowColor: '#000',
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 24 : 18,
+    borderTopWidth: 1,
+    borderColor: '#F3E5D8',
+    maxHeight: '88%',
+    shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: -6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 20,
+    shadowOpacity: 0.14,
+    shadowRadius: 18,
+    elevation: 12,
   },
   dragHandle: {
     width: 40,
@@ -304,209 +393,258 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: '#CBD5E1',
     alignSelf: 'center',
-    marginBottom: 16,
+    marginBottom: 12,
+  },
+  scrollInner: {
+    paddingBottom: 6,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginBottom: 16,
+    gap: 11,
+    marginBottom: 12,
   },
   iconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#EEF2FF',
-    borderWidth: 1.5,
-    borderColor: '#C7D2FE',
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
-    fontSize: 18,
+    fontSize: 17.5,
     fontWeight: '900',
     color: '#0F172A',
   },
   subtitle: {
     fontSize: 12,
     color: '#64748B',
-    marginTop: 2,
     fontWeight: '600',
+    marginTop: 1,
   },
   closeBtn: {
-    padding: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  closeBtnText: {
-    fontSize: 18,
-    color: '#94A3B8',
-    fontWeight: '700',
-  },
-
-  // Status Card
-  statusCard: {
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 14,
-    borderWidth: 1,
-  },
-  statusCardSuccess: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
-  },
-  statusCardWarning: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#FDE68A',
-  },
-  statusRow: {
+  sendingBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 6,
+    backgroundColor: '#EFF6FF',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
   },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  sendingText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#1D4ED8',
   },
-  statusDotSuccess: {
-    backgroundColor: '#16A34A',
+  statusCard: {
+    borderRadius: 13,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    marginBottom: 12,
+    borderWidth: 1,
   },
-  statusDotWarning: {
-    backgroundColor: '#D97706',
+  statusCardSuccess: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  statusCardWarning: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#FDE68A',
+  },
+  statusHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   statusTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-  },
-  statusTitleSuccess: {
-    color: '#15803D',
-  },
-  statusTitleWarning: {
-    color: '#B45309',
-  },
-  statusDetailsCol: {
-    marginTop: 4,
-    gap: 3,
-  },
-  statusDetailRow: {
     fontSize: 12.5,
-    color: '#475569',
-    fontWeight: '500',
-  },
-  statusDetailBold: {
     fontWeight: '800',
-    color: '#0F172A',
   },
-  fallbackNotice: {
-    fontSize: 12,
-    color: '#92400E',
+  statusDetailsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 4,
+    flexWrap: 'wrap',
+  },
+  statusDetailText: {
+    fontSize: 11.5,
     fontWeight: '600',
-    marginBottom: 4,
+    color: '#047857',
+    flexShrink: 1,
+  },
+  detailDot: {
+    color: '#6EE7B7',
+    fontSize: 11,
+  },
+  fallbackBox: {
+    marginTop: 6,
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 9,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  fallbackHint: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#92400E',
   },
   fallbackCode: {
-    fontSize: 28,
+    fontSize: 22,
     fontWeight: '900',
     color: '#B45309',
     letterSpacing: 6,
-    textAlign: 'center',
-    marginTop: 4,
+    marginTop: 2,
   },
-
   instructionText: {
-    fontSize: 13,
+    fontSize: 12.5,
+    fontWeight: '600',
     color: '#475569',
-    lineHeight: 18,
-    marginBottom: 16,
+    textAlign: 'center',
+    marginBottom: 10,
   },
   errorBox: {
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FCA5A5',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
+    borderColor: '#FECACA',
     borderRadius: 10,
-    padding: 10,
-    marginBottom: 14,
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+    marginBottom: 10,
   },
   errorText: {
-    color: '#B91C1C',
-    fontSize: 13,
+    flex: 1,
+    fontSize: 12,
     fontWeight: '700',
+    color: '#DC2626',
   },
   pinContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 8,
-    marginBottom: 16,
+    marginBottom: 10,
   },
   pinCell: {
     flex: 1,
-    height: 56,
-    borderWidth: 2,
+    height: 54,
+    borderRadius: 14,
+    borderWidth: 1.8,
     borderColor: '#E2E8F0',
-    borderRadius: 12,
-    backgroundColor: '#F8FAFC',
-    fontSize: 24,
+    backgroundColor: '#FFFFFF',
+    fontSize: 22,
     fontWeight: '900',
-    textAlign: 'center',
     color: '#0F172A',
+    textAlign: 'center',
   },
   pinCellActive: {
-    borderColor: '#6366F1',
-    backgroundColor: '#EEF2FF',
+    borderColor: '#2563EB',
+    backgroundColor: '#EFF6FF',
   },
   pinCellFilled: {
-    borderColor: '#4F46E5',
-    backgroundColor: '#EEF2FF',
-    color: '#4F46E5',
+    borderColor: '#10B981',
+    backgroundColor: '#ECFDF5',
+    color: '#065F46',
   },
-  resendRow: {
+  metaBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 22,
+    marginBottom: 14,
+    paddingHorizontal: 2,
   },
   resendTimer: {
-    fontSize: 13,
-    color: '#64748B',
+    fontSize: 12,
     fontWeight: '600',
+    color: '#64748B',
+  },
+  resendCount: {
+    color: '#FF5C77',
+    fontWeight: '800',
+  },
+  resendBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   resendLink: {
-    fontSize: 13,
-    color: '#4F46E5',
+    fontSize: 12.5,
     fontWeight: '800',
+    color: '#2563EB',
+  },
+  hideKbBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+  },
+  hideKbText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
   },
   actionRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
   cancelBtn: {
     flex: 1,
     paddingVertical: 14,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
   },
   cancelBtnText: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: '#475569',
   },
   verifyBtn: {
     flex: 2,
-    paddingVertical: 14,
-    borderRadius: 14,
-    backgroundColor: '#16A34A',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#16A34A',
+    gap: 6,
+    paddingVertical: 14,
+    borderRadius: 14,
+    backgroundColor: '#059669',
+    shadowColor: '#059669',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.25,
     shadowRadius: 8,
+    elevation: 3,
+  },
+  verifyBtnDisabled: {
+    backgroundColor: '#94A3B8',
+    shadowOpacity: 0,
   },
   verifyBtnText: {
-    fontSize: 15,
-    fontWeight: '900',
+    fontSize: 14.5,
+    fontWeight: '800',
     color: '#FFFFFF',
   },
 });

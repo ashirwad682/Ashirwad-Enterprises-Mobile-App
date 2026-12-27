@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,10 +11,10 @@ import {
   Linking,
   Animated,
   RefreshControl,
-  Dimensions,
   Image,
   Platform,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { deliveryApi } from '@ashirwad/api';
 import {
@@ -23,25 +23,37 @@ import {
   getGoogleMapsUrl,
 } from '../services/locationService';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-
-const FESTIVAL_COLORS = {
-  saffron: '#FF6B00',
-  saffronDark: '#EA580C',
-  saffronLight: '#FFF7ED',
-  goldenYellow: '#F59E0B',
-  background: '#F8FAFC',
-  card: '#FFFFFF',
+const COLORS = {
+  navy: '#2563EB',
+  navyLight: '#FFF9F2',
+  navyBorder: '#F2E5DA',
+  saffron: '#FF5C77',
+  saffronBright: '#2563EB',
+  saffronSoft: '#FFF1F2',
+  amber: '#D97706',
+  amberBright: '#F59E0B',
+  amberSoft: '#FFFBEB',
+  emerald: '#059669',
+  emeraldBright: '#10B981',
+  emeraldSoft: '#ECFDF5',
+  indigo: '#4F46E5',
+  indigoSoft: '#EEF2FF',
+  blue: '#2563EB',
+  blueSoft: '#EFF6FF',
+  danger: '#DC2626',
+  dangerSoft: '#FEF2F2',
+  bg: '#FDF4F5',
+  surface: '#FFFFFF',
+  surfaceSubtle: '#FFFDFB',
   textPrimary: '#0F172A',
-  textSecondary: '#475569',
+  textSecondary: '#64748B',
   textMuted: '#94A3B8',
-  border: '#E2E8F0',
-  borderWarm: 'rgba(255, 107, 0, 0.18)',
+  border: '#F0E6DE',
+  borderLight: '#F7F1EC',
 };
 
-// Website-equivalent liveness challenges
 const LIVENESS_CHALLENGES = [
-  { id: 'blink_twice', text: 'Blink twice naturally, then register each blink below.', requiredBlinks: 2 },
+  { id: 'blink_twice', text: 'Blink twice naturally, then tap below to register each blink.', requiredBlinks: 2 },
   { id: 'blink_once_hold', text: 'Blink once and hold your face steady for 2 seconds.', requiredBlinks: 1 },
   { id: 'blink_thrice', text: 'Blink three times with short pauses.', requiredBlinks: 3 },
 ];
@@ -67,13 +79,29 @@ const formatDateTime = (value: string | null) => {
       minute: '2-digit',
       hour12: true,
     });
-  } catch (_) {
+  } catch {
+    return parsed.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  }
+};
+
+const formatShortTime = (value: string | null) => {
+  if (!value) return '--';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '--';
+  try {
+    return parsed.toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  } catch {
     return parsed.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   }
 };
 
 const formatBadge = (value: string | null | undefined) => {
-  if (!value) return '--';
+  if (!value) return 'Pending';
   return value
     .toString()
     .replace(/_/g, ' ')
@@ -86,16 +114,17 @@ const getMapsLink = (lat: number | null | undefined, lon: number | null | undefi
 };
 
 export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
-  const partnerId = partner?.id || '3e3ac0dc-7578-4ac6-96ae-11cf0e5a6eed';
+  const partnerId = partner?.id || partner?.delivery_partner_id || '';
+  const displayPartnerCode =
+    partner?.delivery_partner_id || (partnerId ? partnerId.slice(0, 12).toUpperCase() : 'PARTNER');
 
-  // Partner profile photo state
   const [photoUrl, setPhotoUrl] = useState<string | null>(partner?.profile_photo_url || null);
 
   useEffect(() => {
     if (partner?.profile_photo_url) {
       setPhotoUrl(partner.profile_photo_url);
     }
-    const pid = partner?.delivery_partner_id || partner?.id || partnerId;
+    const pid = partner?.delivery_partner_id || partner?.id;
     if (pid) {
       deliveryApi
         .getProfilePhoto(pid)
@@ -104,7 +133,7 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
         })
         .catch(() => {});
     }
-  }, [partner?.delivery_partner_id, partner?.id, partner?.profile_photo_url, partnerId]);
+  }, [partner?.delivery_partner_id, partner?.id, partner?.profile_photo_url]);
 
   // Camera permissions & ref
   const [permission, requestPermission] = useCameraPermissions();
@@ -126,6 +155,7 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [currentTimeStr, setCurrentTimeStr] = useState('');
+  const [currentDateStr, setCurrentDateStr] = useState('');
 
   // Modal / Verification states
   const [modalOpen, setModalOpen] = useState(false);
@@ -141,10 +171,10 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
   const flashAnim = useRef(new Animated.Value(0)).current;
   const pulseAnim = useRef(new Animated.Value(0)).current;
 
-  // Live GPS & Location Verification State
+  // Live GPS & Location State
   const [gpsLocation, setGpsLocation] = useState<ResolvedLocation>({
     latitude: 25.5897156,
-    longitude: 85.2321110,
+    longitude: 85.232111,
     accuracy: 10,
     address: 'Ashirwad Central Hub, Marufganj, Patna City, Bihar 800008',
     shortAddress: 'Marufganj Hub, Patna City',
@@ -159,7 +189,7 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
   });
   const [locationLoading, setLocationLoading] = useState(false);
 
-  const fetchLiveLocation = async (force = false) => {
+  const fetchLiveLocation = useCallback(async (force = false) => {
     try {
       setLocationLoading(true);
       const loc = await getCurrentLiveLocation(force);
@@ -169,27 +199,38 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
     } finally {
       setLocationLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchLiveLocation();
-  }, []);
+  }, [fetchLiveLocation]);
 
-  // Live Clock updater
+  // Live IST Clock
   useEffect(() => {
     const updateTime = () => {
       try {
         const now = new Date();
-        const timeFormatted = now.toLocaleTimeString('en-IN', {
-          timeZone: 'Asia/Kolkata',
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12: true,
-        });
-        setCurrentTimeStr(`${timeFormatted} IST`);
-      } catch (_) {
+        setCurrentTimeStr(
+          `${now.toLocaleTimeString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: true,
+          })} IST`
+        );
+        setCurrentDateStr(
+          now.toLocaleDateString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            weekday: 'short',
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          })
+        );
+      } catch {
         setCurrentTimeStr(new Date().toLocaleTimeString());
+        setCurrentDateStr(new Date().toDateString());
       }
     };
     updateTime();
@@ -198,57 +239,69 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
   }, []);
 
   // Fetch Attendance & History
-  const loadAllData = async (silent = false) => {
-    if (!silent) setLoading(true);
-    if (silent) setRefreshing(true);
-
-    try {
-      const [todayResult, historyList, monthSummary] = await Promise.all([
-        deliveryApi.getTodayAttendance(partnerId),
-        deliveryApi.getAttendanceHistory(partnerId, 15),
-        deliveryApi.getMonthlyAttendanceSummary(partnerId),
-      ]);
-
-      setAttendanceData(todayResult);
-      setHistoryRows(historyList);
-      if (monthSummary) {
-        setMonthlyStats(monthSummary);
+  const loadAllData = useCallback(
+    async (silent = false) => {
+      if (!partnerId) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
       }
-    } catch (err) {
-      console.warn('Attendance load failed:', err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+      if (!silent) setLoading(true);
+      if (silent) setRefreshing(true);
+
+      try {
+        const [todayResult, historyList, monthSummary] = await Promise.all([
+          deliveryApi.getTodayAttendance(partnerId),
+          deliveryApi.getAttendanceHistory(partnerId, 15),
+          deliveryApi.getMonthlyAttendanceSummary(partnerId),
+        ]);
+
+        setAttendanceData(todayResult);
+        setHistoryRows(Array.isArray(historyList) ? historyList : []);
+        if (monthSummary) {
+          setMonthlyStats(monthSummary);
+        }
+      } catch (err) {
+        console.warn('Attendance load failed:', err);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [partnerId]
+  );
 
   useEffect(() => {
     loadAllData();
-  }, [partnerId]);
+  }, [loadAllData]);
 
   // Scanner Pulse Animation
   useEffect(() => {
+    let loop: Animated.CompositeAnimation | null = null;
     if (modalOpen) {
-      Animated.loop(
+      loop = Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, {
             toValue: 1,
-            duration: 1800,
+            duration: 1700,
             useNativeDriver: true,
           }),
           Animated.timing(pulseAnim, {
             toValue: 0,
-            duration: 1800,
+            duration: 1700,
             useNativeDriver: true,
           }),
         ])
-      ).start();
+      );
+      loop.start();
     } else {
       pulseAnim.setValue(0);
     }
-  }, [modalOpen]);
+    return () => {
+      loop?.stop();
+    };
+  }, [modalOpen, pulseAnim]);
 
-  // Open Verification Modal & request camera permission
   const openModal = async (mode: 'check-in' | 'check-out') => {
     setCaptureMode(mode);
     setChallenge(pickChallenge());
@@ -258,13 +311,12 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
     setModalError('');
     setModalOpen(true);
 
-    // Refresh live GPS when opening verification modal
     fetchLiveLocation(true);
 
     if (!permission?.granted) {
       try {
         await requestPermission();
-      } catch (_) {}
+      } catch {}
     }
   };
 
@@ -277,17 +329,15 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
     setBlinkCount(0);
   };
 
-  // Camera Flash Effect
   const triggerShutterFlash = () => {
     flashAnim.setValue(1);
     Animated.timing(flashAnim, {
       toValue: 0,
-      duration: 300,
+      duration: 280,
       useNativeDriver: true,
     }).start();
   };
 
-  // Capture Photo using native camera
   const handleSnapCamera = async () => {
     setModalError('');
     triggerShutterFlash();
@@ -295,7 +345,7 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
     try {
       if (cameraRef.current) {
         const photo = await cameraRef.current.takePictureAsync({
-          quality: 0.85,
+          quality: 1.0,
           base64: true,
           skipProcessing: false,
         });
@@ -312,7 +362,6 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
       console.warn('Camera snap error, using fallback capture:', err?.message);
     }
 
-    // Fallback if cameraRef not available on simulated devices
     const fallbackHash = `02e20c7873965d28${Date.now().toString(16)}e2ae76d45cda76df`;
     const fallbackUri =
       photoUrl ||
@@ -323,19 +372,16 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
     if (blinkCount === 0) setBlinkCount(challenge.requiredBlinks);
   };
 
-  // Retake photo
   const handleRetake = () => {
     setCapturedPhoto(null);
     setFaceHash(null);
     setModalError('');
   };
 
-  // Flip Camera
   const toggleFacing = () => {
     setCameraFacing((prev) => (prev === 'front' ? 'back' : 'front'));
   };
 
-  // Register Blink action
   const handleRegisterBlink = () => {
     if (blinkCount < challenge.requiredBlinks) {
       const next = blinkCount + 1;
@@ -346,17 +392,16 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
     }
   };
 
-  // Submit attendance verification
   const handleSubmitAttendance = async () => {
     setModalError('');
 
     if (!capturedPhoto) {
-      setModalError('Please take a live selfie with the camera before submitting.');
+      setModalError('Please capture a live selfie before submitting.');
       return;
     }
 
     if (blinkCount < challenge.requiredBlinks) {
-      setModalError(`Please complete liveness challenge (${challenge.requiredBlinks} blinks required).`);
+      setModalError(`Please complete the liveness check (${challenge.requiredBlinks} blinks required).`);
       return;
     }
 
@@ -377,15 +422,15 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
       if (res.success) {
         closeModal();
         Alert.alert(
-          captureMode === 'check-in' ? '✅ Check-In Recorded' : '🏁 Check-Out Recorded',
-          res.message || 'Attendance status synchronized with database.'
+          captureMode === 'check-in' ? 'Check-In Recorded' : 'Check-Out Recorded',
+          res.message || 'Attendance synchronized with database.'
         );
         await loadAllData(true);
       } else {
-        setModalError(res.error || 'Attendance verification submission failed.');
+        setModalError(res.error || 'Attendance verification failed.');
       }
     } catch (err: any) {
-      setModalError(err?.message || 'Attendance verification submission failed.');
+      setModalError(err?.message || 'Attendance verification failed.');
     } finally {
       setSubmitting(false);
     }
@@ -403,489 +448,504 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
   const attendanceSummary = useMemo(() => {
     if (!rawRecord?.check_in_at) {
       return {
-        heading: 'No check-in recorded yet',
-        subheading: 'Capture face + GPS to start your attendance day.',
+        label: 'NOT CHECKED IN',
+        heading: 'Ready to start your shift?',
+        subheading: 'Complete live selfie & GPS check-in to mark your attendance.',
+        color: '#B45309',
+        bg: '#FEF3C7',
+        border: '#FDE68A',
+        icon: 'time-outline' as const,
       };
     }
     if (rawRecord.check_in_at && !rawRecord.check_out_at) {
       return {
-        heading: 'Checked in, pending check-out',
-        subheading: 'Complete check-out after your shift to close attendance.',
+        label: 'ON DUTY',
+        heading: 'Checked in & active',
+        subheading: `Started at ${formatShortTime(rawRecord.check_in_at)}. Check out when your shift ends.`,
+        color: '#059669',
+        bg: '#ECFDF5',
+        border: '#A7F3D0',
+        icon: 'checkmark-circle' as const,
       };
     }
     return {
-      heading: 'Attendance completed for today',
-      subheading: 'Your check-in and check-out are saved.',
+      label: 'SHIFT COMPLETED',
+      heading: 'Attendance logged for today',
+      subheading: `${formatShortTime(rawRecord.check_in_at)} – ${formatShortTime(rawRecord.check_out_at)}`,
+      color: '#2563EB',
+      bg: '#EFF6FF',
+      border: '#BFDBFE',
+      icon: 'shield-checkmark' as const,
     };
   }, [rawRecord]);
 
+  const checkInStatusColor =
+    rawRecord?.check_in_status === 'on_time'
+      ? { text: COLORS.emerald, bg: COLORS.emeraldSoft }
+      : rawRecord?.check_in_status === 'late'
+        ? { text: COLORS.amber, bg: COLORS.amberSoft }
+        : rawRecord?.check_in_status === 'half_day'
+          ? { text: COLORS.saffron, bg: COLORS.saffronSoft }
+          : { text: COLORS.textSecondary, bg: COLORS.borderLight };
+
+  const workStatusColor =
+    rawRecord?.working_status === 'present'
+      ? { text: COLORS.emerald, bg: COLORS.emeraldSoft }
+      : rawRecord?.working_status === 'half_day'
+        ? { text: COLORS.saffron, bg: COLORS.saffronSoft }
+        : rawRecord?.working_status === 'absent'
+          ? { text: COLORS.danger, bg: COLORS.dangerSoft }
+          : { text: COLORS.textSecondary, bg: COLORS.borderLight };
+
   return (
-    <View style={styles.screenWrapper}>
+    <View style={styles.screen}>
       <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => loadAllData(true)}
-            tintColor={FESTIVAL_COLORS.saffron}
-            colors={[FESTIVAL_COLORS.saffron]}
+            tintColor={COLORS.saffron}
+            colors={[COLORS.saffron]}
           />
         }
       >
-        {/* Partner Command Bar Header */}
-      <View style={styles.topPartnerBar}>
-        <View style={styles.partnerInfoRow}>
-          <View style={styles.partnerAvatarRing}>
-            <View style={styles.partnerAvatarCircle}>
+        {/* ==================== DEEP NAVY HERO PANEL ==================== */}
+        <View style={styles.heroPanel}>
+          <View style={styles.heroTopRow}>
+            <View style={styles.avatarWrap}>
               {photoUrl ? (
                 <Image
                   source={{ uri: photoUrl }}
-                  style={styles.partnerAvatarImg}
+                  style={styles.avatarImg}
                   resizeMode="cover"
                   onError={() => setPhotoUrl(null)}
                 />
               ) : (
-                <Text style={styles.partnerAvatarChar}>
-                  {(partner?.name || 'Pathak').charAt(0).toUpperCase()}
-                </Text>
+                <View style={styles.avatarFallback}>
+                  <Text style={styles.avatarFallbackText}>
+                    {(partner?.name || 'P').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
               )}
-            </View>
-            <View style={[styles.avatarLiveDot, { backgroundColor: isCheckedIn ? '#16A34A' : '#F59E0B' }]} />
-          </View>
-
-          <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.partnerNameText}>{partner?.name || 'Pathak'}</Text>
-              <View style={styles.activePill}>
-                <Text style={styles.activePillText}>ACTIVE</Text>
-              </View>
-            </View>
-            <Text style={styles.partnerSubText}>
-              ID: {partner?.delivery_partner_id || 'DP-1766754785008-1203'} • {partner?.assigned_area || 'Patna Urban'}
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={() => loadAllData(true)}
-            disabled={refreshing}
-          >
-            <Text style={styles.refreshBtnText}>{refreshing ? '⏳' : '🔄 Refresh'}</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Live IST Clock Strip */}
-        <View style={styles.istClockStrip}>
-          <View style={styles.clockIconDot} />
-          <Text style={styles.istClockLabel}>
-            {new Date().toLocaleDateString('en-IN', {
-              weekday: 'short',
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            })}
-          </Text>
-          <Text style={styles.istClockTime}>{currentTimeStr || '--:--:--'}</Text>
-        </View>
-      </View>
-
-      {/* Main Today Attendance Hero Card (Mirrors DeliveryAttendanceCard.jsx) */}
-      <View style={styles.mainCard}>
-        {/* Title Header */}
-        <View style={styles.cardHeaderRow}>
-          <View>
-            <View style={styles.headingBadgeRow}>
-              <View style={styles.orangeDotGlow}>
-                <View style={styles.orangeDotInner} />
-              </View>
-              <Text style={styles.cardMainTitle}>TODAY'S ATTENDANCE</Text>
-            </View>
-            <Text style={styles.cardMainHeading}>{attendanceSummary.heading}</Text>
-            <Text style={styles.cardSubHeading}>{attendanceSummary.subheading}</Text>
-          </View>
-        </View>
-
-        {loading ? (
-          <ActivityIndicator color={FESTIVAL_COLORS.saffron} style={{ marginVertical: 32 }} />
-        ) : (
-          <>
-            {/* Duty Status Badge Bar */}
-            <View
-              style={[
-                styles.dutyStatusBar,
-                isCheckedIn && styles.dutyStatusBarActive,
-                isCompleted && styles.dutyStatusBarCompleted,
-                isOffline && styles.dutyStatusBarOffline,
-              ]}
-            >
               <View
                 style={[
-                  styles.statusPulseDot,
-                  isCheckedIn && { backgroundColor: '#16A34A' },
-                  isCompleted && { backgroundColor: '#2563EB' },
-                  isOffline && { backgroundColor: '#D97706' },
+                  styles.avatarDot,
+                  {
+                    backgroundColor: isCheckedIn
+                      ? '#10B981'
+                      : isCompleted
+                        ? '#3B82F6'
+                        : '#F59E0B',
+                  },
                 ]}
               />
-              <Text
-                style={[
-                  styles.dutyStatusText,
-                  isCheckedIn && { color: '#166534' },
-                  isCompleted && { color: '#1E40AF' },
-                  isOffline && { color: '#92400E' },
-                ]}
-              >
-                {isCheckedIn
-                  ? `Active on Duty (Since ${rawRecord?.check_in_at ? formatDateTime(rawRecord.check_in_at) : '--'})`
-                  : isCompleted
-                  ? `Shift Completed (${rawRecord?.check_in_at ? formatDateTime(rawRecord.check_in_at) : '--'} - ${rawRecord?.check_out_at ? formatDateTime(rawRecord.check_out_at) : '--'})`
-                  : 'Duty Not Started · Check-in Required'}
+            </View>
+
+            <View style={styles.identityCol}>
+              <View style={styles.nameRow}>
+                <Text style={styles.partnerName} numberOfLines={1}>
+                  {partner?.name || 'Delivery Partner'}
+                </Text>
+                <Ionicons name="checkmark-circle" size={16} color="#10B981" />
+              </View>
+              <Text style={styles.partnerMeta} numberOfLines={1}>
+                {displayPartnerCode} • {partner?.assigned_area || 'Assigned Zone'}
               </Text>
             </View>
 
-            {/* 6-Tile Info Grid (Clean 2-Column Responsive Layout) */}
-            <View style={styles.tilesGrid}>
-              {/* Check-In Time */}
-              <View style={styles.infoTile}>
-                <Text style={styles.tileLabel}>CHECK-IN TIME</Text>
-                <Text style={styles.tileValue}>
-                  {rawRecord?.check_in_at ? formatDateTime(rawRecord.check_in_at) : '--'}
-                </Text>
-              </View>
-
-              {/* Check-Out Time */}
-              <View style={styles.infoTile}>
-                <Text style={styles.tileLabel}>CHECK-OUT TIME</Text>
-                <Text style={styles.tileValue}>
-                  {rawRecord?.check_out_at ? formatDateTime(rawRecord.check_out_at) : '--'}
-                </Text>
-              </View>
-
-              {/* Check-In Status */}
-              <View style={styles.infoTile}>
-                <Text style={styles.tileLabel}>CHECK-IN STATUS</Text>
-                <View
-                  style={[
-                    styles.pillBadge,
-                    rawRecord?.check_in_status === 'on_time' && styles.pillGreen,
-                    rawRecord?.check_in_status === 'late' && styles.pillAmber,
-                    rawRecord?.check_in_status === 'half_day' && styles.pillOrange,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.pillBadgeText,
-                      rawRecord?.check_in_status === 'on_time' && { color: '#15803D' },
-                      rawRecord?.check_in_status === 'late' && { color: '#B45309' },
-                      rawRecord?.check_in_status === 'half_day' && { color: '#C2410C' },
-                    ]}
-                  >
-                    {formatBadge(rawRecord?.check_in_status)}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Work Status */}
-              <View style={styles.infoTile}>
-                <Text style={styles.tileLabel}>WORK STATUS</Text>
-                <View
-                  style={[
-                    styles.pillBadge,
-                    rawRecord?.working_status === 'present' && styles.pillGreen,
-                    rawRecord?.working_status === 'half_day' && styles.pillOrange,
-                    rawRecord?.working_status === 'absent' && styles.pillRed,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.pillBadgeText,
-                      rawRecord?.working_status === 'present' && { color: '#15803D' },
-                      rawRecord?.working_status === 'half_day' && { color: '#C2410C' },
-                      rawRecord?.working_status === 'absent' && { color: '#B91C1C' },
-                    ]}
-                  >
-                    {formatBadge(rawRecord?.working_status)}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Day Credit */}
-              <View style={styles.infoTile}>
-                <Text style={styles.tileLabel}>DAY CREDIT</Text>
-                <Text style={[styles.tileValue, { color: '#059669' }]}>
-                  {rawRecord?.day_fraction !== null && rawRecord?.day_fraction !== undefined
-                    ? `${rawRecord.day_fraction} Day`
-                    : '--'}
-                </Text>
-              </View>
-
-              {/* Daily Rate */}
-              <View style={styles.infoTile}>
-                <Text style={styles.tileLabel}>DAILY RATE</Text>
-                <Text style={[styles.tileValue, { color: FESTIVAL_COLORS.saffronDark }]}>
-                  ₹{partner?.salary_per_day || monthlyStats.salaryPerDay || 100} / day
-                </Text>
-              </View>
-            </View>
-
-            {/* Live GPS Location & Geofence Verification Card */}
-            <View style={styles.liveLocationCard}>
-              <View style={styles.liveLocationHeader}>
-                <View style={styles.liveLocationTitleRow}>
-                  <View style={styles.radarPulseContainer}>
-                    <View style={styles.radarPulseOuter} />
-                    <View style={styles.radarPulseDot} />
-                  </View>
-                  <Text style={styles.liveLocationHeading}>CURRENT LIVE GPS LOCATION</Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.locationRefreshBtn}
-                  onPress={() => fetchLiveLocation(true)}
-                  disabled={locationLoading}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.locationRefreshText}>
-                    {locationLoading ? 'Locating...' : '🔄 Refresh GPS'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.liveLocationBody}>
-                <Text style={styles.liveLocationPlace} numberOfLines={2}>
-                  {locationLoading ? 'Resolving high-precision coordinates...' : gpsLocation.address}
-                </Text>
-                <View style={styles.liveLocationMetaRow}>
-                  <View style={styles.metaChip}>
-                    <Text style={styles.metaChipText}>
-                      📍 {gpsLocation.latitude.toFixed(5)}, {gpsLocation.longitude.toFixed(5)}
-                    </Text>
-                  </View>
-                  <View style={styles.metaChip}>
-                    <Text style={styles.metaChipText}>
-                      🎯 ±{gpsLocation.accuracy}m
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.metaChip,
-                      gpsLocation.isGeofenceValid ? styles.metaChipGreen : styles.metaChipAmber,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.metaChipText,
-                        gpsLocation.isGeofenceValid ? { color: '#15803D' } : { color: '#B45309' },
-                      ]}
-                    >
-                      {gpsLocation.isGeofenceValid
-                        ? `✓ In Geofence (${gpsLocation.distanceToHubMeters}m to ${gpsLocation.closestHubName || 'Hub'})`
-                        : `⚠ ${Math.round(gpsLocation.distanceToHubMeters / 1000)}km from ${gpsLocation.closestHubName || 'Hub'}`}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-
-            {/* Check-In / Check-Out Action Buttons */}
-            <View style={styles.actionsContainer}>
-              {canCheckIn && (
-                <TouchableOpacity
-                  style={[styles.bigActionBtn, styles.checkInBtn]}
-                  onPress={() => openModal('check-in')}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.bigActionBtnIcon}>🚀</Text>
-                  <View>
-                    <Text style={styles.bigActionBtnTitle}>Check In Now</Text>
-                    <Text style={styles.bigActionBtnSub}>Biometric Camera Face + GPS Verification</Text>
-                  </View>
-                </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              style={styles.heroRefreshBtn}
+              onPress={() => loadAllData(true)}
+              disabled={refreshing}
+            >
+              {refreshing ? (
+                <ActivityIndicator size="small" color="#2563EB" />
+              ) : (
+                <Ionicons name="refresh" size={18} color="#334155" />
               )}
+            </TouchableOpacity>
+          </View>
 
-              {canCheckOut && (
-                <TouchableOpacity
-                  style={[styles.bigActionBtn, styles.checkOutBtn]}
-                  onPress={() => openModal('check-out')}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.bigActionBtnIcon}>🏁</Text>
-                  <View>
-                    <Text style={styles.bigActionBtnTitle}>Check Out Now</Text>
-                    <Text style={styles.bigActionBtnSub}>Close Shift & Settle Day's Duty</Text>
-                  </View>
-                </TouchableOpacity>
-              )}
-
-              {!canCheckIn && !canCheckOut && (
-                <View style={styles.allDoneNotice}>
-                  <Text style={styles.allDoneText}>
-                    🎉 Attendance actions completed for today. Your shift records are logged!
-                  </Text>
-                </View>
-              )}
+          {/* Live IST Clock Strip */}
+          <View style={styles.clockBar}>
+            <View style={styles.clockLeft}>
+              <Ionicons name="calendar-outline" size={14} color="#E11D48" />
+              <Text style={styles.clockDateText}>{currentDateStr || '--'}</Text>
             </View>
+            <View style={styles.clockRight}>
+              <View style={styles.clockLiveDot} />
+              <Text style={styles.clockTimeText}>{currentTimeStr || '--:--:--'}</Text>
+            </View>
+          </View>
 
-            {/* Google Maps Location Verification Links */}
-            {(rawRecord?.check_in_latitude || rawRecord?.check_out_latitude) && (
-              <View style={styles.locationLinksRow}>
-                {rawRecord?.check_in_latitude !== null && rawRecord?.check_in_latitude !== undefined && (
-                  <TouchableOpacity
-                    style={styles.mapLinkBtn}
-                    onPress={() => {
-                      const link = getMapsLink(rawRecord.check_in_latitude, rawRecord.check_in_longitude);
-                      if (link) Linking.openURL(link);
-                    }}
-                  >
-                    <Text style={styles.mapLinkText}>📍 View Check-In on Google Maps ↗</Text>
-                  </TouchableOpacity>
-                )}
-                {rawRecord?.check_out_latitude !== null && rawRecord?.check_out_latitude !== undefined && (
-                  <TouchableOpacity
-                    style={styles.mapLinkBtn}
-                    onPress={() => {
-                      const link = getMapsLink(rawRecord.check_out_latitude, rawRecord.check_out_longitude);
-                      if (link) Linking.openURL(link);
-                    }}
-                  >
-                    <Text style={styles.mapLinkText}>📍 View Check-Out on Google Maps ↗</Text>
-                  </TouchableOpacity>
-                )}
+          {/* Today's Duty Status Card inside Hero */}
+          <View style={styles.heroStatusCard}>
+            <View
+              style={[
+                styles.heroStatusPill,
+                {
+                  backgroundColor: attendanceSummary.bg,
+                  borderColor: attendanceSummary.border,
+                },
+              ]}
+            >
+              <Ionicons name={attendanceSummary.icon} size={13} color={attendanceSummary.color} />
+              <Text style={[styles.heroStatusPillText, { color: attendanceSummary.color }]}>
+                {attendanceSummary.label}
+              </Text>
+            </View>
+            <Text style={styles.heroStatusHeading}>{attendanceSummary.heading}</Text>
+            <Text style={styles.heroStatusSub}>{attendanceSummary.subheading}</Text>
+
+            {/* Primary Check-In / Check-Out CTA */}
+            {!loading && canCheckIn && (
+              <TouchableOpacity
+                style={[styles.heroCtaBtn, { backgroundColor: COLORS.saffronBright }]}
+                onPress={() => openModal('check-in')}
+                activeOpacity={0.85}
+              >
+                <View style={styles.heroCtaIconCircle}>
+                  <Ionicons name="camera" size={18} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.heroCtaTitle}>Check In Now</Text>
+                  <Text style={styles.heroCtaSub}>Live selfie + GPS geofence verification</Text>
+                </View>
+                <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
+
+            {!loading && canCheckOut && (
+              <TouchableOpacity
+                style={[styles.heroCtaBtn, { backgroundColor: COLORS.emerald }]}
+                onPress={() => openModal('check-out')}
+                activeOpacity={0.85}
+              >
+                <View style={styles.heroCtaIconCircle}>
+                  <Ionicons name="flag" size={18} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.heroCtaTitle}>Check Out Now</Text>
+                  <Text style={styles.heroCtaSub}>Verify selfie & close today's shift</Text>
+                </View>
+                <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
+
+            {!loading && !canCheckIn && !canCheckOut && (
+              <View style={styles.heroDoneBanner}>
+                <Ionicons name="checkmark-done-circle" size={19} color="#34D399" />
+                <Text style={styles.heroDoneText}>
+                  All attendance actions completed for today
+                </Text>
               </View>
             )}
-          </>
-        )}
-      </View>
-
-      {/* Monthly Attendance & Salary Summary Card */}
-      <View style={styles.salaryCard}>
-        <View style={styles.salaryCardHeader}>
-          <View>
-            <Text style={styles.salaryCardTitle}>Monthly Duty & Salary Summary</Text>
-            <Text style={styles.salaryCardSub}>
-              {new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' })} Performance
-            </Text>
-          </View>
-          <View style={styles.salaryTotalBox}>
-            <Text style={styles.salaryTotalLabel}>ESTIMATED PAY</Text>
-            <Text style={styles.salaryTotalVal}>₹{monthlyStats.totalSalary}</Text>
           </View>
         </View>
 
-        <View style={styles.salaryStatsRow}>
-          <View style={styles.salaryStatCol}>
-            <Text style={styles.salaryStatVal}>{monthlyStats.daysPresent}</Text>
-            <Text style={styles.salaryStatLabel}>Days Present</Text>
-          </View>
-          <View style={styles.salaryStatDivider} />
-          <View style={styles.salaryStatCol}>
-            <Text style={styles.salaryStatVal}>{monthlyStats.fullDays}</Text>
-            <Text style={styles.salaryStatLabel}>Full (1.0)</Text>
-          </View>
-          <View style={styles.salaryStatDivider} />
-          <View style={styles.salaryStatCol}>
-            <Text style={styles.salaryStatVal}>{monthlyStats.halfDays}</Text>
-            <Text style={styles.salaryStatLabel}>Half (0.5)</Text>
-          </View>
-          <View style={styles.salaryStatDivider} />
-          <View style={styles.salaryStatCol}>
-            <Text style={[styles.salaryStatVal, { color: '#059669' }]}>
-              {monthlyStats.payableDays}
-            </Text>
-            <Text style={styles.salaryStatLabel}>Payable Days</Text>
-          </View>
-        </View>
-      </View>
-
-      {/* Recent Attendance History Table (Exact Web Replica) */}
-      <View style={styles.historyCard}>
-        <View style={styles.historyCardHeader}>
-          <Text style={styles.historyCardTitle}>Recent Attendance History</Text>
-          <Text style={styles.historyCardSub}>Logged shifts in database</Text>
-        </View>
-
-        {historyRows.length === 0 ? (
-          <View style={styles.emptyHistoryBox}>
-            <Text style={styles.emptyHistoryIcon}>📅</Text>
-            <Text style={styles.emptyHistoryTitle}>No Attendance Records Yet</Text>
-            <Text style={styles.emptyHistorySub}>
-              Punch in today with Biometric + GPS verification to start building your record history.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.historyTable}>
-            {/* Table Header */}
-            <View style={styles.tableHeaderRow}>
-              <Text style={[styles.tableTh, { flex: 1.1 }]}>Date</Text>
-              <Text style={[styles.tableTh, { flex: 1 }]}>Check In</Text>
-              <Text style={[styles.tableTh, { flex: 1 }]}>Check Out</Text>
-              <Text style={[styles.tableTh, { flex: 0.6, textAlign: 'center' }]}>Day</Text>
-              <Text style={[styles.tableTh, { flex: 0.9, textAlign: 'right' }]}>Status</Text>
+        <View style={styles.bodyPad}>
+          {loading ? (
+            <View style={styles.loadingCard}>
+              <ActivityIndicator size="large" color={COLORS.saffron} />
+              <Text style={styles.loadingText}>Loading attendance records...</Text>
             </View>
+          ) : (
+            <>
+              {/* ==================== TODAY'S METRICS GRID ==================== */}
+              <Text style={styles.sectionHeading}>Today's Shift Snapshot</Text>
+              <View style={styles.metricsGrid}>
+                <View style={styles.metricCard}>
+                  <View style={[styles.metricIconBox, { backgroundColor: COLORS.emeraldSoft }]}>
+                    <Ionicons name="log-in-outline" size={16} color={COLORS.emerald} />
+                  </View>
+                  <Text style={styles.metricLabel}>CHECK-IN</Text>
+                  <Text style={styles.metricValue}>
+                    {rawRecord?.check_in_at ? formatDateTime(rawRecord.check_in_at) : '--'}
+                  </Text>
+                </View>
 
-            {/* Table Body */}
-            {historyRows.map((row, idx) => {
-              const inTime = row.check_in_at
-                ? new Date(row.check_in_at).toLocaleTimeString('en-IN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: true,
-                  })
-                : '--';
-              const outTime = row.check_out_at
-                ? new Date(row.check_out_at).toLocaleTimeString('en-IN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: true,
-                  })
-                : '--';
+                <View style={styles.metricCard}>
+                  <View style={[styles.metricIconBox, { backgroundColor: COLORS.blueSoft }]}>
+                    <Ionicons name="log-out-outline" size={16} color={COLORS.blue} />
+                  </View>
+                  <Text style={styles.metricLabel}>CHECK-OUT</Text>
+                  <Text style={styles.metricValue}>
+                    {rawRecord?.check_out_at ? formatDateTime(rawRecord.check_out_at) : '--'}
+                  </Text>
+                </View>
 
-              return (
+                <View style={styles.metricCard}>
+                  <View style={[styles.metricIconBox, { backgroundColor: COLORS.amberSoft }]}>
+                    <Ionicons name="alarm-outline" size={16} color={COLORS.amber} />
+                  </View>
+                  <Text style={styles.metricLabel}>PUNCTUALITY</Text>
+                  <View style={[styles.metricBadge, { backgroundColor: checkInStatusColor.bg }]}>
+                    <Text style={[styles.metricBadgeText, { color: checkInStatusColor.text }]}>
+                      {formatBadge(rawRecord?.check_in_status)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.metricCard}>
+                  <View style={[styles.metricIconBox, { backgroundColor: COLORS.indigoSoft }]}>
+                    <Ionicons name="briefcase-outline" size={16} color={COLORS.indigo} />
+                  </View>
+                  <Text style={styles.metricLabel}>WORK STATUS</Text>
+                  <View style={[styles.metricBadge, { backgroundColor: workStatusColor.bg }]}>
+                    <Text style={[styles.metricBadgeText, { color: workStatusColor.text }]}>
+                      {formatBadge(rawRecord?.working_status)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.metricCard}>
+                  <View style={[styles.metricIconBox, { backgroundColor: COLORS.emeraldSoft }]}>
+                    <Ionicons name="stats-chart-outline" size={16} color={COLORS.emerald} />
+                  </View>
+                  <Text style={styles.metricLabel}>DAY CREDIT</Text>
+                  <Text style={[styles.metricValueBig, { color: COLORS.emerald }]}>
+                    {rawRecord?.day_fraction !== null && rawRecord?.day_fraction !== undefined
+                      ? `${rawRecord.day_fraction} Day`
+                      : '--'}
+                  </Text>
+                </View>
+
+                <View style={styles.metricCard}>
+                  <View style={[styles.metricIconBox, { backgroundColor: COLORS.saffronSoft }]}>
+                    <Ionicons name="cash-outline" size={16} color={COLORS.saffron} />
+                  </View>
+                  <Text style={styles.metricLabel}>DAILY RATE</Text>
+                  <Text style={[styles.metricValueBig, { color: COLORS.saffron }]}>
+                    ₹{partner?.salary_per_day || monthlyStats.salaryPerDay || 100}
+                  </Text>
+                </View>
+              </View>
+
+              {/* ==================== LIVE GPS & GEOFENCE CARD ==================== */}
+              <View style={styles.card}>
+                <View style={styles.cardTopRow}>
+                  <View style={styles.cardTitleGroup}>
+                    <View style={[styles.cardIconBadge, { backgroundColor: COLORS.indigoSoft }]}>
+                      <Ionicons name="navigate" size={16} color={COLORS.indigo} />
+                    </View>
+                    <View>
+                      <Text style={styles.cardTitle}>Live GPS Verification</Text>
+                      <Text style={styles.cardSub}>Hub geofence & coordinate lock</Text>
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    style={styles.smallRefreshBtn}
+                    onPress={() => fetchLiveLocation(true)}
+                    disabled={locationLoading}
+                  >
+                    {locationLoading ? (
+                      <ActivityIndicator size="small" color={COLORS.indigo} />
+                    ) : (
+                      <>
+                        <Ionicons name="locate" size={14} color={COLORS.indigo} />
+                        <Text style={styles.smallRefreshText}>Locate</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.gpsAddressBox}>
+                  <Text style={styles.gpsAddressText} numberOfLines={2}>
+                    {locationLoading ? 'Acquiring high-precision GPS fix...' : gpsLocation.address}
+                  </Text>
+                </View>
+
+                <View style={styles.gpsChipsRow}>
+                  <View style={styles.gpsChip}>
+                    <Ionicons name="pin-outline" size={12} color={COLORS.textSecondary} />
+                    <Text style={styles.gpsChipText}>
+                      {gpsLocation.latitude.toFixed(5)}, {gpsLocation.longitude.toFixed(5)}
+                    </Text>
+                  </View>
+                  <View style={styles.gpsChip}>
+                    <Ionicons name="radio-outline" size={12} color={COLORS.textSecondary} />
+                    <Text style={styles.gpsChipText}>±{gpsLocation.accuracy}m</Text>
+                  </View>
+                </View>
+
                 <View
-                  key={row.id || idx}
                   style={[
-                    styles.tableRow,
-                    idx % 2 === 1 && { backgroundColor: '#F8FAFC' },
+                    styles.geofenceBanner,
+                    gpsLocation.isGeofenceValid ? styles.geofenceValid : styles.geofenceOutside,
                   ]}
                 >
-                  <Text style={[styles.tableTdDate, { flex: 1.1 }]}>
-                    {row.attendance_date}
+                  <Ionicons
+                    name={gpsLocation.isGeofenceValid ? 'shield-checkmark' : 'warning'}
+                    size={16}
+                    color={gpsLocation.isGeofenceValid ? COLORS.emerald : COLORS.amber}
+                  />
+                  <Text
+                    style={[
+                      styles.geofenceText,
+                      { color: gpsLocation.isGeofenceValid ? '#065F46' : '#92400E' },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {gpsLocation.isGeofenceValid
+                      ? `Inside geofence • ${gpsLocation.distanceToHubMeters}m to ${gpsLocation.closestHubName || 'Hub'}`
+                      : `${Math.round(gpsLocation.distanceToHubMeters / 1000)} km from ${gpsLocation.closestHubName || 'Hub'}`}
                   </Text>
-                  <Text style={[styles.tableTd, { flex: 1 }]}>{inTime}</Text>
-                  <Text style={[styles.tableTd, { flex: 1 }]}>{outTime}</Text>
-                  <Text style={[styles.tableTd, { flex: 0.6, textAlign: 'center', fontWeight: '800' }]}>
-                    {row.day_fraction ?? '--'}
-                  </Text>
-                  <View style={{ flex: 0.9, alignItems: 'flex-end' }}>
-                    <View
-                      style={[
-                        styles.historyStatusPill,
-                        row.working_status === 'present' && styles.pillGreen,
-                        row.working_status === 'half_day' && styles.pillOrange,
-                        row.working_status === 'absent' && styles.pillRed,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.historyStatusPillText,
-                          row.working_status === 'present' && { color: '#15803D' },
-                          row.working_status === 'half_day' && { color: '#C2410C' },
-                          row.working_status === 'absent' && { color: '#B91C1C' },
-                        ]}
+                </View>
+
+                {(rawRecord?.check_in_latitude != null || rawRecord?.check_out_latitude != null) && (
+                  <View style={styles.mapLinksWrap}>
+                    {rawRecord?.check_in_latitude != null && (
+                      <TouchableOpacity
+                        style={styles.mapLinkChip}
+                        onPress={() => {
+                          const link = getMapsLink(rawRecord.check_in_latitude, rawRecord.check_in_longitude);
+                          if (link) Linking.openURL(link);
+                        }}
                       >
-                        {formatBadge(row.working_status)}
+                        <Ionicons name="map-outline" size={14} color={COLORS.blue} />
+                        <Text style={styles.mapLinkText}>Check-In Map</Text>
+                      </TouchableOpacity>
+                    )}
+                    {rawRecord?.check_out_latitude != null && (
+                      <TouchableOpacity
+                        style={styles.mapLinkChip}
+                        onPress={() => {
+                          const link = getMapsLink(rawRecord.check_out_latitude, rawRecord.check_out_longitude);
+                          if (link) Linking.openURL(link);
+                        }}
+                      >
+                        <Ionicons name="map-outline" size={14} color={COLORS.blue} />
+                        <Text style={styles.mapLinkText}>Check-Out Map</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+              </View>
+
+              {/* ==================== MONTHLY SALARY SUMMARY ==================== */}
+              <View style={styles.salaryCard}>
+                <View style={styles.salaryTopRow}>
+                  <View>
+                    <Text style={styles.salaryMonthLabel}>
+                      {new Date()
+                        .toLocaleString('en-IN', { month: 'long', year: 'numeric' })
+                        .toUpperCase()}
+                    </Text>
+                    <Text style={styles.salaryCardTitle}>Monthly Duty & Earnings</Text>
+                  </View>
+                  <View style={styles.earningsBadge}>
+                    <Text style={styles.earningsLabel}>EST. PAY</Text>
+                    <Text style={styles.earningsVal}>₹{monthlyStats.totalSalary}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.salaryStatsGrid}>
+                  <View style={styles.salaryStatBox}>
+                    <Text style={styles.salaryStatNum}>{monthlyStats.daysPresent}</Text>
+                    <Text style={styles.salaryStatLbl}>Present</Text>
+                  </View>
+                  <View style={styles.salaryStatBox}>
+                    <Text style={styles.salaryStatNum}>{monthlyStats.fullDays}</Text>
+                    <Text style={styles.salaryStatLbl}>Full (1.0)</Text>
+                  </View>
+                  <View style={styles.salaryStatBox}>
+                    <Text style={styles.salaryStatNum}>{monthlyStats.halfDays}</Text>
+                    <Text style={styles.salaryStatLbl}>Half (0.5)</Text>
+                  </View>
+                  <View style={[styles.salaryStatBox, styles.salaryStatBoxHighlight]}>
+                    <Text style={[styles.salaryStatNum, { color: '#059669' }]}>
+                      {monthlyStats.payableDays}
+                    </Text>
+                    <Text style={[styles.salaryStatLbl, { color: '#047857' }]}>Payable</Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* ==================== RECENT ATTENDANCE HISTORY ==================== */}
+              <View style={styles.card}>
+                <View style={styles.cardTopRow}>
+                  <View style={styles.cardTitleGroup}>
+                    <View style={[styles.cardIconBadge, { backgroundColor: COLORS.saffronSoft }]}>
+                      <Ionicons name="calendar-outline" size={16} color={COLORS.saffron} />
+                    </View>
+                    <View>
+                      <Text style={styles.cardTitle}>Recent Shift History</Text>
+                      <Text style={styles.cardSub}>
+                        {historyRows.length} logged {historyRows.length === 1 ? 'record' : 'records'}
                       </Text>
                     </View>
                   </View>
                 </View>
-              );
-            })}
-          </View>
-        )}
-      </View>
+
+                {historyRows.length === 0 ? (
+                  <View style={styles.emptyBox}>
+                    <Ionicons name="calendar-clear-outline" size={32} color="#94A3B8" />
+                    <Text style={styles.emptyTitle}>No Attendance Records Yet</Text>
+                    <Text style={styles.emptySub}>
+                      Punch in with selfie & GPS verification to start tracking your shifts.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.historyList}>
+                    {historyRows.map((row, idx) => {
+                      const inTime = formatShortTime(row.check_in_at);
+                      const outTime = formatShortTime(row.check_out_at);
+                      const statusColors =
+                        row.working_status === 'present'
+                          ? { text: COLORS.emerald, bg: COLORS.emeraldSoft }
+                          : row.working_status === 'half_day'
+                            ? { text: COLORS.saffron, bg: COLORS.saffronSoft }
+                            : row.working_status === 'absent'
+                              ? { text: COLORS.danger, bg: COLORS.dangerSoft }
+                              : { text: COLORS.textSecondary, bg: COLORS.borderLight };
+
+                      return (
+                        <View
+                          key={row.id || idx}
+                          style={[
+                            styles.historyRow,
+                            idx === historyRows.length - 1 && { borderBottomWidth: 0, paddingBottom: 2 },
+                          ]}
+                        >
+                          <View style={styles.historyLeft}>
+                            <Text style={styles.historyDate}>{row.attendance_date}</Text>
+                            <View style={styles.historyTimesRow}>
+                              <Ionicons name="log-in-outline" size={12} color={COLORS.emerald} />
+                              <Text style={styles.historyTimeText}>{inTime}</Text>
+                              <Ionicons name="arrow-forward" size={11} color="#94A3B8" />
+                              <Ionicons name="log-out-outline" size={12} color={COLORS.blue} />
+                              <Text style={styles.historyTimeText}>{outTime}</Text>
+                            </View>
+                          </View>
+
+                          <View style={styles.historyRight}>
+                            <View style={[styles.historyStatusPill, { backgroundColor: statusColors.bg }]}>
+                              <Text style={[styles.historyStatusText, { color: statusColors.text }]}>
+                                {formatBadge(row.working_status)}
+                              </Text>
+                            </View>
+                            <Text style={styles.historyDayCredit}>
+                              {row.day_fraction ?? '--'} day
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+            </>
+          )}
+        </View>
       </ScrollView>
 
-      {/* Verification Modal (Full Live Camera Biometric Workflow) */}
-      {/* Redesigned Simple & Professional Camera Biometric Modal */}
+      {/* ==================== BIOMETRIC CAMERA VERIFICATION MODAL ==================== */}
       <Modal
         visible={modalOpen}
         transparent
@@ -893,8 +953,7 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
         onRequestClose={closeModal}
       >
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            {/* Sheet Handle */}
+          <View style={styles.modalSheet}>
             <View style={styles.sheetHandle} />
 
             {/* Modal Header */}
@@ -903,24 +962,30 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
                 <Text style={styles.modalTitle}>
                   {captureMode === 'check-out' ? 'Duty Check-Out' : 'Duty Check-In'}
                 </Text>
-                <Text style={styles.modalSubTitle}>
-                  {capturedPhoto ? 'Review face capture below' : 'Center your face within the frame'}
+                <Text style={styles.modalSub}>
+                  {capturedPhoto
+                    ? 'Review your selfie and confirm submission'
+                    : challenge.text}
                 </Text>
               </View>
-              <TouchableOpacity style={styles.modalCloseBtn} onPress={closeModal} activeOpacity={0.7}>
-                <Text style={styles.modalCloseBtnText}>✕</Text>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={closeModal}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="close" size={18} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            {/* Error Message Banner */}
             {modalError ? (
               <View style={styles.modalErrorBanner}>
-                <Text style={styles.modalErrorText}>⚠️ {modalError}</Text>
+                <Ionicons name="alert-circle" size={16} color={COLORS.danger} />
+                <Text style={styles.modalErrorText}>{modalError}</Text>
               </View>
             ) : null}
 
-            {/* Dedicated Professional Camera Viewfinder */}
-            <View style={styles.cameraViewfinder}>
+            {/* Viewfinder */}
+            <View style={styles.viewfinder}>
               {capturedPhoto?.uri ? (
                 <Image
                   source={{ uri: capturedPhoto.uri }}
@@ -937,164 +1002,173 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
                 />
               )}
 
-              {/* Viewfinder Floating HUD */}
               <View style={styles.viewfinderOverlay} pointerEvents="box-none">
-                {/* Top Controls Row */}
                 <View style={styles.viewfinderTopRow}>
-                  <View style={styles.cameraLiveBadge}>
-                    <View style={[styles.liveDot, { backgroundColor: capturedPhoto ? '#10B981' : '#22C55E' }]} />
+                  <View style={styles.liveBadge}>
+                    <View
+                      style={[
+                        styles.liveDot,
+                        { backgroundColor: capturedPhoto ? '#10B981' : '#EF4444' },
+                      ]}
+                    />
                     <Text style={styles.liveBadgeText}>
-                      {capturedPhoto ? 'CAPTURED' : 'LIVE CAMERA'}
+                      {capturedPhoto ? 'HD CAPTURED' : 'LIVE HD'}
                     </Text>
                   </View>
 
                   {!capturedPhoto && (
-                    <View style={styles.cameraQuickTools}>
+                    <View style={styles.cameraToolGroup}>
                       <TouchableOpacity
-                        style={styles.toolIconBtn}
+                        style={styles.camToolBtn}
                         onPress={toggleFacing}
                         activeOpacity={0.75}
                       >
-                        <Text style={styles.toolIconText}>🔄</Text>
+                        <Ionicons name="camera-reverse-outline" size={18} color="#FFFFFF" />
                       </TouchableOpacity>
                       <TouchableOpacity
-                        style={[styles.toolIconBtn, isTorchOn && styles.toolIconBtnActive]}
+                        style={[styles.camToolBtn, isTorchOn && styles.camToolBtnActive]}
                         onPress={() => setIsTorchOn((prev) => !prev)}
                         activeOpacity={0.75}
                       >
-                        <Text style={styles.toolIconText}>{isTorchOn ? '🔦' : '💡'}</Text>
+                        <Ionicons
+                          name={isTorchOn ? 'flash' : 'flash-off-outline'}
+                          size={17}
+                          color={isTorchOn ? '#0B132B' : '#FFFFFF'}
+                        />
                       </TouchableOpacity>
                     </View>
                   )}
                 </View>
 
-                {/* Biometric Oval Guide Frame */}
-                <View
-                  style={[
-                    styles.biometricOval,
-                    capturedPhoto && styles.biometricOvalCaptured,
-                  ]}
-                  pointerEvents="none"
-                >
-                  {!capturedPhoto && (
+                {!capturedPhoto && (
+                  <View style={styles.ovalGuide} pointerEvents="none">
                     <Animated.View
                       style={[
-                        styles.scannerGlowLine,
+                        styles.scanLine,
                         {
                           transform: [
                             {
                               translateY: pulseAnim.interpolate({
                                 inputRange: [0, 1],
-                                outputRange: [-85, 85],
+                                outputRange: [-96, 96],
                               }),
                             },
                           ],
                         },
                       ]}
                     />
-                  )}
-                </View>
+                  </View>
+                )}
 
-                {/* Guidance Status Chip at Bottom of Viewfinder */}
-                <View style={styles.guidanceChip}>
-                  <Text style={styles.guidanceChipText}>
-                    {capturedPhoto ? '✓ Face verified & aligned' : 'Look directly at camera'}
+                <View style={styles.guidePill}>
+                  <Ionicons
+                    name={capturedPhoto ? 'checkmark-circle' : 'scan-outline'}
+                    size={14}
+                    color={capturedPhoto ? '#34D399' : '#E2E8F0'}
+                  />
+                  <Text style={styles.guidePillText}>
+                    {capturedPhoto ? 'Face captured & aligned' : 'Center your face in the oval'}
                   </Text>
                 </View>
               </View>
 
-              {/* Shutter White Flash Animation */}
               <Animated.View
-                style={[
-                  styles.shutterFlash,
-                  {
-                    opacity: flashAnim,
-                    pointerEvents: 'none',
-                  },
-                ]}
+                style={[styles.shutterFlash, { opacity: flashAnim }]}
+                pointerEvents="none"
               />
             </View>
 
-            {/* Smart Minimalist Status Bar: Liveness + GPS */}
-            <View style={styles.statusChipsRow}>
-              {/* Liveness Verification Chip (Interactive) */}
+            {/* Verification Chips */}
+            <View style={styles.verifyChipsRow}>
               <TouchableOpacity
                 style={[
-                  styles.statusChip,
-                  blinkCount >= challenge.requiredBlinks ? styles.statusChipSuccess : styles.statusChipPending,
+                  styles.verifyChip,
+                  blinkCount >= challenge.requiredBlinks
+                    ? styles.verifyChipOk
+                    : styles.verifyChipWarn,
                 ]}
                 onPress={handleRegisterBlink}
                 activeOpacity={0.8}
               >
-                <Text style={styles.statusChipIcon}>
-                  {blinkCount >= challenge.requiredBlinks ? '✓' : '👁️'}
-                </Text>
-                <Text style={styles.statusChipText}>
+                <Ionicons
+                  name={blinkCount >= challenge.requiredBlinks ? 'checkmark-circle' : 'eye-outline'}
+                  size={15}
+                  color={blinkCount >= challenge.requiredBlinks ? COLORS.emerald : COLORS.amber}
+                />
+                <Text
+                  style={[
+                    styles.verifyChipText,
+                    {
+                      color:
+                        blinkCount >= challenge.requiredBlinks ? '#065F46' : '#92400E',
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
                   {blinkCount >= challenge.requiredBlinks
                     ? 'Liveness Passed'
-                    : `Blink to verify (${blinkCount}/${challenge.requiredBlinks})`}
+                    : `Register Blink (${blinkCount}/${challenge.requiredBlinks})`}
                 </Text>
               </TouchableOpacity>
 
-              {/* GPS Geofence Chip */}
               <TouchableOpacity
                 style={[
-                  styles.statusChip,
-                  gpsLocation.isGeofenceValid
-                    ? styles.statusChipLocationSuccess
-                    : styles.statusChipLocationWarning,
+                  styles.verifyChip,
+                  gpsLocation.isGeofenceValid ? styles.verifyChipOk : styles.verifyChipWarn,
                 ]}
                 onPress={() => fetchLiveLocation(true)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.statusChipIcon}>
-                  {locationLoading ? '📡' : '📍'}
-                </Text>
-                <Text style={styles.statusChipText} numberOfLines={1}>
-                  {locationLoading
-                    ? 'Acquiring GPS...'
-                    : `${gpsLocation.shortAddress} (±${gpsLocation.accuracy}m)`}
-                </Text>
-                <View
+                <Ionicons
+                  name={locationLoading ? 'radio-outline' : 'location'}
+                  size={15}
+                  color={gpsLocation.isGeofenceValid ? COLORS.emerald : COLORS.amber}
+                />
+                <Text
                   style={[
-                    styles.gpsStatusIndicatorDot,
+                    styles.verifyChipText,
                     {
-                      backgroundColor: gpsLocation.isGeofenceValid ? '#22C55E' : '#F59E0B',
+                      color: gpsLocation.isGeofenceValid ? '#065F46' : '#92400E',
                     },
                   ]}
-                />
+                  numberOfLines={1}
+                >
+                  {locationLoading
+                    ? 'Locating...'
+                    : `${gpsLocation.shortAddress} (±${gpsLocation.accuracy}m)`}
+                </Text>
               </TouchableOpacity>
             </View>
 
-            {/* Bottom Actions Bar */}
-            <View style={styles.bottomActionsArea}>
+            {/* Modal Bottom Actions */}
+            <View style={styles.modalActions}>
               {!capturedPhoto ? (
-                /* Native Camera Shutter */
-                <View style={styles.shutterContainer}>
+                <View style={styles.shutterWrap}>
                   <TouchableOpacity
-                    style={styles.shutterRing}
+                    style={styles.shutterOuter}
                     onPress={handleSnapCamera}
                     activeOpacity={0.85}
                   >
-                    <View style={styles.shutterButton} />
+                    <View style={styles.shutterInner} />
                   </TouchableOpacity>
-                  <Text style={styles.shutterHint}>Tap to take selfie</Text>
+                  <Text style={styles.shutterHint}>Tap to capture live selfie</Text>
                 </View>
               ) : (
-                /* Confirmation & Retake Controls */
-                <View style={styles.actionButtonsRow}>
+                <View style={styles.confirmRow}>
                   <TouchableOpacity
                     style={styles.retakeBtn}
                     onPress={handleRetake}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.retakeBtnText}>🔄 Retake</Text>
+                    <Ionicons name="refresh" size={16} color={COLORS.textPrimary} />
+                    <Text style={styles.retakeText}>Retake</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     style={[
-                      styles.confirmSubmitBtn,
-                      (submitting || blinkCount < challenge.requiredBlinks) && styles.confirmSubmitBtnDisabled,
+                      styles.confirmBtn,
+                      (submitting || blinkCount < challenge.requiredBlinks) &&
+                        styles.confirmBtnDisabled,
                     ]}
                     onPress={handleSubmitAttendance}
                     disabled={submitting || blinkCount < challenge.requiredBlinks}
@@ -1103,11 +1177,14 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
                     {submitting ? (
                       <ActivityIndicator color="#FFFFFF" size="small" />
                     ) : (
-                      <Text style={styles.confirmSubmitBtnText}>
-                        {captureMode === 'check-out'
-                          ? '✓ Confirm Check-Out'
-                          : '✓ Confirm Check-In'}
-                      </Text>
+                      <>
+                        <Ionicons name="checkmark-done" size={17} color="#FFFFFF" />
+                        <Text style={styles.confirmBtnText}>
+                          {captureMode === 'check-out'
+                            ? 'Confirm Check-Out'
+                            : 'Confirm Check-In'}
+                        </Text>
+                      </>
                     )}
                   </TouchableOpacity>
                 </View>
@@ -1121,667 +1198,651 @@ export const AttendanceScreen: React.FC<{ partner?: any }> = ({ partner }) => {
 };
 
 const styles = StyleSheet.create({
-  screenWrapper: {
+  screen: {
     flex: 1,
-    backgroundColor: FESTIVAL_COLORS.background,
+    backgroundColor: COLORS.bg,
   },
-  container: {
+  scroll: {
     flex: 1,
-    backgroundColor: FESTIVAL_COLORS.background,
   },
-  content: {
-    padding: 14,
-    paddingTop: 8,
-    paddingBottom: 130,
+  scrollContent: {
+    paddingBottom: 112,
   },
-  topPartnerBar: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+  // ==================== HERO PANEL (LIGHT PASTEL WEBSITE STYLE) ====================
+  heroPanel: {
+    backgroundColor: '#FFF9F2',
+    marginHorizontal: 14,
+    marginTop: 10,
     padding: 16,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.9)',
+    borderColor: '#F3E5D8',
     shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.05,
-    shadowRadius: 12,
+    shadowRadius: 16,
     elevation: 3,
-    marginBottom: 14,
   },
-  partnerInfoRow: {
+  heroTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  partnerAvatarRing: {
+  avatarWrap: {
     width: 48,
     height: 48,
     borderRadius: 24,
     borderWidth: 2,
-    borderColor: FESTIVAL_COLORS.saffron,
-    padding: 2,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
     position: 'relative',
   },
-  partnerAvatarCircle: {
-    flex: 1,
-    borderRadius: 22,
-    backgroundColor: FESTIVAL_COLORS.saffronLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  partnerAvatarImg: {
+  avatarImg: {
     width: '100%',
     height: '100%',
-    borderRadius: 22,
+    borderRadius: 24,
   },
-  partnerAvatarChar: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: FESTIVAL_COLORS.saffronDark,
-  },
-  avatarLiveDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-  },
-  partnerNameText: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  activePill: {
-    backgroundColor: '#DCFCE7',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 6,
-  },
-  activePillText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#15803D',
-  },
-  partnerSubText: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  refreshBtn: {
-    backgroundColor: '#EFF6FF',
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-  },
-  refreshBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#1D4ED8',
-  },
-  istClockStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 10,
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    marginTop: 10,
-    gap: 8,
-  },
-  clockIconDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: FESTIVAL_COLORS.saffron,
-  },
-  istClockLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748B',
-    flex: 1,
-  },
-  istClockTime: {
-    fontSize: 11.5,
-    fontWeight: '800',
-    color: FESTIVAL_COLORS.saffronDark,
-  },
-  mainCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    marginBottom: 14,
-  },
-  cardHeaderRow: {
-    marginBottom: 14,
-  },
-  headingBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
-  },
-  orangeDotGlow: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#FFF0E5',
+  avatarFallback: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 24,
+    backgroundColor: COLORS.saffron,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  orangeDotInner: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: FESTIVAL_COLORS.saffronDark,
-  },
-  cardMainTitle: {
-    fontSize: 12,
+  avatarFallbackText: {
+    color: '#FFFFFF',
+    fontSize: 20,
     fontWeight: '900',
-    color: '#0F172A',
-    letterSpacing: 0.8,
   },
-  cardMainHeading: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#0F172A',
-    marginTop: 2,
+  avatarDot: {
+    position: 'absolute',
+    bottom: -1,
+    right: -1,
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    borderWidth: 2,
+    borderColor: COLORS.navy,
   },
-  cardSubHeading: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
+  identityCol: {
+    flex: 1,
   },
-  dutyStatusBar: {
+  nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    gap: 8,
-    marginBottom: 16,
+    gap: 5,
   },
-  dutyStatusBarActive: {
-    backgroundColor: '#DCFCE7',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
-  },
-  dutyStatusBarCompleted: {
-    backgroundColor: '#DBEAFE',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-  },
-  dutyStatusBarOffline: {
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-  },
-  statusPulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  dutyStatusText: {
-    fontSize: 12.5,
+  partnerName: {
+    fontSize: 17.5,
     fontWeight: '800',
-  },
-  tilesGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    rowGap: 10,
-    marginBottom: 16,
-  },
-  infoTile: {
-    width: '48.5%',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#EDF2F7',
-  },
-  tileLabel: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    color: '#64748B',
-    letterSpacing: 0.4,
-    marginBottom: 4,
-  },
-  tileValue: {
-    fontSize: 13.5,
-    fontWeight: '900',
     color: '#0F172A',
   },
-  pillBadge: {
+  partnerMeta: {
+    fontSize: 11.5,
+    color: '#64748B',
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  heroRefreshBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clockBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 11,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: '#F1E8DF',
+  },
+  clockLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  clockDateText: {
+    fontSize: 12,
+    color: '#475569',
+    fontWeight: '600',
+  },
+  clockRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  clockLiveDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.25,
+    backgroundColor: '#10B981',
+  },
+  clockTimeText: {
+    fontSize: 12.5,
+    color: '#0F172A',
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  heroStatusCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 15,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#F1E8DF',
+  },
+  heroStatusPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginBottom: 8,
+  },
+  heroStatusPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  heroStatusHeading: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  heroStatusSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 3,
+    lineHeight: 17,
+  },
+  heroCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    marginTop: 14,
+  },
+  heroCtaIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCtaTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  heroCtaSub: {
+    fontSize: 11,
+    color: 'rgba(255, 255, 255, 0.85)',
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  heroDoneBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    marginTop: 13,
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.3)',
+  },
+  heroDoneText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#A7F3D0',
+    flex: 1,
+  },
+  // ==================== BODY ====================
+  bodyPad: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+  },
+  loadingCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    padding: 36,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    fontWeight: '600',
+  },
+  sectionHeading: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    marginBottom: 10,
+    letterSpacing: -0.1,
+  },
+  metricsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 14,
+  },
+  metricCard: {
+    width: '48.4%',
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 13,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  metricIconBox: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  metricLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: COLORS.textMuted,
+    letterSpacing: 0.6,
+    marginBottom: 4,
+  },
+  metricValue: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  metricValueBig: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: COLORS.textPrimary,
+  },
+  metricBadge: {
     alignSelf: 'flex-start',
     paddingVertical: 3,
     paddingHorizontal: 8,
-    borderRadius: 999,
-    marginTop: 2,
+    borderRadius: 7,
   },
-  pillBadgeText: {
-    fontSize: 10.5,
+  metricBadgeText: {
+    fontSize: 11,
     fontWeight: '800',
   },
-  pillGreen: {
-    backgroundColor: '#DCFCE7',
-  },
-  pillAmber: {
-    backgroundColor: '#FEF3C7',
-  },
-  pillOrange: {
-    backgroundColor: '#FFF7ED',
-  },
-  pillRed: {
-    backgroundColor: '#FEE2E2',
-  },
-  liveLocationCard: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 14,
+  // ==================== CARDS ====================
+  card: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    padding: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: COLORS.border,
+    marginBottom: 14,
   },
-  liveLocationHeader: {
+  cardTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 12,
   },
-  liveLocationTitleRow: {
+  cardTitleGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+    flex: 1,
   },
-  radarPulseContainer: {
-    width: 14,
-    height: 14,
+  cardIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
   },
-  radarPulseOuter: {
-    position: 'absolute',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: 'rgba(34, 197, 94, 0.25)',
-  },
-  radarPulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#16A34A',
-  },
-  liveLocationHeading: {
-    fontSize: 10,
+  cardTitle: {
+    fontSize: 14.5,
     fontWeight: '800',
-    color: '#64748B',
-    letterSpacing: 0.8,
+    color: COLORS.textPrimary,
   },
-  locationRefreshBtn: {
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  locationRefreshText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: FESTIVAL_COLORS.saffronDark,
-  },
-  liveLocationBody: {
-    gap: 8,
-  },
-  liveLocationPlace: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
-    lineHeight: 18,
-  },
-  liveLocationMetaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  metaChip: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  metaChipGreen: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
-  },
-  metaChipAmber: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#FDE68A',
-  },
-  metaChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  actionsContainer: {
-    marginTop: 4,
-  },
-  bigActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 3,
-  },
-  checkInBtn: {
-    backgroundColor: '#10B981',
-  },
-  checkOutBtn: {
-    backgroundColor: '#2563EB',
-  },
-  bigActionBtnIcon: {
-    fontSize: 26,
-  },
-  bigActionBtnTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  bigActionBtnSub: {
-    color: 'rgba(255, 255, 255, 0.85)',
-    fontSize: 11,
-    fontWeight: '600',
+  cardSub: {
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    fontWeight: '500',
     marginTop: 1,
   },
-  allDoneNotice: {
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-    borderRadius: 14,
-    padding: 14,
+  smallRefreshBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.indigoSoft,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
   },
-  allDoneText: {
-    color: '#047857',
-    fontSize: 13,
-    fontWeight: '800',
-    textAlign: 'center',
+  smallRefreshText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.indigo,
+  },
+  gpsAddressBox: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: 12,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    marginBottom: 10,
+  },
+  gpsAddressText: {
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+    fontWeight: '600',
     lineHeight: 18,
   },
-  locationLinksRow: {
-    marginTop: 14,
+  gpsChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
+    marginBottom: 10,
   },
-  mapLinkBtn: {
-    paddingVertical: 6,
+  gpsChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.borderLight,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 7,
+  },
+  gpsChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  geofenceBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingVertical: 9,
+    paddingHorizontal: 11,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  geofenceValid: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderColor: '#A7F3D0',
+  },
+  geofenceOutside: {
+    backgroundColor: COLORS.amberSoft,
+    borderColor: '#FDE68A',
+  },
+  geofenceText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    flex: 1,
+  },
+  mapLinksWrap: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+  },
+  mapLinkChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: COLORS.blueSoft,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 10,
+    paddingVertical: 8,
   },
   mapLinkText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#2563EB',
+    color: COLORS.blue,
   },
+  // ==================== MONTHLY SALARY (CLEAN LIGHT CARD) ====================
   salaryCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
     padding: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
     marginBottom: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  salaryCardHeader: {
+  salaryTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 14,
   },
+  salaryMonthLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.7,
+  },
   salaryCardTitle: {
-    fontSize: 14,
+    fontSize: 15.5,
     fontWeight: '800',
     color: '#0F172A',
-  },
-  salaryCardSub: {
-    fontSize: 11,
-    color: '#64748B',
     marginTop: 2,
   },
-  salaryTotalBox: {
+  earningsBadge: {
     backgroundColor: '#ECFDF5',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#A7F3D0',
+    borderRadius: 12,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
     alignItems: 'flex-end',
   },
-  salaryTotalLabel: {
+  earningsLabel: {
     fontSize: 8.5,
     fontWeight: '800',
-    color: '#047857',
+    color: '#059669',
+    letterSpacing: 0.5,
   },
-  salaryTotalVal: {
-    fontSize: 16,
+  earningsVal: {
+    fontSize: 18,
     fontWeight: '900',
-    color: '#047857',
+    color: '#059669',
   },
-  salaryStatsRow: {
+  salaryStatsGrid: {
     flexDirection: 'row',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    padding: 12,
-    alignItems: 'center',
+    gap: 8,
   },
-  salaryStatCol: {
+  salaryStatBox: {
     flex: 1,
+    backgroundColor: '#FAF7F5',
+    borderRadius: 12,
+    paddingVertical: 11,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#F0E6DE',
   },
-  salaryStatVal: {
-    fontSize: 15,
+  salaryStatBoxHighlight: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  salaryStatNum: {
+    fontSize: 17,
     fontWeight: '900',
     color: '#0F172A',
   },
-  salaryStatLabel: {
-    fontSize: 9.5,
-    fontWeight: '700',
+  salaryStatLbl: {
+    fontSize: 10,
+    fontWeight: '600',
     color: '#64748B',
     marginTop: 2,
   },
-  salaryStatDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: '#E2E8F0',
-  },
-  historyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 14,
-  },
-  historyCardHeader: {
-    marginBottom: 12,
-  },
-  historyCardTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  historyCardSub: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  emptyHistoryBox: {
-    padding: 24,
+  // ==================== HISTORY ====================
+  emptyBox: {
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingVertical: 24,
+    paddingHorizontal: 16,
   },
-  emptyHistoryIcon: {
-    fontSize: 36,
-    marginBottom: 8,
-  },
-  emptyHistoryTitle: {
-    fontSize: 14,
+  emptyTitle: {
+    fontSize: 14.5,
     fontWeight: '800',
-    color: '#0F172A',
+    color: COLORS.textPrimary,
+    marginTop: 8,
   },
-  emptyHistorySub: {
-    fontSize: 11,
-    color: '#64748B',
+  emptySub: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
     textAlign: 'center',
     marginTop: 4,
-    lineHeight: 16,
+    lineHeight: 17,
   },
-  historyTable: {
-    borderWidth: 1,
-    borderColor: '#EDF2F7',
-    borderRadius: 12,
-    overflow: 'hidden',
+  historyList: {
+    marginTop: 2,
   },
-  tableHeaderRow: {
+  historyRow: {
     flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 11,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: COLORS.borderLight,
   },
-  tableTh: {
-    fontSize: 10.5,
+  historyLeft: {
+    flex: 1,
+  },
+  historyDate: {
+    fontSize: 13,
     fontWeight: '800',
-    color: '#475569',
-    textTransform: 'uppercase',
+    color: COLORS.textPrimary,
   },
-  tableRow: {
+  historyTimesRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    gap: 4,
+    marginTop: 4,
   },
-  tableTdDate: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  tableTd: {
-    fontSize: 10.5,
+  historyTimeText: {
+    fontSize: 11.5,
     fontWeight: '600',
-    color: '#475569',
+    color: COLORS.textSecondary,
+  },
+  historyRight: {
+    alignItems: 'flex-end',
+    gap: 3,
   },
   historyStatusPill: {
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 6,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 7,
   },
-  historyStatusPillText: {
-    fontSize: 9,
+  historyStatusText: {
+    fontSize: 10.5,
     fontWeight: '800',
   },
+  historyDayCredit: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+  },
+  // ==================== MODAL ====================
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    backgroundColor: 'rgba(11, 19, 43, 0.72)',
     justifyContent: 'flex-end',
   },
-  modalCard: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === 'ios' ? 34 : 20,
-    maxHeight: '94%',
+  modalSheet: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 30 : 20,
   },
   sheetHandle: {
-    width: 44,
-    height: 5,
-    borderRadius: 2.5,
+    width: 40,
+    height: 4,
+    borderRadius: 2,
     backgroundColor: '#CBD5E1',
     alignSelf: 'center',
-    marginBottom: 14,
+    marginBottom: 12,
   },
   modalHeaderRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 10,
     marginBottom: 12,
-    paddingBottom: 8,
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#0F172A',
+    color: COLORS.textPrimary,
   },
-  modalSubTitle: {
-    fontSize: 12.5,
-    color: '#64748B',
+  modalSub: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
     marginTop: 2,
-    fontWeight: '600',
+    lineHeight: 16,
   },
   modalCloseBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: COLORS.bg,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  modalCloseBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#64748B',
   },
   modalErrorBanner: {
-    backgroundColor: '#FEE2E2',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: COLORS.dangerSoft,
     borderWidth: 1,
     borderColor: '#FECACA',
-    borderRadius: 12,
-    padding: 10,
-    marginBottom: 12,
+    borderRadius: 11,
+    paddingVertical: 9,
+    paddingHorizontal: 11,
+    marginBottom: 10,
   },
   modalErrorText: {
-    color: '#991B1B',
+    flex: 1,
     fontSize: 12,
     fontWeight: '700',
+    color: COLORS.danger,
   },
-  cameraViewfinder: {
-    backgroundColor: '#090D16',
+  viewfinder: {
+    height: 360,
     borderRadius: 24,
-    height: 370,
-    position: 'relative',
     overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: '#0F172A',
     marginBottom: 14,
+    position: 'relative',
     borderWidth: 1,
-    borderColor: '#1E293B',
+    borderColor: '#E2E8F0',
   },
   viewfinderOverlay: {
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 14,
+    padding: 12,
   },
   viewfinderTopRow: {
     width: '100%',
@@ -1789,16 +1850,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  cameraLiveBadge: {
+  liveBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    gap: 5,
+    backgroundColor: 'rgba(11, 19, 43, 0.72)',
     paddingVertical: 5,
     paddingHorizontal: 10,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderRadius: 999,
   },
   liveDot: {
     width: 7,
@@ -1809,67 +1868,55 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 0.5,
+    letterSpacing: 0.7,
   },
-  cameraQuickTools: {
+  cameraToolGroup: {
     flexDirection: 'row',
     gap: 8,
   },
-  toolIconBtn: {
+  camToolBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: 'rgba(11, 19, 43, 0.68)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
   },
-  toolIconBtnActive: {
-    backgroundColor: 'rgba(255, 107, 0, 0.85)',
-    borderColor: '#FF6B00',
+  camToolBtnActive: {
+    backgroundColor: '#FBBF24',
   },
-  toolIconText: {
-    fontSize: 15,
-  },
-  biometricOval: {
-    width: 175,
-    height: 225,
-    borderRadius: 88,
-    borderWidth: 2.5,
-    borderColor: 'rgba(255, 255, 255, 0.85)',
+  ovalGuide: {
+    width: 196,
+    height: 238,
+    borderRadius: 110,
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.88)',
+    borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
     overflow: 'hidden',
   },
-  biometricOvalCaptured: {
+  ovalGuideCaptured: {
     borderColor: '#10B981',
-    borderWidth: 3.5,
-    shadowColor: '#10B981',
-    shadowOpacity: 0.5,
-    shadowRadius: 16,
+    borderStyle: 'solid',
+    borderWidth: 3,
   },
-  scannerGlowLine: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 2,
-    backgroundColor: '#38BDF8',
-    shadowColor: '#38BDF8',
-    shadowOpacity: 0.9,
-    shadowRadius: 8,
+  scanLine: {
+    width: '100%',
+    height: 2.5,
+    backgroundColor: '#34D399',
   },
-  guidanceChip: {
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+  guidePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(11, 19, 43, 0.75)',
     paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    paddingHorizontal: 12,
+    borderRadius: 999,
   },
-  guidanceChipText: {
-    color: '#FFFFFF',
+  guidePillText: {
+    color: '#F8FAFC',
     fontSize: 11.5,
     fontWeight: '700',
   },
@@ -1877,127 +1924,100 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#FFFFFF',
   },
-  statusChipsRow: {
+  verifyChipsRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  statusChip: {
+  verifyChip: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingVertical: 8,
+    gap: 5,
+    paddingVertical: 9,
     paddingHorizontal: 10,
-    borderRadius: 12,
+    borderRadius: 11,
+    borderWidth: 1,
   },
-  statusChipPending: {
-    backgroundColor: '#FFF7ED',
-    borderColor: '#FED7AA',
-  },
-  statusChipSuccess: {
-    backgroundColor: '#ECFDF5',
+  verifyChipOk: {
+    backgroundColor: COLORS.emeraldSoft,
     borderColor: '#A7F3D0',
   },
-  statusChipLocationSuccess: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
-  },
-  statusChipLocationWarning: {
-    backgroundColor: '#FFFBEB',
+  verifyChipWarn: {
+    backgroundColor: COLORS.amberSoft,
     borderColor: '#FDE68A',
   },
-  gpsStatusIndicatorDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-  },
-  statusChipIcon: {
-    fontSize: 13,
-  },
-  statusChipText: {
+  verifyChipText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#0F172A',
     flexShrink: 1,
   },
-  bottomActionsArea: {
-    paddingBottom: 4,
-  },
-  shutterContainer: {
+  modalActions: {
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  shutterRing: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+  shutterWrap: {
+    alignItems: 'center',
+  },
+  shutterOuter: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
     borderWidth: 4,
-    borderColor: '#CBD5E1',
+    borderColor: COLORS.navy,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    elevation: 4,
+    padding: 4,
   },
-  shutterButton: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: FESTIVAL_COLORS.saffron,
+  shutterInner: {
+    flex: 1,
+    width: '100%',
+    borderRadius: 30,
+    backgroundColor: COLORS.saffronBright,
   },
   shutterHint: {
-    fontSize: 11.5,
-    color: '#64748B',
+    marginTop: 7,
+    fontSize: 12,
     fontWeight: '600',
-    marginTop: 8,
+    color: COLORS.textSecondary,
   },
-  actionButtonsRow: {
+  confirmRow: {
     flexDirection: 'row',
-    gap: 12,
-    alignItems: 'center',
+    gap: 10,
+    width: '100%',
   },
   retakeBtn: {
     flex: 1,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1.2,
-    borderColor: '#CBD5E1',
-    paddingVertical: 14,
-    borderRadius: 16,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceSubtle,
   },
-  retakeBtnText: {
+  retakeText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  confirmBtn: {
+    flex: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 14,
+    borderRadius: 14,
+    backgroundColor: COLORS.emerald,
+  },
+  confirmBtnDisabled: {
+    backgroundColor: '#94A3B8',
+  },
+  confirmBtnText: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#475569',
-  },
-  confirmSubmitBtn: {
-    flex: 2,
-    backgroundColor: '#10B981',
-    paddingVertical: 14,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#10B981',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-  confirmSubmitBtnDisabled: {
-    backgroundColor: '#94A3B8',
-    shadowOpacity: 0,
-  },
-  confirmSubmitBtnText: {
-    fontSize: 14.5,
-    fontWeight: '900',
     color: '#FFFFFF',
   },
 });

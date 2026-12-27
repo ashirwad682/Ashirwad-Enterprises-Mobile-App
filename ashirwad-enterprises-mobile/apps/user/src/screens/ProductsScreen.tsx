@@ -15,6 +15,7 @@ import {
   Platform,
   Animated,
   BackHandler,
+  useWindowDimensions,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
@@ -27,6 +28,7 @@ import {
 import { productsApi, brandsApi, persistentCache, API_BASE_URL } from '@ashirwad/api';
 import { Product, ProductSlab, OrderItem } from '@ashirwad/types';
 import { AshirwadProductCard } from '../components/AshirwadProductCard';
+import { getAndroidFloatingNavBottom, useAndroidSystemInsets } from '../utils/responsive';
 
 interface ProductsScreenProps {
   navigation: any;
@@ -518,6 +520,12 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
 }) => {
   const { theme, isDark, compactMode, highContrast } = useTheme();
   const { user, refreshUser } = useAuth();
+  const { width: liveWidth, height: liveHeight } = useWindowDimensions();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
+  const androidNavClearance = isAndroid
+    ? getAndroidFloatingNavBottom(androidInsets.bottom, liveWidth > liveHeight) + 92
+    : 160;
   const canOrder = user?.can_order ?? user?.is_verified ?? false;
   const cachedProds = persistentCache.getSync<Product[]>('products:all') || persistentCache.getAnySync<Product[]>('products:all');
   const [products, setProducts] = useState<Product[]>(() => cachedProds || []);
@@ -566,7 +574,8 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
 
   // Fixed 2-column full-width wholesale grid (brand icons sit cleanly in top horizontal strip)
   const numColumns = 2;
-  const cardWidth = Math.floor((SCREEN_WIDTH - 28) / 2);
+  const effectiveWidth = isAndroid ? liveWidth : SCREEN_WIDTH;
+  const cardWidth = Math.floor((effectiveWidth - 28) / 2);
 
   // Pulse animation for blank load skeleton cards
   const skeletonPulseAnim = useRef(new Animated.Value(0.4)).current;
@@ -1075,7 +1084,7 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
   // RENDER PRODUCT CARD (GRID VIEW: 2-Col for 6 items / 3-Col for 9 items)
   // ---------------------------------------------------------------------------
   const renderProductCard = ({ item }: { item: ProductGroup }) => {
-    const itemCardWidth = Math.floor((SCREEN_WIDTH - 28) / 2);
+    const itemCardWidth = cardWidth;
 
     return (
       <AshirwadProductCard
@@ -1483,7 +1492,10 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
               data={filteredGroups}
               keyExtractor={(item) => item.name}
               columnWrapperStyle={styles.columnWrapper}
-              contentContainerStyle={styles.brandGridContentContainer}
+              contentContainerStyle={[
+                styles.brandGridContentContainer,
+                isAndroid && { paddingBottom: androidNavClearance },
+              ]}
               renderItem={renderProductCard}
               initialNumToRender={8}
               maxToRenderPerBatch={8}
@@ -2697,6 +2709,7 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
                     <View
                       style={[
                         styles.modalStickyBottomDock,
+                        isAndroid && { paddingBottom: Math.max(18, androidInsets.bottom + 12) },
                         {
                           backgroundColor: isDark ? '#0f172a' : '#ffffff',
                           borderTopColor: isDark ? '#1e293b' : '#e2e8f0',

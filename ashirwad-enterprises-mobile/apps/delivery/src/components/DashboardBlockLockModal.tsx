@@ -113,7 +113,13 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
   const displayTime = formatBlockTime(blockTime);
 
   return (
-    <Modal visible={isBlocked} transparent animationType="fade" statusBarTranslucent>
+    <Modal
+      visible={isBlocked}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={() => {}}
+    >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.overlay}

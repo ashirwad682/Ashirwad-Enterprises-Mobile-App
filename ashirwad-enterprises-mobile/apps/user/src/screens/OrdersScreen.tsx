@@ -13,6 +13,7 @@ import {
   Platform,
   Animated,
   BackHandler,
+  useWindowDimensions,
 } from 'react-native';
 
 // Safe access to native Share
@@ -24,6 +25,7 @@ import { formatCurrency, formatDate, formatDateTime, isCustomerPremium } from '@
 import { ordersApi, productsApi, persistentCache } from '@ashirwad/api';
 import { Order } from '@ashirwad/types';
 import { deliveryRescheduleService } from '../services/DeliveryRescheduleService';
+import { getAndroidFloatingNavBottom, useAndroidSystemInsets } from '../utils/responsive';
 
 // Official Seller / Distributor details matching website backend & bill-generator.js
 const SELLER_DETAILS = {
@@ -194,6 +196,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 }) => {
   const { theme, isDark } = useTheme();
   const { user } = useAuth();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
+  const androidNavClearance = isAndroid
+    ? getAndroidFloatingNavBottom(androidInsets.bottom, winWidth > winHeight) + 96
+    : 170;
   const isVip = isCustomerPremium(user);
 
   // Instant cached orders initialization - 0ms delay!
@@ -611,6 +619,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                 styles.orderValueAmount,
                 { color: isDark ? '#38bdf8' : BrandColors.navy },
               ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.78}
             >
               {formatCurrency(item.total_amount)}
             </Text>
@@ -1055,7 +1066,10 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
         {loading && orders.length === 0 ? (
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={[
+              styles.listContent,
+              isAndroid && { paddingBottom: androidNavClearance },
+            ]}
           >
             <OrderSkeletonCard isDark={isDark} pulseAnim={skeletonPulseAnim} />
             <OrderSkeletonCard isDark={isDark} pulseAnim={skeletonPulseAnim} />
@@ -1106,7 +1120,10 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
             data={filteredOrders}
             keyExtractor={(item) => item.id}
             renderItem={renderOrderItem}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={[
+              styles.listContent,
+              isAndroid && { paddingBottom: androidNavClearance },
+            ]}
             showsVerticalScrollIndicator={false}
             initialNumToRender={8}
             maxToRenderPerBatch={8}

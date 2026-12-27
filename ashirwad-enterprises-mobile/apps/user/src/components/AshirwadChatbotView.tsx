@@ -38,6 +38,7 @@ import {
   RazorpayPaymentSuccessData,
   RazorpayPaymentErrorData,
 } from './AshirwadRazorpayModal';
+import { useAndroidSystemInsets } from '../utils/responsive';
 
 // Global in-memory cache of messages by user ID to guarantee instant, 0-ms preservation across modal open/close
 const globalChatMemoryStore: Record<string, ChatMessage[]> = {};
@@ -248,6 +249,8 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
 }) => {
   const { theme, isDark } = useTheme();
   const { user, updateUser } = useAuth();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
   const isVip = isCustomerPremium(user);
 
   const userKey = user?.id || 'guest';
@@ -1377,7 +1380,16 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
   const [inputFocused, setInputFocused] = useState(false);
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: isDark ? '#0b1220' : '#ffffff' }]}>
+    <SafeAreaView
+      style={[
+        styles.safeArea,
+        { backgroundColor: isDark ? '#0b1220' : '#ffffff' },
+        isAndroid && {
+          paddingTop: androidInsets.top,
+          paddingBottom: androidInsets.bottom,
+        },
+      ]}
+    >
       <BlurredAmbientBackground />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -2740,7 +2752,16 @@ export const AshirwadChatbotView: React.FC<AshirwadChatbotViewProps> = ({
           setIsVoiceModalOpen(false);
         }}
       >
-        <SafeAreaView style={[styles.voiceModalSafe, { backgroundColor: isDark ? '#0b1220' : '#ffffff' }]}>
+        <SafeAreaView
+          style={[
+            styles.voiceModalSafe,
+            { backgroundColor: isDark ? '#0b1220' : '#ffffff' },
+            isAndroid && {
+              paddingTop: androidInsets.top,
+              paddingBottom: androidInsets.bottom,
+            },
+          ]}
+        >
           {/* Voice Modal Header */}
           <View
             style={[

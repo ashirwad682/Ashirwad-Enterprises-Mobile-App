@@ -16,6 +16,7 @@ import {
   Dimensions,
   Linking,
   BackHandler,
+  useWindowDimensions,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
@@ -25,6 +26,7 @@ import { walletApi, persistentCache } from '@ashirwad/api';
 import { WalletTransaction, WalletData } from '@ashirwad/types';
 import { AshirwadRazorpayModal, RazorpayModalOptions, RazorpayPaymentSuccessData } from '../components/AshirwadRazorpayModal';
 import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
+import { getAndroidFloatingNavBottom, useAndroidSystemInsets } from '../utils/responsive';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -103,6 +105,12 @@ export const WalletScreen: React.FC<{
 }> = ({ navigation, onRegisterStatementTrigger }) => {
   const { theme, isDark } = useTheme();
   const { user } = useAuth();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
+  const androidNavClearance = isAndroid
+    ? getAndroidFloatingNavBottom(androidInsets.bottom, winWidth > winHeight) + 92
+    : 160;
 
   useEffect(() => {
     onRegisterStatementTrigger?.(() => {
@@ -542,7 +550,10 @@ export const WalletScreen: React.FC<{
 
       <ScrollView
         style={[styles.container, { backgroundColor: 'transparent' }]}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isAndroid && { paddingBottom: androidNavClearance },
+        ]}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled={true}
         scrollEventThrottle={16}
@@ -1139,7 +1150,15 @@ export const WalletScreen: React.FC<{
         animationType="slide"
         onRequestClose={() => setShowStatementModal(false)}
       >
-        <SafeAreaView style={styles.statementModalContainer}>
+        <SafeAreaView
+          style={[
+            styles.statementModalContainer,
+            isAndroid && {
+              paddingTop: androidInsets.top,
+              paddingBottom: Math.max(12, androidInsets.bottom),
+            },
+          ]}
+        >
           <View style={[styles.statementSheet, { backgroundColor: theme.card, borderColor: theme.border }]}>
             {/* Header */}
             <View style={styles.statementHeader}>

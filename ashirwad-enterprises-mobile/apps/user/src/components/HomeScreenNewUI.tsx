@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   Image,
+  Platform,
   useWindowDimensions,
   AppState,
 } from 'react-native';
@@ -16,6 +17,7 @@ import { AdminOffer, DistributorBranding, Order, OrderItem, Product, ProductSlab
 import { AshirwadProductCard } from './AshirwadProductCard';
 import { FestiveDealCardBackground } from './FestiveDealCardBackground';
 import { ProductGroup } from '../utils/productCardUtils';
+import { getAndroidFloatingNavBottom, useAndroidSystemInsets } from '../utils/responsive';
 
 const QUICK_BRANDS = [
   { key: 'pepsi', name: 'Pepsi' },
@@ -115,9 +117,13 @@ export const HomeScreenNewUI: React.FC<HomeScreenNewUIProps> = ({
   getTimeAgo,
 }) => {
   const { isDark } = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
-
-  const horizontalCardWidth = Math.min(172, Math.max(152, Math.floor((windowWidth - 46) * 0.46)));
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
+  const androidNavClearance = isAndroid
+    ? getAndroidFloatingNavBottom(androidInsets.bottom, windowWidth > windowHeight) + 84
+    : 150;
+  const horizontalCardWidth = Math.min(172, Math.max(146, Math.floor((windowWidth - 46) * 0.46)));
   const dealCardWidth =
     eligibleOffersList.length > 1 ? Math.max(260, windowWidth - 56) : windowWidth - 28;
 
@@ -147,7 +153,7 @@ export const HomeScreenNewUI: React.FC<HomeScreenNewUIProps> = ({
     <ScrollView
       style={styles.scrollRoot}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#f0641c" />}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[styles.scrollContent, isAndroid && { paddingBottom: androidNavClearance }]}
       showsVerticalScrollIndicator={false}
       nestedScrollEnabled={true}
       scrollEventThrottle={16}

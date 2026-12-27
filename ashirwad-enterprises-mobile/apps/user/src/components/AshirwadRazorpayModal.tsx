@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { API_BASE_URL, PRODUCTION_API_URL } from '@ashirwad/api';
 import { suppressNextAppLock } from '@ashirwad/auth';
+import { useAndroidSystemInsets } from '../utils/responsive';
 
 type WebViewMessageEvent = any;
 let WebView: any = null;
@@ -198,6 +199,7 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
 }) => {
   const webViewRef = useRef<any>(null);
   const hasSettledRef = useRef(false);
+  const androidInsets = useAndroidSystemInsets();
 
   useEffect(() => {
     if (visible) {
@@ -529,7 +531,15 @@ export const AshirwadRazorpayModal: React.FC<AshirwadRazorpayModalProps> = ({
       onRequestClose={handleConfirmClose}
       onDismiss={emitDismissOnce}
     >
-      <SafeAreaView style={styles.safeContainer}>
+      <SafeAreaView
+        style={[
+          styles.safeContainer,
+          isAndroid && {
+            paddingTop: androidInsets.top,
+            paddingBottom: androidInsets.bottom,
+          },
+        ]}
+      >
         {/* Top bar with explicit Cancel control in case bank 3DS stalls */}
         <View style={styles.topBar}>
           <View style={styles.topBarLeft}>

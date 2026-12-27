@@ -13,6 +13,7 @@ import {
   Linking,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
+import { useAndroidSystemInsets } from '../utils/responsive';
 import {
   requestStrictDeviceGpsLocation,
   reverseGeocodeCoordinates,
@@ -263,6 +264,8 @@ export const AddressPinPickerModal: React.FC<AddressPinPickerModalProps> = ({
   onClose,
 }) => {
   const { isDark } = useTheme();
+  const androidInsets = useAndroidSystemInsets();
+  const isAndroid = Platform.OS === 'android';
   const webViewRef = useRef<any>(null);
 
   const hasInitial =
@@ -590,7 +593,13 @@ export const AddressPinPickerModal: React.FC<AddressPinPickerModalProps> = ({
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={[m.root, { backgroundColor: surface }]}>
+        <View
+          style={[
+            m.root,
+            { backgroundColor: surface },
+            isAndroid && { paddingTop: Math.max(14, androidInsets.top + 6) },
+          ]}
+        >
         {/* Top Bar */}
         <View style={[m.header, { borderBottomColor: borderCol }]}>
           <View style={m.headerGoogleBadge}>
@@ -795,7 +804,13 @@ export const AddressPinPickerModal: React.FC<AddressPinPickerModalProps> = ({
         </View>
 
         {/* Professional Google Maps Address Confirmation Bottom Card */}
-        <View style={[m.footer, { backgroundColor: surface, borderTopColor: borderCol }]}>
+        <View
+          style={[
+            m.footer,
+            { backgroundColor: surface, borderTopColor: borderCol },
+            isAndroid && { paddingBottom: Math.max(16, androidInsets.bottom + 10) },
+          ]}
+        >
           {Boolean(gpsStatusMsg) && gpsPermissionDenied && (
             <View style={m.warningNoteBar}>
               <Text style={m.warningNoteText} numberOfLines={2}>

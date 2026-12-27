@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
 import { OutlineBellIcon } from './OutlineBellIcon';
+import { useResponsiveLayout } from '../utils/responsive';
 
 export interface AshirwadGlobalHeaderProps {
   onOpenSidebar?: () => void;
@@ -390,6 +391,8 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
   markAllReadLoading = false,
 }) => {
   const { isDark } = useTheme();
+  const responsive = useResponsiveLayout();
+  const isCompactAndroid = Platform.OS === 'android' && responsive.width < 380;
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
 
   // Automatically collapse expanded search if navigated away from search-capable screens
@@ -403,6 +406,7 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
     <View
       style={[
         styles.container,
+        isCompactAndroid && { marginHorizontal: 8, paddingHorizontal: 10 },
         {
           backgroundColor: isDark
             ? 'rgba(15, 23, 42, 0.85)'
@@ -725,12 +729,13 @@ export const AshirwadGlobalHeader: React.FC<AshirwadGlobalHeaderProps> = ({
           </View>
 
           {/* Right Action Buttons */}
-          <View style={styles.rightActionsRow}>
+          <View style={[styles.rightActionsRow, isCompactAndroid && { gap: 4 }]}>
             {/* Custom Right Action (e.g., Clear All button for Cart) */}
             {rightActionText && onRightAction ? (
               <TouchableOpacity
                 style={[
                   styles.glassActionBtn,
+                  isCompactAndroid && { paddingHorizontal: 8, height: 33 },
                   {
                     backgroundColor: rightActionDestructive
                       ? (isDark ? 'rgba(239, 68, 68, 0.16)' : 'rgba(254, 242, 242, 0.94)')
@@ -1114,6 +1119,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
   },
   buttonSpecularStreak: {
     position: 'absolute',
@@ -1191,6 +1197,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.2,
+    flexShrink: 1,
   },
   companyTitle: {
     fontSize: 13,

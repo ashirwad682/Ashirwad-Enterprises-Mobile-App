@@ -46,6 +46,8 @@
     <string>Allow Ashirwad Enterprises Delivery to use your camera for attendance biometric verification and face check-in.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Allow Ashirwad Enterprises Delivery to use your microphone for video attendance verification.</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Allow Face ID to unlock the Ashirwad Enterprises Delivery app securely.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Allow Ashirwad Enterprises Delivery to verify your GPS location for shift check-in and checkout.</string>
     <key>UILaunchStoryboardName</key>
