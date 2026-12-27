@@ -887,7 +887,9 @@ export const CheckoutScreen: React.FC<{
   territory,
 }) => {
     const { theme, isDark } = useTheme();
-    const { user } = useAuth();
+    const { user, refreshUser } = useAuth();
+    const canOrder = user?.can_order ?? user?.is_verified ?? false;
+    const [refreshingVerification, setRefreshingVerification] = useState(false);
     const {
       items = [],
       summary = { grandTotal: 0, subtotal: 0, rawSubtotal: 0, discountTotal: 0, shippingFee: 0 },
@@ -911,6 +913,10 @@ export const CheckoutScreen: React.FC<{
     const [state, setState] = useState('Bihar');
     const [pincode, setPincode] = useState('800008');
     const [district, setDistrict] = useState('');
+    const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+    const [deliveryLatitude, setDeliveryLatitude] = useState<number | null>(null);
+    const [deliveryLongitude, setDeliveryLongitude] = useState<number | null>(null);
+    const [deliveryLocationSource, setDeliveryLocationSource] = useState<string | null>(null);
     const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
     const [loadingAddr, setLoadingAddr] = useState(true);
 
@@ -1392,11 +1398,19 @@ export const CheckoutScreen: React.FC<{
             setSavedAddresses(addrs);
             if (addrs.length > 0) {
               const def = addrs.find((a: any) => a.is_default) || addrs[0];
+              setSelectedAddressId(def.id || null);
               setAddressLine(def.address_line);
-              setCity(def.city);
+              setCity(def.district || def.city || 'Patna');
               setState(def.state);
               setPincode(def.pincode);
               setDistrict(def.district || '');
+              const lat = def.latitude !== null && def.latitude !== undefined ? Number(def.latitude) : NaN;
+              const lng = def.longitude !== null && def.longitude !== undefined ? Number(def.longitude) : NaN;
+              if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+                setDeliveryLatitude(lat);
+                setDeliveryLongitude(lng);
+                setDeliveryLocationSource(def.location_source || 'address_pin');
+              }
             }
           })
           .catch(() => { })
@@ -2226,13 +2240,24 @@ export const CheckoutScreen: React.FC<{
             wallet_amount_used: walletDeduction,
             remaining_payable_amount: remainingPayable,
           }),
+          ...(deliveryLatitude && deliveryLongitude ? {
+            delivery_latitude: deliveryLatitude,
+            delivery_longitude: deliveryLongitude,
+            location_source: deliveryLocationSource || 'address_pin',
+          } : {}),
           shipping_address: {
+            ...(selectedAddressId ? { address_id: selectedAddressId } : {}),
             full_name: cleanName,
             phone: user?.phone || '',
             address_line: addressLine,
             city,
             state,
             pincode,
+            ...(deliveryLatitude && deliveryLongitude ? {
+              latitude: deliveryLatitude,
+              longitude: deliveryLongitude,
+              location_source: deliveryLocationSource || 'address_pin',
+            } : {}),
           },
         };
 
@@ -2446,13 +2471,24 @@ export const CheckoutScreen: React.FC<{
             wallet_amount_used: walletDeduction,
             remaining_payable_amount: isWalletOnly ? 0 : remainingPayable,
           }),
+          ...(deliveryLatitude && deliveryLongitude ? {
+            delivery_latitude: deliveryLatitude,
+            delivery_longitude: deliveryLongitude,
+            location_source: deliveryLocationSource || 'address_pin',
+          } : {}),
           shipping_address: {
+            ...(selectedAddressId ? { address_id: selectedAddressId } : {}),
             full_name: cleanName,
             phone: user?.phone || '',
             address_line: addressLine,
             city,
             state,
             pincode,
+            ...(deliveryLatitude && deliveryLongitude ? {
+              latitude: deliveryLatitude,
+              longitude: deliveryLongitude,
+              location_source: deliveryLocationSource || 'address_pin',
+            } : {}),
           },
         };
 
@@ -2626,6 +2662,19 @@ export const CheckoutScreen: React.FC<{
             paymentProcessing={paymentProcessing}
             validationStatusText={validationStatusText}
             onPlaceOrder={handleInitiateOrder}
+            deliveryLatitude={deliveryLatitude}
+            deliveryLongitude={deliveryLongitude}
+            canOrder={canOrder}
+            refreshingVerification={refreshingVerification}
+            onRefreshVerification={async () => {
+              setRefreshingVerification(true);
+              try {
+                await refreshUser?.();
+              } finally {
+                setRefreshingVerification(false);
+              }
+            }}
+            onOpenProfile={() => navigation.navigate('Profile')}
           />
 
         {/* ─── Real-Time Insufficient Stock Warning Modal ─── */}

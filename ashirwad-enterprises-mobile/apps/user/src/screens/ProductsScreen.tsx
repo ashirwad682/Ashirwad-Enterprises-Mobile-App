@@ -17,6 +17,7 @@ import {
   BackHandler,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
+import { useAuth } from '@ashirwad/auth';
 import {
   formatCurrency,
   parseProductMetadata,
@@ -516,6 +517,8 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
   onHeaderVisibilityChange,
 }) => {
   const { theme, isDark, compactMode, highContrast } = useTheme();
+  const { user, refreshUser } = useAuth();
+  const canOrder = user?.can_order ?? user?.is_verified ?? false;
   const cachedProds = persistentCache.getSync<Product[]>('products:all') || persistentCache.getAnySync<Product[]>('products:all');
   const [products, setProducts] = useState<Product[]>(() => cachedProds || []);
   const [loading, setLoading] = useState(() => !cachedProds || cachedProds.length === 0);
@@ -1375,6 +1378,48 @@ export const ProductsScreen: React.FC<ProductsScreenProps> = ({
             </TouchableOpacity>
           )}
         </View>
+
+        {!canOrder && (
+          <View
+            style={{
+              marginHorizontal: 14,
+              marginBottom: 8,
+              paddingHorizontal: 12,
+              paddingVertical: 9,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderLeftWidth: 4,
+              borderLeftColor: '#f59e0b',
+              borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#fcd34d',
+              backgroundColor: isDark ? 'rgba(120, 53, 15, 0.28)' : '#fffbeb',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 12, fontWeight: '800', color: isDark ? '#fbbf24' : '#b45309' }}>
+                ⏳ Awaiting Verification • Pending Admin Approval
+              </Text>
+              <Text style={{ fontSize: 11, color: isDark ? '#fde68a' : '#78350f', marginTop: 1 }}>
+                Browsing enabled. Ordering unlocks once your account is verified.
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => refreshUser?.()}
+              activeOpacity={0.8}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 8,
+                backgroundColor: '#ea580c',
+              }}
+            >
+              <Text style={{ color: '#ffffff', fontSize: 11, fontWeight: '800' }}>↻</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* 4. Full-Width 2-Column Blinkit Product Grid */}
         <View style={{ flex: 1 }}>

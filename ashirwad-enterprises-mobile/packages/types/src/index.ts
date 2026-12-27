@@ -110,7 +110,11 @@ export interface Order {
   delivery_status: DeliveryStatus;
   delivery_partner_id?: string;
   warehouse_id?: string;
+  delivery_latitude?: number | null;
+  delivery_longitude?: number | null;
+  location_source?: string | null;
   shipping_address?: {
+    address_id?: string;
     full_name: string;
     phone: string;
     address_line: string;
@@ -118,6 +122,9 @@ export interface Order {
     state: string;
     pincode: string;
     landmark?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    location_source?: string | null;
   };
   delivery_otp?: string;
   is_cod_collected?: boolean;

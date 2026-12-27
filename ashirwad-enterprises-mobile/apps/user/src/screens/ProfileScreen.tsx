@@ -17,8 +17,11 @@ import {
   BackHandler,
   RefreshControl,
   Share,
+  KeyboardAvoidingView,
+  Keyboard,
 } from 'react-native';
 import * as FileSystem from 'expo-file-system';
+import { Ionicons } from '@expo/vector-icons';
 import { jsPDF } from 'jspdf';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import { useAuth } from '@ashirwad/auth';
@@ -29,6 +32,15 @@ import { AshirwadEmailSupportModal } from '../components/AshirwadEmailSupportMod
 import { AshirwadRazorpayModal, RazorpayModalOptions, RazorpayPaymentSuccessData } from '../components/AshirwadRazorpayModal';
 import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground';
 import { OutlineBellIcon } from '../components/OutlineBellIcon';
+import {
+  AddressPinPickerModal,
+  AddressPinStatusCard,
+  ConfirmedPinResult,
+} from '../components/AddressPinPickerModal';
+import {
+  requestStrictDeviceGpsLocation,
+  extractCleanPincode,
+} from '../services/liveLocationService';
 
 function getImagePicker(): any {
   try {
@@ -230,6 +242,12 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
   const [newCity, setNewCity] = useState('Patna');
   const [newState, setNewState] = useState('Bihar');
   const [newPincode, setNewPincode] = useState('800001');
+  const [newLatitude, setNewLatitude] = useState<number | null>(null);
+  const [newLongitude, setNewLongitude] = useState<number | null>(null);
+  const [newLocationSource, setNewLocationSource] = useState<'gps_pin' | 'manual_pin' | null>(null);
+  const [pinPickerVisible, setPinPickerVisible] = useState(false);
+  const [pinGpsStatus, setPinGpsStatus] = useState<'idle' | 'locating' | 'granted' | 'denied' | 'unavailable'>('idle');
+  const [pinGpsError, setPinGpsError] = useState<string | null>(null);
   const [savingAddress, setSavingAddress] = useState(false);
 
   // Phone Edit Modal
@@ -238,6 +256,22 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
 
   // Scroll ref
   const scrollViewRef = useRef<any>(null);
+  const addrModalScrollRef = useRef<ScrollView>(null);
+  const addrCityInputRef = useRef<TextInput>(null);
+  const addrStateInputRef = useRef<TextInput>(null);
+  const addrPinInputRef = useRef<TextInput>(null);
+  const [isAddrKeyboardVisible, setIsAddrKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEv = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s1 = Keyboard.addListener(showEv, () => setIsAddrKeyboardVisible(true));
+    const s2 = Keyboard.addListener(hideEv, () => setIsAddrKeyboardVisible(false));
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, []);
 
   // Animation
   const glowAnim = useRef(new Animated.Value(0)).current;
@@ -658,13 +692,57 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
     }
   };
 
+  const detectLiveAddressPin = async (fillBlankFields = true, forceOverwriteLocation = false) => {
+    setPinGpsStatus('locating');
+    setPinGpsError(null);
+    try {
+      const res = await requestStrictDeviceGpsLocation(true);
+      if (res.ok && res.location) {
+        const { latitude, longitude, city, state, street, postcode, label } = res.location;
+        const cleanPin = extractCleanPincode(postcode);
+        setNewLatitude(Number(latitude.toFixed(6)));
+        setNewLongitude(Number(longitude.toFixed(6)));
+        setNewLocationSource('gps_pin');
+        setPinGpsStatus('granted');
+        if (fillBlankFields || forceOverwriteLocation) {
+          if (city && city !== 'Unavailable') {
+            setNewCity((prev) => (forceOverwriteLocation || !prev.trim() ? city : prev));
+          }
+          if (state && state !== 'Unavailable') {
+            setNewState((prev) => (forceOverwriteLocation || !prev.trim() ? state : prev));
+          }
+          if (cleanPin) {
+            setNewPincode((prev) => (forceOverwriteLocation || !prev.trim() ? cleanPin : prev));
+          }
+          const streetSuggestion = street || (label && label !== 'Patna, Bihar, India' ? label : '');
+          if (streetSuggestion) {
+            setNewStreet((prev) => (!prev.trim() ? streetSuggestion : prev));
+          }
+        }
+      } else {
+        setPinGpsStatus(res.status === 'denied' ? 'denied' : 'unavailable');
+        setPinGpsError(
+          res.error || 'Location permission denied or GPS unavailable. Enter address manually & place the pin on the map.'
+        );
+      }
+    } catch {
+      setPinGpsStatus('unavailable');
+      setPinGpsError('Unable to get GPS location. Enter address manually & place the pin on the map.');
+    }
+  };
+
   const handleOpenAddAddress = () => {
     setEditingAddressId(null);
     setNewStreet('');
-    setNewCity('Patna');
-    setNewState('Bihar');
-    setNewPincode('800001');
+    setNewCity('');
+    setNewState('');
+    setNewPincode('');
+    setNewLatitude(null);
+    setNewLongitude(null);
+    setNewLocationSource(null);
+    setPinGpsError(null);
     setShowAddAddressModal(true);
+    detectLiveAddressPin(true, false);
   };
 
   const handleOpenEditAddress = (addr: any) => {
@@ -673,10 +751,28 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
     setNewCity(addr?.district || addr?.city || 'Patna');
     setNewState(addr?.state || 'Bihar');
     setNewPincode(String(addr?.pincode || '800001'));
+    const lat = addr?.latitude !== null && addr?.latitude !== undefined ? Number(addr.latitude) : NaN;
+    const lng = addr?.longitude !== null && addr?.longitude !== undefined ? Number(addr.longitude) : NaN;
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+      setNewLatitude(lat);
+      setNewLongitude(lng);
+      setNewLocationSource(addr?.location_source === 'gps_pin' ? 'gps_pin' : 'manual_pin');
+      setPinGpsStatus('granted');
+      setPinGpsError(null);
+    } else {
+      setNewLatitude(null);
+      setNewLongitude(null);
+      setNewLocationSource(null);
+      setPinGpsStatus('idle');
+      setPinGpsError(null);
+    }
     setShowAddAddressModal(true);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      detectLiveAddressPin(false);
+    }
   };
 
-  // Handle Save Address directly to Supabase addresses table
+  // Handle Save Address directly to Supabase addresses table with linked map pin
   const handleSaveAddress = async () => {
     if (!newStreet.trim()) {
       Alert.alert('Validation Error', 'Please enter your street / shop address');
@@ -704,18 +800,26 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
         state: newState.trim(),
         pincode: cleanPin,
         is_default: existingEdited ? Boolean(existingEdited.is_default) : addresses.length === 0,
+        latitude: newLatitude,
+        longitude: newLongitude,
+        location_source: newLocationSource || (newLatitude && newLongitude ? 'manual_pin' : null),
       });
 
       setShowAddAddressModal(false);
       setEditingAddressId(null);
       setNewStreet('');
+      setNewLatitude(null);
+      setNewLongitude(null);
+      setNewLocationSource(null);
       const updated = await addressesApi.getUserAddresses(activeUserId, true);
       if (Array.isArray(updated)) {
         setAddresses(updated);
       }
       Alert.alert(
         editingAddressId ? 'Address Updated ✓' : 'Address Saved ✓',
-        'Your delivery address has been saved in Supabase.'
+        newLatitude && newLongitude
+          ? 'Your delivery address and doorstep map pin have been saved.'
+          : 'Your delivery address has been saved in Supabase.'
       );
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to save address');
@@ -992,7 +1096,7 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
     const hasPendingReview = required.some((d) => d?.status === 'Pending');
 
     if (approvedCount === 3) {
-      return { label: 'ALL VERIFIED', color: '#059669', bg: '#ecfdf5', border: '#a7f3d0', dot: '#10b981' };
+      return { label: 'ALL APPROVED', color: '#059669', bg: '#ECFDF5', border: '#A7F3D0', dot: '#10B981' };
     }
     if (hasRejected) {
       return { label: 'ACTION REQUIRED', color: '#dc2626', bg: '#fef2f2', border: '#fecaca', dot: '#ef4444' };
@@ -1193,63 +1297,56 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
 
     const statusBadge = isApproved
       ? {
-          text: 'VERIFIED',
-          bg: isDark ? 'rgba(16, 185, 129, 0.18)' : '#dcfce7',
-          border: isDark ? 'rgba(52, 211, 153, 0.4)' : '#86efac',
-          color: isDark ? '#6ee7b7' : '#047857',
+          text: 'APPROVED',
+          bg: isDark ? 'rgba(16, 185, 129, 0.16)' : '#ECFDF5',
+          border: isDark ? 'rgba(52, 211, 153, 0.35)' : '#A7F3D0',
+          color: isDark ? '#6EE7B7' : '#059669',
         }
       : isPending
       ? {
-          text: 'IN REVIEW',
-          bg: isDark ? 'rgba(245, 158, 11, 0.18)' : '#fef3c7',
-          border: isDark ? 'rgba(251, 191, 36, 0.4)' : '#fde68a',
-          color: isDark ? '#fcd34d' : '#b45309',
+          text: 'UNDER REVIEW',
+          bg: isDark ? 'rgba(245, 158, 11, 0.16)' : '#FEF3C7',
+          border: isDark ? 'rgba(251, 191, 36, 0.35)' : '#FDE68A',
+          color: isDark ? '#FCD34D' : '#D97706',
         }
       : isRejected
       ? {
           text: 'REJECTED',
-          bg: isDark ? 'rgba(239, 68, 68, 0.18)' : '#fee2e2',
-          border: isDark ? 'rgba(248, 113, 113, 0.4)' : '#fca5a5',
-          color: isDark ? '#fca5a5' : '#b91c1c',
+          bg: isDark ? 'rgba(239, 68, 68, 0.16)' : '#FEF2F2',
+          border: isDark ? 'rgba(248, 113, 113, 0.35)' : '#FECACA',
+          color: isDark ? '#FCA5A5' : '#DC2626',
         }
       : {
-          text: isMandatory ? 'REQUIRED' : 'OPTIONAL',
-          bg: isDark ? 'rgba(148, 163, 184, 0.14)' : '#f1f5f9',
-          border: isDark ? 'rgba(148, 163, 184, 0.28)' : '#e2e8f0',
-          color: isDark ? '#cbd5e1' : '#475569',
+          text: isMandatory ? 'NOT UPLOADED' : 'OPTIONAL',
+          bg: isDark ? 'rgba(148, 163, 184, 0.14)' : '#F8FAFC',
+          border: isDark ? 'rgba(148, 163, 184, 0.28)' : '#E2E8F0',
+          color: isDark ? '#CBD5E1' : '#64748B',
         };
+
+    const docIconName: keyof typeof Ionicons.glyphMap =
+      type === 'aadhaar'
+        ? 'card-outline'
+        : type === 'pan'
+        ? 'id-card-outline'
+        : 'document-text-outline';
 
     const cardBorder = isApproved
       ? isDark
-        ? 'rgba(52, 211, 153, 0.35)'
-        : '#a7f3d0'
+        ? 'rgba(52, 211, 153, 0.32)'
+        : '#A7F3D0'
       : isPending
       ? isDark
-        ? 'rgba(251, 191, 36, 0.35)'
-        : '#fed7aa'
+        ? 'rgba(251, 191, 36, 0.32)'
+        : '#FDE68A'
       : isRejected
       ? isDark
-        ? 'rgba(248, 113, 113, 0.35)'
-        : '#fecaca'
+        ? 'rgba(248, 113, 113, 0.32)'
+        : '#FECACA'
       : isDark
-      ? 'rgba(255, 255, 255, 0.12)'
-      : '#e2e8f0';
+      ? 'rgba(255, 255, 255, 0.10)'
+      : '#E2E8F0';
 
-    const cardBg = isApproved
-      ? isDark
-        ? 'rgba(6, 78, 59, 0.24)'
-        : '#f0fdf4'
-      : isPending
-      ? isDark
-        ? 'rgba(124, 45, 18, 0.22)'
-        : '#fffbeb'
-      : isRejected
-      ? isDark
-        ? 'rgba(127, 29, 29, 0.22)'
-        : '#fef2f2'
-      : isDark
-      ? 'rgba(15, 23, 42, 0.62)'
-      : '#ffffff';
+    const cardBg = isDark ? 'rgba(15, 23, 42, 0.58)' : '#FFFDFB';
 
     return (
       <View
@@ -1259,123 +1356,135 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
           {
             backgroundColor: cardBg,
             borderColor: cardBorder,
+            borderRadius: 14,
+            padding: 13,
           },
         ]}
       >
-        {/* Top Header Row — Full breathing room for title + status pill */}
-        <View style={styles.docV2TopRow}>
-          <View
-            style={[
-              styles.docV2IconBadge,
-              {
-                backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : iconBg,
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.06)',
-              },
-            ]}
-          >
-            <Text style={{ fontSize: 19 }}>{icon}</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1, marginRight: 8 }}>
+            <Ionicons name={docIconName} size={16} color={isDark ? '#E2E8F0' : '#0F172A'} />
+            <Text
+              style={{
+                fontSize: 12.5,
+                fontWeight: '800',
+                color: isDark ? '#F8FAFC' : '#0F172A',
+                letterSpacing: 0.3,
+              }}
+              numberOfLines={1}
+            >
+              {title.toUpperCase()}
+            </Text>
           </View>
-
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={styles.docV2TitleRow}>
-              <Text style={[styles.docV2Title, { color: isDark ? '#f8fafc' : '#0f172a' }]} numberOfLines={1}>
-                {title}
-              </Text>
-              <View
-                style={[
-                  styles.docV2StatusChip,
-                  { backgroundColor: statusBadge.bg, borderColor: statusBadge.border },
-                ]}
-              >
-                <Text style={[styles.docV2StatusChipText, { color: statusBadge.color }]}>
-                  {statusBadge.text}
-                </Text>
-              </View>
-            </View>
-            <Text style={[styles.docV2Sub, { color: isDark ? '#94a3b8' : '#64748b' }]} numberOfLines={2}>
-              {isRejected
-                ? `Reason: ${doc?.rejection_reason || 'Document check failed — please upload a clearer copy'}`
-                : subtitleMap[type]}
+          <View
+            style={{
+              paddingVertical: 3,
+              paddingHorizontal: 8,
+              borderRadius: 999,
+              backgroundColor: statusBadge.bg,
+              borderWidth: 1,
+              borderColor: statusBadge.border,
+            }}
+          >
+            <Text style={{ fontSize: 10, fontWeight: '800', color: statusBadge.color, letterSpacing: 0.3 }}>
+              {statusBadge.text}
             </Text>
           </View>
         </View>
 
-        {/* Bottom Inset Action Strip */}
-        <View
-          style={[
-            styles.docV2BottomStrip,
-            {
-              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.55)' : 'rgba(248, 250, 252, 0.9)',
-              borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.85)',
-            },
-          ]}
+        <Text
+          style={{
+            fontSize: 11.5,
+            color: isRejected ? (isDark ? '#FCA5A5' : '#DC2626') : (isDark ? '#94A3B8' : '#64748B'),
+            lineHeight: 16,
+            marginBottom: 8,
+          }}
+          numberOfLines={2}
         >
-          {isApproved || isPending ? (
-            <>
-              <TouchableOpacity
-                onPress={() => doc && handleViewDocument(doc, title, icon)}
-                activeOpacity={0.75}
-                style={{ flex: 1, minWidth: 0 }}
-              >
-                <Text
-                  style={[styles.docV2FileName, { color: isDark ? '#60a5fa' : '#0369a1' }]}
-                  numberOfLines={1}
-                >
-                  📄 {doc?.file_name || `${type}_document.pdf`}
-                </Text>
-                <Text style={[styles.docV2MetaLine, { color: isDark ? '#94a3b8' : '#64748b' }]} numberOfLines={1}>
-                  {doc?.file_size_bytes
-                    ? `${Math.max(1, Math.round(doc.file_size_bytes / 1024))} KB`
-                    : 'Encrypted File'}
-                  {doc?.uploaded_at ? ` • ${formatDate(doc.uploaded_at)}` : ''}
-                  {isApproved ? ' • Locked' : ' • Awaiting Admin'}
-                </Text>
-              </TouchableOpacity>
+          {isRejected
+            ? `Reason: ${doc?.rejection_reason || 'Document check failed — please upload a clearer copy'}`
+            : subtitleMap[type]}
+        </Text>
 
-              <TouchableOpacity
-                style={[
-                  styles.docV2ActionBtn,
-                  {
-                    backgroundColor: isApproved
-                      ? isDark
-                        ? '#065f46'
-                        : '#047857'
-                      : isDark
-                      ? '#1e3a8a'
-                      : '#1d4ed8',
-                  },
-                ]}
-                onPress={() => handleViewDocument(doc!, title, icon)}
-                activeOpacity={0.82}
+        {isApproved || isPending ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <TouchableOpacity
+              onPress={() => doc && handleViewDocument(doc, title, icon)}
+              activeOpacity={0.75}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              <Text
+                style={{ fontSize: 12, color: isDark ? '#94A3B8' : '#475569', fontWeight: '500' }}
+                numberOfLines={1}
               >
-                <Text style={styles.docV2ActionBtnText}>👁️ View</Text>
-              </TouchableOpacity>
-            </>
-          ) : (
-            <>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={[styles.docV2MetaLine, { color: isDark ? '#94a3b8' : '#64748b', fontWeight: '700' }]}>
-                  {isRejected ? 'Action Required' : 'PDF, JPG or PNG • Max 10 MB'}
+                File:{' '}
+                <Text style={{ color: isDark ? '#60A5FA' : '#2563EB', fontWeight: '700' }}>
+                  {doc?.file_name || `${type}_document.pdf`}
+                </Text>
+              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
+                <Ionicons
+                  name={isApproved ? 'lock-closed-outline' : 'time-outline'}
+                  size={12}
+                  color={isDark ? '#94A3B8' : '#64748B'}
+                />
+                <Text style={{ fontSize: 11, color: isDark ? '#94A3B8' : '#64748B', fontWeight: '600' }} numberOfLines={1}>
+                  {isApproved ? 'Approved & locked permanently' : 'Submitted • awaiting admin review'}
+                  {doc?.uploaded_at ? ` • ${formatDate(doc.uploaded_at)}` : ''}
                 </Text>
               </View>
+            </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[
-                  styles.docV2ActionBtn,
-                  {
-                    backgroundColor: isRejected ? '#dc2626' : '#004b93',
-                  },
-                ]}
-                onPress={() => handleOpenUploadModal(type)}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.docV2ActionBtnText}>
-                  {isRejected ? '↻ Re-upload' : '📤 Upload'}
-                </Text>
-              </TouchableOpacity>
-            </>
-          )}
-        </View>
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                backgroundColor: isApproved ? '#059669' : '#2563EB',
+                paddingVertical: 7,
+                paddingHorizontal: 12,
+                borderRadius: 9,
+              }}
+              onPress={() => handleViewDocument(doc!, title, icon)}
+              activeOpacity={0.82}
+            >
+              <Ionicons name="eye-outline" size={14} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>View</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            activeOpacity={0.78}
+            onPress={() => handleOpenUploadModal(type)}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              borderWidth: 1.2,
+              borderColor: isRejected ? '#FCA5A5' : (isDark ? 'rgba(148, 163, 184, 0.35)' : '#CBD5E1'),
+              borderStyle: 'dashed',
+              borderRadius: 10,
+              paddingVertical: 11,
+              backgroundColor: isDark ? 'rgba(30, 41, 59, 0.45)' : '#FFFFFF',
+            }}
+          >
+            <Ionicons
+              name={isRejected ? 'refresh-outline' : 'cloud-upload-outline'}
+              size={16}
+              color={isRejected ? '#DC2626' : (isDark ? '#818CF8' : '#4F46E5')}
+            />
+            <Text
+              style={{
+                fontSize: 12.5,
+                fontWeight: '700',
+                color: isRejected ? '#DC2626' : (isDark ? '#A5B4FC' : '#4F46E5'),
+              }}
+            >
+              {isRejected ? 'Re-upload Document' : 'Upload Document'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
     );
   };
@@ -1534,204 +1643,303 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
         overScrollMode="always"
       >
         {/* =========================================================================
-            CARD 1: EXECUTIVE PARTNER PROFILE HERO CONSOLE (HomeScreenNewUI Parity)
+            CARD 1: EXECUTIVE PROFILE HERO PANEL (Delivery Partner UI Parity)
            ========================================================================= */}
         <View
           style={[
             styles.cardBase,
-            styles.heroProfileCard,
+            styles.dpHeroPanel,
             {
-              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.84)' : 'rgba(255, 255, 255, 0.90)',
-              borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.96)',
+              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.88)' : '#FFF9F2',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#F0E6DE',
             },
           ]}
         >
-          <View
+          {/* Top-right Settings Gear Button */}
+          <TouchableOpacity
+            activeOpacity={0.75}
             style={[
-              styles.heroTopSpecular,
-              { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.18)' : '#ffffff' },
+              styles.dpHeroSettingsBtn,
+              {
+                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.85)' : '#FFFFFF',
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
+              },
             ]}
-          />
-          <View
-            style={[
-              styles.heroGlowRight,
-              { backgroundColor: isDark ? 'rgba(240, 100, 28, 0.12)' : 'rgba(249, 178, 61, 0.12)' },
-            ]}
-          />
+            onPress={() => navigation?.navigate?.('Settings')}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Ionicons name="settings-outline" size={20} color={isDark ? '#E2E8F0' : '#334155'} />
+          </TouchableOpacity>
 
-          {/* Executive Horizontal Partner Row */}
-          <View style={styles.heroIdentityRow}>
-            <View style={styles.avatarCompactContainer}>
-              <View style={styles.avatarCompactRing}>
-                <TouchableOpacity
-                  style={styles.avatarCompactInner}
-                  onPress={() => setShowAvatarPreview(true)}
-                  activeOpacity={0.85}
-                >
-                  {profilePhotoUrl ? (
-                    <Image source={{ uri: profilePhotoUrl }} style={styles.avatarCompactImg} resizeMode="cover" />
-                  ) : (
-                    <Text style={styles.avatarCompactInitial}>{(cleanName || 'A').charAt(0).toUpperCase()}</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-              <TouchableOpacity
+          {/* Centered Circular Avatar with Status/Camera Corner Badge */}
+          <View style={styles.dpAvatarWrapper}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setShowAvatarPreview(true)}
+              style={[
+                styles.dpAvatarRing,
+                {
+                  borderColor: isPremium
+                    ? '#F59E0B'
+                    : isVerified
+                    ? '#10B981'
+                    : isDark
+                    ? 'rgba(255, 255, 255, 0.22)'
+                    : '#E2E8F0',
+                },
+              ]}
+            >
+              <View
                 style={[
-                  styles.cameraPillBadge,
-                  {
-                    backgroundColor: isDark ? '#1e293b' : '#ffffff',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.25)' : '#e2e8f0',
-                  },
+                  styles.dpAvatarInner,
+                  { backgroundColor: isDark ? '#1E293B' : '#0F172A' },
                 ]}
-                onPress={handlePhotoCapture}
-                disabled={uploadingPhoto}
-                activeOpacity={0.8}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                {uploadingPhoto ? (
-                  <ActivityIndicator size="small" color="#f59e0b" />
+                {profilePhotoUrl ? (
+                  <Image source={{ uri: profilePhotoUrl }} style={styles.dpAvatarImage} resizeMode="cover" />
                 ) : (
-                  <Text style={{ fontSize: 11 }}>📷</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-
-            <View style={{ flex: 1 }}>
-              <Text
-                style={[styles.heroIdentityName, { color: isDark ? '#f8fafc' : '#0f172a' }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {cleanName || 'Valued Partner'}
-              </Text>
-              <Text
-                style={[styles.heroIdentitySub, { color: isDark ? '#94a3b8' : '#64748b' }]}
-                numberOfLines={1}
-              >
-                {email || user?.email || 'No email linked'}
-              </Text>
-              <Text
-                style={[styles.heroIdentitySub, { color: isDark ? '#94a3b8' : '#64748b', marginTop: 1 }]}
-                numberOfLines={1}
-              >
-                {phone || 'Phone not linked'}
-              </Text>
-
-              <View style={styles.heroBadgesInline}>
-                {isVerified ? (
-                  <View style={styles.verifiedPartnerPill}>
-                    <Text style={styles.verifiedPartnerText}>● VERIFIED</Text>
-                  </View>
-                ) : (
-                  <View
-                    style={[
-                      styles.standardTierPill,
-                      {
-                        backgroundColor: isDark ? 'rgba(239, 68, 68, 0.14)' : '#fef2f2',
-                        borderColor: isDark ? 'rgba(248, 113, 113, 0.35)' : '#fecaca',
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.standardTierText, { color: isDark ? '#fca5a5' : '#b91c1c' }]}>
-                      ● PENDING KYC
-                    </Text>
-                  </View>
-                )}
-                {isPremium ? (
-                  <View style={styles.premiumVipPill}>
-                    <Text style={styles.premiumVipText}>👑 VIP GOLD</Text>
-                  </View>
-                ) : (
-                  <View
-                    style={[
-                      styles.standardTierPill,
-                      {
-                        backgroundColor: isDark ? 'rgba(148, 163, 184, 0.16)' : '#f1f5f9',
-                        borderColor: isDark ? 'rgba(148, 163, 184, 0.32)' : '#cbd5e1',
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.standardTierText, { color: isDark ? '#cbd5e1' : '#475569' }]}>
-                      ● Standard
-                    </Text>
-                  </View>
+                  <Text style={styles.dpAvatarText}>{(cleanName || 'A').charAt(0).toUpperCase()}</Text>
                 )}
               </View>
-            </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.82}
+              onPress={isVerified ? () => setShowAvatarPreview(true) : handlePhotoCapture}
+              disabled={uploadingPhoto}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={[
+                styles.dpAvatarCornerBadge,
+                {
+                  backgroundColor: isVerified ? '#059669' : '#2563EB',
+                  borderColor: isDark ? '#0F172A' : '#FFFFFF',
+                },
+              ]}
+            >
+              {uploadingPhoto ? (
+                <ActivityIndicator size="small" color="#FFFFFF" style={{ transform: [{ scale: 0.65 }] }} />
+              ) : (
+                <Ionicons
+                  name={isVerified ? 'checkmark' : 'camera'}
+                  size={14}
+                  color="#FFFFFF"
+                />
+              )}
+            </TouchableOpacity>
           </View>
 
-          {/* Integrated 3-Column Light Glass Telemetry Dock (HomeScreenNewUI Parity) */}
-          <View
+          {/* Centered Name & Account ID */}
+          <Text
+            style={[styles.dpHeroName, { color: isDark ? '#F8FAFC' : '#0F172A' }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {cleanName || 'Valued Partner'}
+          </Text>
+          <Text style={[styles.dpHeroId, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+            ID: {accountUid || 'Syncing...'}
+          </Text>
+
+          {/* Verification & Tier Status Row (Never shows Verified before approval) */}
+          <View style={styles.dpStatusPillsRow}>
+            <Text style={[styles.dpVerificationText, { color: isDark ? '#CBD5E1' : '#475569' }]}>
+              Verification:{' '}
+              <Text
+                style={{
+                  color: isVerified ? '#059669' : '#D97706',
+                  fontWeight: '900',
+                }}
+              >
+                {isVerified ? 'VERIFIED' : 'UNDER REVIEW'}
+              </Text>
+            </Text>
+
+            {isPremium ? (
+              <View
+                style={[
+                  styles.dpStatusBadge,
+                  {
+                    backgroundColor: isDark ? 'rgba(245, 158, 11, 0.18)' : '#FEF3C7',
+                    borderColor: isDark ? 'rgba(251, 191, 36, 0.4)' : '#FDE68A',
+                  },
+                ]}
+              >
+                <Ionicons name="ribbon-outline" size={12} color={isDark ? '#FCD34D' : '#B45309'} />
+                <Text style={[styles.dpStatusBadgeText, { color: isDark ? '#FCD34D' : '#B45309' }]}>
+                  VIP GOLD
+                </Text>
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.dpStatusBadge,
+                  {
+                    backgroundColor: isVerified
+                      ? isDark
+                        ? 'rgba(16, 185, 129, 0.16)'
+                        : '#ECFDF5'
+                      : isDark
+                      ? 'rgba(245, 158, 11, 0.16)'
+                      : '#FEF3C7',
+                    borderColor: isVerified
+                      ? isDark
+                        ? 'rgba(52, 211, 153, 0.35)'
+                        : '#A7F3D0'
+                      : isDark
+                      ? 'rgba(251, 191, 36, 0.35)'
+                      : '#FDE68A',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.dpStatusBadgeText,
+                    { color: isVerified ? '#059669' : '#B45309' },
+                  ]}
+                >
+                  {isVerified ? 'ACTIVE • STANDARD' : 'STANDARD'}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {/* Under Review / Order Placement Notice (Shown strictly when NOT approved) */}
+          {!isVerified && (
+            <View
+              style={[
+                styles.dpReviewBanner,
+                {
+                  backgroundColor: isDark ? 'rgba(245, 158, 11, 0.12)' : '#FEF3C7',
+                  borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#FDE68A',
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.dpReviewIconWrap,
+                  { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.2)' : '#FFFFFF' },
+                ]}
+              >
+                <Ionicons name="time-outline" size={18} color={isDark ? '#FCD34D' : '#D97706'} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.dpReviewTitle, { color: isDark ? '#FDE68A' : '#92400E' }]}>
+                  Account Under Review
+                </Text>
+                <Text style={[styles.dpReviewDesc, { color: isDark ? '#FCD34D' : '#78350F' }]}>
+                  Your account is currently under review by our verification team. After approval, your account will be able to place orders.
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {/* Update Live Profile Photo Action */}
+          <TouchableOpacity
+            activeOpacity={0.82}
+            onPress={handlePhotoCapture}
+            disabled={uploadingPhoto}
             style={[
-              styles.heroTelemetryDock,
+              styles.dpUpdatePhotoBtn,
               {
-                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : '#f8fafc',
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#e2e8f0',
+                backgroundColor: isDark ? 'rgba(37, 99, 235, 0.18)' : '#EFF6FF',
+                borderColor: isDark ? 'rgba(96, 165, 250, 0.35)' : '#BFDBFE',
               },
             ]}
           >
-            <View style={styles.heroTelemetryCell}>
-              <Text style={[styles.insetLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                ACCOUNT UID
-              </Text>
-              <Text
-                style={[styles.heroTelemetryVal, { color: isDark ? '#f8fafc' : '#0f172a' }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {accountUid || 'Syncing...'}
+            {uploadingPhoto ? (
+              <ActivityIndicator size="small" color={isDark ? '#60A5FA' : '#2563EB'} />
+            ) : (
+              <>
+                <Ionicons name="camera-outline" size={15} color={isDark ? '#60A5FA' : '#2563EB'} />
+                <Text style={[styles.dpUpdatePhotoBtnText, { color: isDark ? '#93C5FD' : '#2563EB' }]}>
+                  {profilePhotoUrl ? 'Update Profile Photo' : 'Take Live Profile Photo'}
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          {/* Account Metadata Box with Crisp Ionicons */}
+          <View
+            style={[
+              styles.dpAccountMetaBox,
+              { borderTopColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#F1E8DF' },
+            ]}
+          >
+            <View style={styles.dpMetaItemRow}>
+              <Ionicons name="calendar-outline" size={14} color="#FF5C77" />
+              <Text style={[styles.dpMetaLine, { color: isDark ? '#CBD5E1' : '#475569' }]}>
+                <Text style={[styles.dpMetaKey, { color: isDark ? '#94A3B8' : '#64748B' }]}>Member Since: </Text>
+                <Text style={[styles.dpMetaVal, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>{memberSince || 'Active'}</Text>
               </Text>
             </View>
-
-            <View
-              style={[
-                styles.heroTelemetryDivider,
-                { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#e2e8f0' },
-              ]}
-            />
-
-            <View style={styles.heroTelemetryCell}>
-              <Text style={[styles.insetLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                MEMBER SINCE
-              </Text>
-              <Text
-                style={[styles.heroTelemetryVal, { color: isDark ? '#cbd5e1' : '#334155' }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {memberSince || 'Active'}
+            <View style={styles.dpMetaItemRow}>
+              <Ionicons name="call-outline" size={14} color="#059669" />
+              <Text style={[styles.dpMetaLine, { color: isDark ? '#CBD5E1' : '#475569' }]} numberOfLines={1}>
+                <Text style={[styles.dpMetaKey, { color: isDark ? '#94A3B8' : '#64748B' }]}>Phone: </Text>
+                <Text style={[styles.dpMetaVal, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>{phone || 'Not linked'}</Text>
               </Text>
             </View>
-
-            <View
-              style={[
-                styles.heroTelemetryDivider,
-                { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#e2e8f0' },
-              ]}
-            />
-
-            <View style={styles.heroTelemetryCell}>
-              <Text style={[styles.insetLabel, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-                CHANNEL
-              </Text>
-              <Text style={[styles.heroTelemetryVal, { color: '#16a34a' }]} numberOfLines={1}>
-                ● Wholesale
+            <View style={styles.dpMetaItemRow}>
+              <Ionicons name="mail-outline" size={14} color="#2563EB" />
+              <Text style={[styles.dpMetaLine, { color: isDark ? '#CBD5E1' : '#475569' }]} numberOfLines={1}>
+                <Text style={[styles.dpMetaKey, { color: isDark ? '#94A3B8' : '#64748B' }]}>Registered Email: </Text>
+                <Text style={[styles.dpMetaVal, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
+                  {email || user?.email || 'No email linked'}
+                </Text>
               </Text>
             </View>
           </View>
 
-          <Text style={[styles.lastSyncedCaption, { color: isDark ? '#94a3b8' : '#64748b' }]}>
-            Last Synced: {lastUpdated || 'Recently'}
-          </Text>
+          {/* 3-Column Quick Stats Bar (Delivery Partner Parity) */}
+          <View
+            style={[
+              styles.dpHeroStatsBar,
+              {
+                backgroundColor: isDark ? 'rgba(30, 41, 59, 0.72)' : '#FFFFFF',
+                borderColor: isDark ? 'rgba(255, 255, 255, 0.10)' : '#F3EAE2',
+              },
+            ]}
+          >
+            <View style={styles.dpHeroStatItem}>
+              <Text
+                style={[styles.dpHeroStatVal, { color: isVerified ? '#059669' : '#D97706' }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {isVerified ? 'Enabled' : 'Pending'}
+              </Text>
+              <Text style={[styles.dpHeroStatLbl, { color: isDark ? '#94A3B8' : '#64748B' }]}>Ordering</Text>
+            </View>
+            <View style={[styles.dpHeroStatDivider, { backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : '#F1E8DF' }]} />
+            <View style={styles.dpHeroStatItem}>
+              <Text
+                style={[styles.dpHeroStatVal, { color: isDark ? '#F8FAFC' : '#0F172A' }]}
+                numberOfLines={1}
+              >
+                Wholesale
+              </Text>
+              <Text style={[styles.dpHeroStatLbl, { color: isDark ? '#94A3B8' : '#64748B' }]}>Channel</Text>
+            </View>
+            <View style={[styles.dpHeroStatDivider, { backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : '#F1E8DF' }]} />
+            <View style={styles.dpHeroStatItem}>
+              <Text
+                style={[styles.dpHeroStatVal, { color: isPremium ? '#D97706' : (isDark ? '#F8FAFC' : '#0F172A') }]}
+                numberOfLines={1}
+              >
+                {isPremium ? 'VIP Gold' : 'Standard'}
+              </Text>
+              <Text style={[styles.dpHeroStatLbl, { color: isDark ? '#94A3B8' : '#64748B' }]}>Tier</Text>
+            </View>
+          </View>
 
-          {/* Bottom Action Buttons: Sync & Edit Profile */}
-          <View style={styles.cardActionsRow}>
+          {/* Clean Non-Wrapping Action Buttons: Sync & Edit Profile */}
+          <View style={styles.dpCardActionsRow}>
             <TouchableOpacity
               style={[
-                styles.syncAccountBtn,
+                styles.dpSyncBtn,
                 {
-                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#f8fafc',
-                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0',
+                  backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#FFFFFF',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
                 },
               ]}
               onPress={handleSyncData}
@@ -1739,20 +1947,26 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
               activeOpacity={0.8}
             >
               {syncing ? (
-                <ActivityIndicator size="small" color="#004b93" />
+                <ActivityIndicator size="small" color={isDark ? '#93C5FD' : '#2563EB'} />
               ) : (
-                <Text style={[styles.syncAccountText, { color: isDark ? '#e2e8f0' : '#0f172a' }]}>
-                  🔄 Sync Account Data
-                </Text>
+                <>
+                  <Ionicons name="sync-outline" size={15} color={isDark ? '#E2E8F0' : '#0F172A'} />
+                  <Text
+                    style={[styles.dpSyncBtnText, { color: isDark ? '#E2E8F0' : '#0F172A' }]}
+                    numberOfLines={1}
+                  >
+                    Sync Data
+                  </Text>
+                </>
               )}
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[
-                styles.changeProfileBtn,
+                styles.dpEditBtn,
                 {
-                  backgroundColor: isDark ? 'rgba(2, 132, 199, 0.18)' : '#eff6ff',
-                  borderColor: isDark ? 'rgba(56, 189, 248, 0.35)' : '#bfdbfe',
+                  backgroundColor: isDark ? '#1D4ED8' : '#0F172A',
+                  borderColor: isDark ? '#2563EB' : '#0F172A',
                 },
               ]}
               onPress={() => {
@@ -1760,41 +1974,50 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
                 setTempPhone(phone);
                 setShowEditProfileModal(true);
               }}
-              activeOpacity={0.8}
+              activeOpacity={0.82}
             >
-              <Text style={[styles.changeProfileText, { color: isDark ? '#38bdf8' : '#004b93' }]}>
-                ✏️ Edit Profile
+              <Ionicons name="create-outline" size={15} color="#FFFFFF" />
+              <Text style={styles.dpEditBtnText} numberOfLines={1}>
+                Edit Profile
               </Text>
             </TouchableOpacity>
           </View>
 
-          {/* 4-Tile Executive Partner Workspace Quick Nav */}
-          <View style={styles.quickNavStrip}>
-            {[
-              { icon: '📦', label: 'Orders', target: 'Orders' },
-              { icon: '💳', label: 'Wallet', target: 'Wallet' },
-              { icon: '📊', label: 'Analytics', target: 'Analytics' },
-              { icon: '⚙️', label: 'Settings', target: 'Settings' },
-            ].map((q) => (
-              <TouchableOpacity
-                key={q.target}
-                onPress={() => navigation?.navigate?.(q.target)}
-                activeOpacity={0.78}
-                style={[
-                  styles.quickNavTile,
-                  {
-                    backgroundColor: isDark ? 'rgba(30, 41, 59, 0.65)' : '#f8fafc',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.09)' : '#e2e8f0',
-                  },
-                ]}
-              >
-                <Text style={{ fontSize: 16 }}>{q.icon}</Text>
-                <Text style={[styles.quickNavLabel, { color: isDark ? '#e2e8f0' : '#334155' }]}>
-                  {q.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Text style={[styles.dpLastSyncedCaption, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+            Last Synced: {lastUpdated || 'Recently'}
+          </Text>
+        </View>
+
+        {/* =========================================================================
+            QUICK ACTIONS STRIP (Delivery Partner UI Parity)
+           ========================================================================= */}
+        <View style={styles.dpQuickActionsStrip}>
+          {[
+            { icon: 'cube-outline' as const, label: 'Orders', target: 'Orders', color: '#2563EB', bg: isDark ? 'rgba(37,99,235,0.18)' : '#EFF6FF' },
+            { icon: 'wallet-outline' as const, label: 'Wallet', target: 'Wallet', color: '#059669', bg: isDark ? 'rgba(5,150,105,0.18)' : '#ECFDF5' },
+            { icon: 'stats-chart-outline' as const, label: 'Analytics', target: 'Analytics', color: '#4F46E5', bg: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' },
+            { icon: 'settings-outline' as const, label: 'Settings', target: 'Settings', color: '#FF5C77', bg: isDark ? 'rgba(255,92,119,0.18)' : '#FFF1F2' },
+          ].map((q) => (
+            <TouchableOpacity
+              key={q.target}
+              onPress={() => navigation?.navigate?.(q.target)}
+              activeOpacity={0.78}
+              style={[
+                styles.dpQuickTile,
+                {
+                  backgroundColor: isDark ? 'rgba(15, 23, 42, 0.86)' : '#FFFFFF',
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#F0E6DE',
+                },
+              ]}
+            >
+              <View style={[styles.dpQuickTileIcon, { backgroundColor: q.bg }]}>
+                <Ionicons name={q.icon} size={18} color={q.color} />
+              </View>
+              <Text style={[styles.dpQuickTileLabel, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
+                {q.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         {/* =========================================================================
@@ -1941,20 +2164,39 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
               },
             ]}
           >
-            <View style={styles.premiumCardHeader}>
-              <View style={styles.premiumTitleRow}>
-                <Text style={styles.sparkleIcon}>✨</Text>
-                <View>
-                  <Text style={[styles.premiumCardTitle, isDark && { color: '#fde68a' }]}>
+            <View style={[styles.premiumCardHeader, { alignItems: 'flex-start', gap: 10 }]}>
+              <View style={[styles.premiumTitleRow, { flex: 1, minWidth: 0 }]}>
+                <View
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 11,
+                    backgroundColor: isDark ? 'rgba(245, 158, 11, 0.2)' : '#FEF3C7',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Ionicons name="sparkles-outline" size={18} color={isDark ? '#FCD34D' : '#B45309'} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text
+                    style={[styles.premiumCardTitle, { fontSize: 16.5 }, isDark && { color: '#fde68a' }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
                     Buy B2B VIP Premium
                   </Text>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#94a3b8' : '#92400e' }}>
+                  <Text
+                    style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#94a3b8' : '#92400e', marginTop: 1 }}
+                    numberOfLines={1}
+                  >
                     Currently on Standard Wholesale Tier
                   </Text>
                 </View>
               </View>
-              <View style={styles.pricePill}>
-                <Text style={styles.pricePillText}>₹999 / Year</Text>
+              <View style={[styles.pricePill, { flexShrink: 0, paddingHorizontal: 10, paddingVertical: 5 }]}>
+                <Text style={[styles.pricePillText, { fontSize: 11 }]}>₹999 / Yr</Text>
               </View>
             </View>
 
@@ -2486,6 +2728,15 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
                         <Text style={[styles.addressSubText, { color: isDark ? '#94a3b8' : '#64748b' }]}>
                           {addr.district || addr.city}, {addr.state} - {addr.pincode}
                         </Text>
+                        {Number.isFinite(Number(addr.latitude)) && Number.isFinite(Number(addr.longitude)) && Number(addr.latitude) !== 0 ? (
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: isDark ? '#6ee7b7' : '#047857', marginTop: 3 }}>
+                            📍 Doorstep Pin: {Number(addr.latitude).toFixed(5)}, {Number(addr.longitude).toFixed(5)}
+                          </Text>
+                        ) : (
+                          <Text style={{ fontSize: 10.5, fontWeight: '600', color: isDark ? '#fbbf24' : '#b45309', marginTop: 3 }}>
+                            🗺️ Tap ✏️ to confirm doorstep map pin
+                          </Text>
+                        )}
                       </View>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         {isThisDefault ? (
@@ -2957,130 +3208,382 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
          ========================================================================= */}
       <Modal
         visible={showEditProfileModal || showPhoneModal}
-        animationType="fade"
+        animationType="slide"
         transparent={true}
         onRequestClose={() => {
+          Keyboard.dismiss();
           setShowEditProfileModal(false);
           setShowPhoneModal(false);
         }}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.editPhoneCard, isDark && { backgroundColor: '#1e293b', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }]}>
-            <Text style={[styles.editPhoneTitle, isDark && { color: '#f8fafc' }]}>Edit Profile Details</Text>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.editPhoneCard, isDark && { backgroundColor: '#1e293b', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }]}>
+              <Text style={[styles.editPhoneTitle, isDark && { color: '#f8fafc' }]}>Edit Profile Details</Text>
 
-            <Text style={[styles.modalInputLabel, isDark && { color: '#94a3b8' }]}>Full Name</Text>
-            <TextInput
-              style={[styles.phoneInput, isDark && { backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.14)', color: '#f8fafc' }]}
-              value={tempFullName}
-              onChangeText={setTempFullName}
-              placeholder="e.g. Ashirwad Kumar"
-              placeholderTextColor="#94a3b8"
-            />
+              <Text style={[styles.modalInputLabel, isDark && { color: '#94a3b8' }]}>Full Name</Text>
+              <TextInput
+                style={[styles.phoneInput, isDark && { backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.14)', color: '#f8fafc' }]}
+                value={tempFullName}
+                onChangeText={setTempFullName}
+                placeholder="e.g. Ashirwad Kumar"
+                placeholderTextColor="#94a3b8"
+              />
 
-            <Text style={[styles.modalInputLabel, { marginTop: 8 }, isDark && { color: '#94a3b8' }]}>Phone Number</Text>
-            <TextInput
-              style={[styles.phoneInput, isDark && { backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.14)', color: '#f8fafc' }]}
-              value={tempPhone}
-              onChangeText={setTempPhone}
-              keyboardType="phone-pad"
-              placeholder="+91 62043 21382"
-              placeholderTextColor="#94a3b8"
-            />
+              <Text style={[styles.modalInputLabel, { marginTop: 8 }, isDark && { color: '#94a3b8' }]}>Phone Number</Text>
+              <TextInput
+                style={[styles.phoneInput, isDark && { backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.14)', color: '#f8fafc' }]}
+                value={tempPhone}
+                onChangeText={setTempPhone}
+                keyboardType="phone-pad"
+                placeholder="+91 62043 21382"
+                placeholderTextColor="#94a3b8"
+              />
 
-            <View style={styles.modalButtonsRow}>
-              <TouchableOpacity
-                style={styles.cancelModalBtn}
-                onPress={() => {
-                  setShowEditProfileModal(false);
-                  setShowPhoneModal(false);
-                }}
-              >
-                <Text style={[styles.cancelModalText, isDark && { color: '#94a3b8' }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.saveModalBtn}
-                onPress={handleSaveProfileDetails}
-                disabled={savingProfile}
-              >
-                <Text style={styles.saveModalText}>
-                  {savingProfile ? 'Saving...' : 'Save to Database'}
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.modalButtonsRow}>
+                <TouchableOpacity
+                  style={styles.cancelModalBtn}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setShowEditProfileModal(false);
+                    setShowPhoneModal(false);
+                  }}
+                >
+                  <Text style={[styles.cancelModalText, isDark && { color: '#94a3b8' }]}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.saveModalBtn}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    handleSaveProfileDetails();
+                  }}
+                  disabled={savingProfile}
+                >
+                  <Text style={styles.saveModalText}>
+                    {savingProfile ? 'Saving...' : 'Save to Database'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* =========================================================================
-          ADD / EDIT ADDRESS MODAL
+          ADD / EDIT ADDRESS & DOORSTEP PIN MODAL (Advanced Glass Sheet + KeyboardSafe)
          ========================================================================= */}
       <Modal
         visible={showAddAddressModal}
-        animationType="fade"
+        animationType="slide"
         transparent={true}
+        statusBarTranslucent={true}
         onRequestClose={() => {
+          Keyboard.dismiss();
           setShowAddAddressModal(false);
           setEditingAddressId(null);
         }}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.editPhoneCard, isDark && { backgroundColor: '#1e293b', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }]}>
-            <Text style={[styles.editPhoneTitle, isDark && { color: '#f8fafc' }]}>
-              {editingAddressId ? 'Edit Delivery Address' : 'Add Delivery Address'}
-            </Text>
-            <TextInput
-              style={[styles.phoneInput, isDark && { backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.14)', color: '#f8fafc' }]}
-              value={newStreet}
-              onChangeText={setNewStreet}
-              placeholder="Street address / Shop location"
-              placeholderTextColor="#94a3b8"
-            />
-            <TextInput
-              style={[styles.phoneInput, isDark && { backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.14)', color: '#f8fafc' }]}
-              value={newCity}
-              onChangeText={setNewCity}
-              placeholder="City (e.g. Patna)"
-              placeholderTextColor="#94a3b8"
-            />
-            <TextInput
-              style={[styles.phoneInput, isDark && { backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.14)', color: '#f8fafc' }]}
-              value={newState}
-              onChangeText={setNewState}
-              placeholder="State (e.g. Bihar)"
-              placeholderTextColor="#94a3b8"
-            />
-            <TextInput
-              style={[styles.phoneInput, isDark && { backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.14)', color: '#f8fafc' }]}
-              value={newPincode}
-              onChangeText={setNewPincode}
-              keyboardType="number-pad"
-              maxLength={6}
-              placeholder="Pincode (e.g. 800001)"
-              placeholderTextColor="#94a3b8"
-            />
-            <View style={styles.modalButtonsRow}>
-              <TouchableOpacity
-                style={styles.cancelModalBtn}
-                onPress={() => {
-                  setShowAddAddressModal(false);
-                  setEditingAddressId(null);
-                }}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
+        >
+          <View style={styles.modalBackdrop}>
+            <View
+              style={[
+                styles.addrSheetCard,
+                {
+                  backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                  borderColor: isDark ? 'rgba(255,255,255,0.16)' : '#e2e8f0',
+                },
+              ]}
+            >
+              <View style={[styles.sheetGrabHandle, { backgroundColor: isDark ? '#334155' : '#cbd5e1' }]} />
+
+              {/* Sheet Header */}
+              <View style={[styles.addrSheetHeader, { borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#f1f5f9' }]}>
+                <View
+                  style={[
+                    styles.addrSheetIconBadge,
+                    {
+                      backgroundColor: isDark ? 'rgba(234, 88, 12, 0.18)' : '#fff7ed',
+                      borderColor: isDark ? 'rgba(251, 146, 60, 0.35)' : '#fed7aa',
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 18 }}>📍</Text>
+                </View>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={[styles.addrSheetTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>
+                    {editingAddressId ? 'Edit Delivery Address & Pin' : 'Add Delivery Address & Pin'}
+                  </Text>
+                  <Text style={[styles.addrSheetSub, { color: isDark ? '#94a3b8' : '#64748b' }]}>
+                    Exact GPS & map pin linked for doorstep dispatch
+                  </Text>
+                </View>
+                {isAddrKeyboardVisible && (
+                  <TouchableOpacity
+                    onPress={() => Keyboard.dismiss()}
+                    style={[
+                      styles.addrKbDoneBtn,
+                      {
+                        backgroundColor: isDark ? '#1e293b' : '#eff6ff',
+                        borderColor: isDark ? '#334155' : '#bfdbfe',
+                      },
+                    ]}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text style={[styles.addrKbDoneText, { color: isDark ? '#60a5fa' : '#004b93' }]}>Done</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setShowAddAddressModal(false);
+                    setEditingAddressId(null);
+                  }}
+                  style={[
+                    styles.addrSheetCloseCircle,
+                    { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' },
+                  ]}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '900', color: isDark ? '#e2e8f0' : '#475569' }}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Scrollable Form Fields */}
+              <ScrollView
+                ref={addrModalScrollRef}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                contentContainerStyle={styles.addrSheetScrollContent}
               >
-                <Text style={[styles.cancelModalText, isDark && { color: '#94a3b8' }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.saveModalBtn}
-                onPress={handleSaveAddress}
-                disabled={savingAddress}
+                <AddressPinStatusCard
+                  latitude={newLatitude}
+                  longitude={newLongitude}
+                  locationSource={newLocationSource}
+                  gpsStatus={pinGpsStatus}
+                  gpsError={pinGpsError}
+                  onOpenMapPicker={() => {
+                    Keyboard.dismiss();
+                    setPinPickerVisible(true);
+                  }}
+                  onRequestLiveGps={() => {
+                    Keyboard.dismiss();
+                    detectLiveAddressPin(true, true);
+                  }}
+                />
+
+                {/* Field 1: Street / Shop Address */}
+                <View style={styles.addrFieldGroup}>
+                  <Text style={[styles.addrFieldLabel, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                    SHOP / STREET ADDRESS <Text style={{ color: '#ea580c' }}>*</Text>
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.addrTextInput,
+                      styles.addrTextInputMulti,
+                      {
+                        backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                        borderColor: isDark ? '#334155' : '#cbd5e1',
+                        color: isDark ? '#f8fafc' : '#0f172a',
+                      },
+                    ]}
+                    value={newStreet}
+                    onChangeText={setNewStreet}
+                    placeholder="e.g. Shop 14, Main Market, Ashok Rajpath"
+                    placeholderTextColor="#94a3b8"
+                    returnKeyType="next"
+                    blurOnSubmit={false}
+                    onFocus={() => {
+                      setTimeout(() => addrModalScrollRef.current?.scrollTo({ y: 90, animated: true }), 120);
+                    }}
+                    onSubmitEditing={() => addrCityInputRef.current?.focus()}
+                  />
+                </View>
+
+                {/* Field 2 & 3: City + State Side-by-Side */}
+                <View style={styles.addrTwoColRow}>
+                  <View style={[styles.addrFieldGroup, { flex: 1 }]}>
+                    <Text style={[styles.addrFieldLabel, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                      CITY / DISTRICT <Text style={{ color: '#ea580c' }}>*</Text>
+                    </Text>
+                    <TextInput
+                      ref={addrCityInputRef}
+                      style={[
+                        styles.addrTextInput,
+                        {
+                          backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                          borderColor: isDark ? '#334155' : '#cbd5e1',
+                          color: isDark ? '#f8fafc' : '#0f172a',
+                        },
+                      ]}
+                      value={newCity}
+                      onChangeText={setNewCity}
+                      placeholder="Patna"
+                      placeholderTextColor="#94a3b8"
+                      returnKeyType="next"
+                      blurOnSubmit={false}
+                      onFocus={() => {
+                        setTimeout(() => addrModalScrollRef.current?.scrollTo({ y: 175, animated: true }), 120);
+                      }}
+                      onSubmitEditing={() => addrStateInputRef.current?.focus()}
+                    />
+                  </View>
+
+                  <View style={[styles.addrFieldGroup, { flex: 1 }]}>
+                    <Text style={[styles.addrFieldLabel, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                      STATE <Text style={{ color: '#ea580c' }}>*</Text>
+                    </Text>
+                    <TextInput
+                      ref={addrStateInputRef}
+                      style={[
+                        styles.addrTextInput,
+                        {
+                          backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                          borderColor: isDark ? '#334155' : '#cbd5e1',
+                          color: isDark ? '#f8fafc' : '#0f172a',
+                        },
+                      ]}
+                      value={newState}
+                      onChangeText={setNewState}
+                      placeholder="Bihar"
+                      placeholderTextColor="#94a3b8"
+                      returnKeyType="next"
+                      blurOnSubmit={false}
+                      onFocus={() => {
+                        setTimeout(() => addrModalScrollRef.current?.scrollTo({ y: 175, animated: true }), 120);
+                      }}
+                      onSubmitEditing={() => addrPinInputRef.current?.focus()}
+                    />
+                  </View>
+                </View>
+
+                {/* Field 4: Pincode */}
+                <View style={styles.addrFieldGroup}>
+                  <Text style={[styles.addrFieldLabel, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                    6-DIGIT PINCODE <Text style={{ color: '#ea580c' }}>*</Text>
+                  </Text>
+                  <TextInput
+                    ref={addrPinInputRef}
+                    style={[
+                      styles.addrTextInput,
+                      {
+                        backgroundColor: isDark ? '#1e293b' : '#f8fafc',
+                        borderColor: isDark ? '#334155' : '#cbd5e1',
+                        color: isDark ? '#f8fafc' : '#0f172a',
+                      },
+                    ]}
+                    value={newPincode}
+                    onChangeText={(txt) => setNewPincode(txt.replace(/\D/g, '').slice(0, 6))}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    returnKeyType="done"
+                    onFocus={() => {
+                      setTimeout(() => addrModalScrollRef.current?.scrollToEnd({ animated: true }), 120);
+                    }}
+                    onSubmitEditing={() => Keyboard.dismiss()}
+                    placeholder="800001"
+                    placeholderTextColor="#94a3b8"
+                  />
+                </View>
+              </ScrollView>
+
+              {/* Sticky Footer Actions */}
+              <View
+                style={[
+                  styles.addrSheetFooter,
+                  {
+                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                    borderTopColor: isDark ? 'rgba(255,255,255,0.08)' : '#f1f5f9',
+                    paddingBottom: isAddrKeyboardVisible ? 12 : Platform.OS === 'ios' ? 24 : 14,
+                  },
+                ]}
               >
-                <Text style={styles.saveModalText}>
-                  {savingAddress ? 'Saving...' : editingAddressId ? 'Update Address' : 'Save Address'}
-                </Text>
-              </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.addrCancelBtn,
+                    {
+                      backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+                      borderColor: isDark ? '#334155' : '#cbd5e1',
+                    },
+                  ]}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setShowAddAddressModal(false);
+                    setEditingAddressId(null);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.addrCancelBtnText, { color: isDark ? '#cbd5e1' : '#334155' }]}>
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.addrSaveBtn, savingAddress && { opacity: 0.7 }]}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    handleSaveAddress();
+                  }}
+                  disabled={savingAddress}
+                  activeOpacity={0.85}
+                >
+                  {savingAddress ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Text style={styles.addrSaveBtnText}>
+                      {editingAddressId ? '✓ Update Address & Pin' : '✓ Save Address & Pin'}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
+
+      <AddressPinPickerModal
+        visible={pinPickerVisible}
+        initialLatitude={newLatitude}
+        initialLongitude={newLongitude}
+        initialSource={newLocationSource}
+        addressHint={{ street: newStreet, district: newCity, state: newState, pincode: newPincode }}
+        onConfirm={(res: ConfirmedPinResult) => {
+          const pinMoved =
+            newLatitude === null ||
+            newLongitude === null ||
+            Math.abs(newLatitude - res.latitude) > 0.0005 ||
+            Math.abs(newLongitude - res.longitude) > 0.0005;
+          const shouldRefreshLocationFields = !editingAddressId || pinMoved;
+
+          setNewLatitude(res.latitude);
+          setNewLongitude(res.longitude);
+          setNewLocationSource(res.location_source);
+          setPinGpsStatus('granted');
+          setPinGpsError(null);
+
+          const cleanPin = extractCleanPincode(res.suggestedPincode);
+          if (res.suggestedDistrict && res.suggestedDistrict !== 'Unavailable') {
+            setNewCity((prev) => (shouldRefreshLocationFields || !prev.trim() ? res.suggestedDistrict! : prev));
+          }
+          if (res.suggestedState && res.suggestedState !== 'Unavailable') {
+            setNewState((prev) => (shouldRefreshLocationFields || !prev.trim() ? res.suggestedState! : prev));
+          }
+          if (cleanPin) {
+            setNewPincode((prev) => (shouldRefreshLocationFields || !prev.trim() ? cleanPin : prev));
+          }
+          if (res.suggestedStreet) {
+            setNewStreet((prev) => (!prev.trim() ? res.suggestedStreet! : prev));
+          }
+          setPinPickerVisible(false);
+        }}
+        onClose={() => setPinPickerVisible(false)}
+      />
 
       {/* ─── 5. Document Upload Bottom Sheet Modal (New Glass UI) ─── */}
       <Modal
@@ -5838,6 +6341,123 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
   },
+  addrSheetCard: {
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderTopWidth: 1.2,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    maxHeight: '88%',
+    paddingTop: 10,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    elevation: 16,
+  },
+  addrSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  addrSheetIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  addrSheetTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  addrSheetSub: {
+    fontSize: 11.5,
+    marginTop: 2,
+  },
+  addrKbDoneBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    marginRight: 8,
+  },
+  addrKbDoneText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  addrSheetCloseCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addrSheetScrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 14,
+    gap: 11,
+  },
+  addrFieldGroup: {
+    gap: 5,
+  },
+  addrFieldLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  addrTextInput: {
+    borderWidth: 1.2,
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  addrTextInputMulti: {
+    minHeight: 48,
+  },
+  addrTwoColRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  addrSheetFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    borderTopWidth: 1,
+  },
+  addrCancelBtn: {
+    flex: 0.9,
+    height: 46,
+    borderRadius: 13,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addrCancelBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  addrSaveBtn: {
+    flex: 1.6,
+    height: 46,
+    borderRadius: 13,
+    backgroundColor: '#004b93',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addrSaveBtnText: {
+    color: '#ffffff',
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
   avatarPreviewBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.88)',
@@ -6092,5 +6712,284 @@ const styles = StyleSheet.create({
   historyInvoiceBtnText: {
     fontSize: 12,
     fontWeight: '800',
+  },
+
+  // ==================== DELIVERY PARTNER UI PARITY STYLES ====================
+  dpHeroPanel: {
+    borderRadius: 24,
+    borderWidth: 1.2,
+    paddingHorizontal: 18,
+    paddingTop: 22,
+    paddingBottom: 18,
+    alignItems: 'center',
+    position: 'relative',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    elevation: 3,
+  },
+  dpHeroSettingsBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+    zIndex: 5,
+  },
+  dpAvatarWrapper: {
+    position: 'relative',
+    marginBottom: 12,
+  },
+  dpAvatarRing: {
+    width: 108,
+    height: 108,
+    borderRadius: 54,
+    borderWidth: 3.5,
+    padding: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dpAvatarInner: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 50,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dpAvatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  dpAvatarText: {
+    fontSize: 38,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  dpAvatarCornerBadge: {
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  dpHeroName: {
+    fontSize: 21,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+    textAlign: 'center',
+    maxWidth: '90%',
+  },
+  dpHeroId: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 3,
+    letterSpacing: 0.3,
+  },
+  dpStatusPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 10,
+  },
+  dpVerificationText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  dpStatusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingVertical: 3.5,
+    paddingHorizontal: 10,
+  },
+  dpStatusBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  dpReviewBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    width: '100%',
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    marginTop: 14,
+  },
+  dpReviewIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  dpReviewTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  dpReviewDesc: {
+    fontSize: 12,
+    fontWeight: '500',
+    lineHeight: 17,
+  },
+  dpUpdatePhotoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    width: '100%',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 10,
+    marginTop: 12,
+  },
+  dpUpdatePhotoBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  dpAccountMetaBox: {
+    width: '100%',
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    gap: 6,
+  },
+  dpMetaItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  dpMetaLine: {
+    fontSize: 12.5,
+    flex: 1,
+  },
+  dpMetaKey: {
+    fontWeight: '600',
+  },
+  dpMetaVal: {
+    fontWeight: '700',
+  },
+  dpHeroStatsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: 11,
+    marginTop: 14,
+  },
+  dpHeroStatItem: {
+    flex: 1,
+    alignItems: 'center',
+    paddingHorizontal: 4,
+  },
+  dpHeroStatVal: {
+    fontSize: 14.5,
+    fontWeight: '900',
+  },
+  dpHeroStatLbl: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  dpHeroStatDivider: {
+    width: 1,
+    height: 26,
+  },
+  dpCardActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    width: '100%',
+    marginTop: 12,
+  },
+  dpSyncBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  dpSyncBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  dpEditBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  dpEditBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  dpLastSyncedCaption: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 9,
+  },
+  dpQuickActionsStrip: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  dpQuickTile: {
+    flex: 1,
+    borderRadius: 16,
+    paddingVertical: 12,
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  dpQuickTileIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dpQuickTileLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });

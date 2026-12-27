@@ -11,6 +11,7 @@ export interface LiveLocationResult {
   state: string;
   country: string;
   locality?: string;
+  street?: string;
   postcode?: string;
   latitude: number;
   longitude: number;
@@ -21,6 +22,14 @@ export interface LiveLocationResult {
   source: 'gps' | 'network_ip' | 'depot_default';
   timestamp: number;
   detected_at: string;
+}
+
+export function extractCleanPincode(raw?: unknown): string {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const collapsed = str.replace(/(\d)\s+(?=\d)/g, '$1');
+  const match = collapsed.match(/\b([1-9]\d{5})\b/);
+  return match ? match[1] : '';
 }
 
 export interface StrictLocationResponse {
@@ -49,7 +58,15 @@ export const ASHIRWAD_CENTRAL_DEPOT: LiveLocationResult = {
 let cachedLocation: LiveLocationResult | null = null;
 const geocodeCache = new Map<
   string,
-  { city: string; state: string; country: string; locality?: string; postcode?: string; label: string }
+  {
+    city: string;
+    state: string;
+    country: string;
+    locality?: string;
+    street?: string;
+    postcode?: string;
+    label: string;
+  }
 >();
 
 export function clearCachedDeviceLocation(): void {
@@ -191,7 +208,8 @@ function buildExactLabel(parts: {
 }
 
 /**
- * Reverse geocode latitude & longitude using native OS geocoder + BigDataCloud + Nominatim.
+ * Reverse geocode latitude & longitude using BigDataCloud + native OS geocoder (Apple/Android) + Nominatim.
+ * Always resolves a 6-digit Indian PIN code when available (many BigDataCloud India responses omit postcode).
  */
 export async function reverseGeocodeCoordinates(
   latitude: number,
@@ -201,104 +219,117 @@ export async function reverseGeocodeCoordinates(
   state: string;
   country: string;
   locality?: string;
+  street?: string;
   postcode?: string;
   label: string;
 } | null> {
-  const cacheKey = `${Number(latitude).toFixed(3)},${Number(longitude).toFixed(3)}`;
-  if (geocodeCache.has(cacheKey)) {
-    return geocodeCache.get(cacheKey)!;
+  const cacheKey = `${Number(latitude).toFixed(4)},${Number(longitude).toFixed(4)}`;
+  const cached = geocodeCache.get(cacheKey);
+  if (cached && extractCleanPincode(cached.postcode)) {
+    return cached;
   }
+
+  let city = '';
+  let state = '';
+  let country = 'India';
+  let locality = '';
+  let street = '';
+  let postcode = '';
+
+  const applyField = (target: string, candidate?: string | null) => {
+    const clean = (candidate || '').trim();
+    return target || clean;
+  };
 
   // 1. Primary web reverse geocoder (BigDataCloud - matches website sessionTelemetry.js)
   try {
     const data = await safeFetchJson<any>(
       `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`,
-      2800
+      2600
     );
 
     if (data && (data.city || data.locality || data.principalSubdivision)) {
-      const locality = (data.locality || '').trim();
-      const city = (data.city || data.locality || data.principalSubdivision || '').trim();
-      const state = (data.principalSubdivision || '').trim();
-      const country = (data.countryName || 'India').trim();
-      const label = buildExactLabel({ locality, city, state, country, latitude, longitude });
-
-      const result = {
-        city: city || 'Unavailable',
-        state: state || 'Unavailable',
-        country: country || 'India',
-        locality,
-        postcode: data.postcode || '',
-        label,
-      };
-      geocodeCache.set(cacheKey, result);
-      return result;
+      locality = applyField(locality, data.locality);
+      city = applyField(city, data.city || data.locality || data.principalSubdivision);
+      state = applyField(state, data.principalSubdivision);
+      country = applyField(country, data.countryName || 'India');
+      postcode = postcode || extractCleanPincode(data.postcode);
     }
   } catch (_) {}
 
   // 2. Native OS reverse geocoder (Apple CoreLocation / Android Geocoder)
-  if (isExpoLocationAvailable()) {
+  // Always run when postcode or street is still missing, because CoreLocation/Google Geocoder accurately supplies postalCode & street.
+  if ((!postcode || !city || !state || !street) && isExpoLocationAvailable()) {
     try {
       const Location = require('expo-location');
       const nativePlaces = await raceWithTimeout<any[]>(
         Location.reverseGeocodeAsync({ latitude, longitude }),
-        2500
+        2600
       );
       const place = Array.isArray(nativePlaces) && nativePlaces[0] ? nativePlaces[0] : null;
       if (place) {
-        const locality = (place.subregion || place.district || place.name || '').trim();
-        const city = (place.city || place.subregion || place.district || '').trim();
-        const state = (place.region || '').trim();
-        const country = (place.country || 'India').trim();
-        const label = buildExactLabel({ locality, city, state, country, latitude, longitude });
-        const result = {
-          city: city || 'Unavailable',
-          state: state || 'Unavailable',
-          country: country || 'India',
-          locality,
-          postcode: place.postalCode || '',
-          label,
-        };
-        geocodeCache.set(cacheKey, result);
-        return result;
+        locality = applyField(locality, place.district || place.subregion || place.name);
+        city = applyField(city, place.city || place.subregion || place.district);
+        state = applyField(state, place.region);
+        country = applyField(country, place.country || 'India');
+        postcode = postcode || extractCleanPincode(place.postalCode) || extractCleanPincode(place.name);
+        const streetParts = [place.streetNumber, place.street, place.district]
+          .map((p) => String(p || '').trim())
+          .filter(Boolean);
+        if (!street && streetParts.length > 0) {
+          street = Array.from(new Set(streetParts)).join(', ');
+        }
       }
     } catch (_) {}
   }
 
-  // 3. Secondary fallback (Nominatim)
-  try {
-    const data2 = await safeFetchJson<any>(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`,
-      2800
-    );
-    if (data2) {
-      const addr = data2.address || {};
-      const locality = (addr.suburb || addr.neighbourhood || addr.road || '').trim();
-      const city = (addr.city || addr.town || addr.village || addr.county || '').trim();
-      const state = (addr.state || '').trim();
-      const country = (addr.country || 'India').trim();
-      const label = buildExactLabel({ locality, city, state, country, latitude, longitude });
-      const result = {
-        city: city || 'Unavailable',
-        state: state || 'Unavailable',
-        country: country || 'India',
-        locality,
-        postcode: addr.postcode || '',
-        label,
-      };
-      geocodeCache.set(cacheKey, result);
-      return result;
-    }
-  } catch (_) {}
+  // 3. Secondary fallback (Nominatim with addressdetails=1&zoom=18 for granular street + postcode)
+  if (!postcode || !city || !state || !street) {
+    try {
+      const data2 = await safeFetchJson<any>(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`,
+        2800
+      );
+      if (data2) {
+        const addr = data2.address || {};
+        locality = applyField(locality, addr.suburb || addr.neighbourhood || addr.road || addr.residential);
+        city = applyField(
+          city,
+          addr.city || addr.town || addr.village || addr.state_district || addr.county
+        );
+        state = applyField(state, addr.state);
+        country = applyField(country, addr.country || 'India');
+        postcode =
+          postcode ||
+          extractCleanPincode(addr.postcode) ||
+          extractCleanPincode(data2.display_name);
+        if (!street) {
+          const nomStreet = [addr.house_number, addr.road, addr.neighbourhood || addr.suburb]
+            .map((p) => String(p || '').trim())
+            .filter(Boolean);
+          if (nomStreet.length > 0) {
+            street = Array.from(new Set(nomStreet)).join(', ');
+          }
+        }
+      }
+    } catch (_) {}
+  }
 
-  const fallback = {
-    city: 'Unavailable',
-    state: 'Unavailable',
-    country: 'India',
-    label: `${Number(latitude).toFixed(4)}°, ${Number(longitude).toFixed(4)}°`,
+  const label = buildExactLabel({ locality, city, state, country, latitude, longitude });
+  const finalResult = {
+    city: city || 'Unavailable',
+    state: state || 'Unavailable',
+    country: country || 'India',
+    locality: locality || undefined,
+    street: street || locality || undefined,
+    postcode: postcode || '',
+    label,
   };
-  geocodeCache.set(cacheKey, fallback);
-  return fallback;
+
+  if (city || state || postcode) {
+    geocodeCache.set(cacheKey, finalResult);
+  }
+  return finalResult;
 }
 
 /**
@@ -350,6 +381,7 @@ async function readFreshHardwareGpsPosition(): Promise<LiveLocationResult | null
     state: geo?.state || 'Unavailable',
     country: geo?.country || 'India',
     locality: geo?.locality,
+    street: geo?.street,
     postcode: geo?.postcode,
     latitude: lat,
     longitude: lon,
@@ -498,6 +530,7 @@ export function watchDeviceGpsLocation(
             state: geo?.state || 'Unavailable',
             country: geo?.country || 'India',
             locality: geo?.locality,
+            street: geo?.street,
             postcode: geo?.postcode,
             latitude: lat,
             longitude: lon,

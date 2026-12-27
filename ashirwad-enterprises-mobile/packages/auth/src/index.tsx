@@ -11,6 +11,7 @@ import {
   safeStore,
   SECURE_KEY_SESSION_TOKEN,
   SECURE_KEY_REFRESH_TOKEN,
+  SECURE_KEY_USER_PROFILE,
   SECURE_KEY_REVOKED_NOTICE,
 } from './session';
 import { AppLockService, AppLockConfig, AppLockTimeoutSeconds, PinVerificationResult } from './appLock';
@@ -271,6 +272,27 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
             error: null,
           });
           console.log(`[AuthProvider] Restored persistent session: ${restored.sessionId} (${restored.user.email}) | AppLocked=${shouldLock}`);
+
+          // Silently sync live verification / tier status from backend on app startup
+          if (restored.role === 'user' && (restored.user?.id || restored.user?.email)) {
+            userApi.getProfile(restored.user.id, restored.user.email, true).then(async (freshDbUser) => {
+              if (!isMounted || !freshDbUser) return;
+              const resolvedVerified = Boolean(freshDbUser.is_verified);
+              const resolvedCanOrder = typeof (freshDbUser as any).can_order === 'boolean'
+                ? (freshDbUser as any).can_order
+                : resolvedVerified;
+              const mergedUser: UserProfile = {
+                ...restored.user,
+                ...freshDbUser,
+                full_name: cleanCustomerName(freshDbUser.full_name || restored.user.full_name || ''),
+                is_verified: resolvedVerified,
+                can_order: resolvedCanOrder,
+                is_premium: isCustomerPremium(freshDbUser),
+              };
+              await safeStore.setItemAsync(SECURE_KEY_USER_PROFILE, JSON.stringify(mergedUser)).catch(() => {});
+              setState((prev) => (prev.isAuthenticated ? { ...prev, user: mergedUser } : prev));
+            }).catch(() => {});
+          }
         } else {
           activeSessionIdRef.current = null;
           appLockConfigRef.current = null;
@@ -563,15 +585,20 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
       const isPremium = isCustomerPremium({ ...dbUser, full_name: rawName, email: trimmedEmail });
       const cleanName = cleanCustomerName(rawName);
 
+      const resolvedVerified = Boolean(dbUser.is_verified);
+      const resolvedCanOrder = typeof (dbUser as any).can_order === 'boolean'
+        ? (dbUser as any).can_order
+        : resolvedVerified;
+
       const profile: UserProfile = {
         id: userId,
         email: trimmedEmail,
         full_name: cleanName,
         phone: dbUser.phone || authData.user.user_metadata?.phone || '',
         role: 'user',
-        is_verified: dbUser.is_verified ?? true,
+        is_verified: resolvedVerified,
         is_premium: isPremium,
-        can_order: dbUser.can_order ?? true,
+        can_order: resolvedCanOrder,
         profile_photo_url: dbUser.profile_photo_url || null,
         shop_name: dbUser.shop_name || 'Ashirwad Partner Store',
         shop_address: dbUser.shop_address || 'Patna, Bihar',
@@ -810,20 +837,28 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode; initialRole?: 
     try {
       const currentUser = state.user;
       if (!currentUser?.id && !currentUser?.email) return;
-      const dbUser = await userApi.getProfile(currentUser.id, currentUser.email);
+      const dbUser = await userApi.getProfile(currentUser.id, currentUser.email, true);
       if (dbUser) {
+        const resolvedVerified = Boolean(dbUser.is_verified);
+        const resolvedCanOrder = typeof (dbUser as any).can_order === 'boolean'
+          ? (dbUser as any).can_order
+          : resolvedVerified;
+        const merged: UserProfile = {
+          ...currentUser,
+          ...dbUser,
+          full_name: cleanCustomerName(dbUser.full_name || currentUser.full_name || ''),
+          is_verified: resolvedVerified,
+          can_order: resolvedCanOrder,
+          is_premium: isCustomerPremium(dbUser),
+        };
+        await safeStore.setItemAsync(SECURE_KEY_USER_PROFILE, JSON.stringify(merged)).catch(() => {});
         setState((prev) => ({
           ...prev,
-          user: {
-            ...prev.user!,
-            ...dbUser,
-            full_name: cleanCustomerName(dbUser.full_name || prev.user?.full_name || ''),
-            is_premium: isCustomerPremium(dbUser),
-          },
+          user: merged,
         }));
       }
     } catch (_) {}
-  }, [state.user?.id, state.user?.email]);
+  }, [state.user]);
 
   return (
     <AuthContext.Provider

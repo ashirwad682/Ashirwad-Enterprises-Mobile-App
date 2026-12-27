@@ -230,14 +230,34 @@ export const HomeScreenNewUI: React.FC<HomeScreenNewUIProps> = ({
                       styles.tierBadgePill,
                       isPremium
                         ? styles.tierBadgeVip
-                        : {
-                            backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#ecfdf5',
-                            borderColor: isDark ? 'rgba(52, 211, 153, 0.35)' : '#a7f3d0',
-                          },
+                        : !canOrder
+                          ? {
+                              backgroundColor: isDark ? 'rgba(245, 158, 11, 0.16)' : '#fef3c7',
+                              borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#fcd34d',
+                            }
+                          : {
+                              backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#ecfdf5',
+                              borderColor: isDark ? 'rgba(52, 211, 153, 0.35)' : '#a7f3d0',
+                            },
                     ]}
                   >
-                    <Text style={[styles.tierBadgeText, { color: isPremium ? '#92400e' : (isDark ? '#6ee7b7' : '#047857') }]}>
-                      {isPremium ? '👑 VIP GOLD' : canOrder ? '● VERIFIED' : '● PARTNER'}
+                    <Text
+                      style={[
+                        styles.tierBadgeText,
+                        {
+                          color: isPremium
+                            ? '#92400e'
+                            : !canOrder
+                              ? isDark
+                                ? '#fbbf24'
+                                : '#b45309'
+                              : isDark
+                                ? '#6ee7b7'
+                                : '#047857',
+                        },
+                      ]}
+                    >
+                      {isPremium ? '👑 VIP GOLD' : canOrder ? '● VERIFIED' : '⏳ AWAITING APPROVAL'}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -351,6 +371,68 @@ export const HomeScreenNewUI: React.FC<HomeScreenNewUIProps> = ({
           </View>
         </View>
       </View>
+
+      {/* ── Awaiting Verification / Admin Approval Gate Banner ── */}
+      {!canOrder && (
+        <View
+          style={[
+            styles.awaitingCard,
+            {
+              backgroundColor: isDark ? 'rgba(120, 53, 15, 0.28)' : '#fffbeb',
+              borderColor: isDark ? 'rgba(251, 191, 36, 0.38)' : '#fcd34d',
+            },
+          ]}
+        >
+          <View style={styles.awaitingTopRow}>
+            <View
+              style={[
+                styles.awaitingIconWrap,
+                { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.22)' : '#fef3c7' },
+              ]}
+            >
+              <Text style={{ fontSize: 18 }}>⏳</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.awaitingTitle, { color: isDark ? '#fbbf24' : '#b45309' }]}>
+                Awaiting Verification • Pending Approval
+              </Text>
+              <Text style={[styles.awaitingDesc, { color: isDark ? '#e2e8f0' : '#78350f' }]}>
+                Ordering temporarily unavailable until Admin approves your partner profile. You will receive an approval email once activated.
+              </Text>
+            </View>
+          </View>
+          <View style={styles.awaitingActionsRow}>
+            <TouchableOpacity
+              onPress={onRefresh}
+              disabled={refreshing}
+              activeOpacity={0.8}
+              style={[
+                styles.awaitingBtnPrimary,
+                { backgroundColor: isDark ? '#d97706' : '#ea580c' },
+              ]}
+            >
+              <Text style={styles.awaitingBtnPrimaryText}>
+                {refreshing ? 'Checking…' : '↻ Check Status'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Profile')}
+              activeOpacity={0.8}
+              style={[
+                styles.awaitingBtnSecondary,
+                {
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#ffffff',
+                  borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#fcd34d',
+                },
+              ]}
+            >
+              <Text style={[styles.awaitingBtnSecondaryText, { color: isDark ? '#fde68a' : '#92400e' }]}>
+                Profile & KYC ›
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       {/* ── 2. TOP BRANDS QUICK RAIL ── */}
       <View style={styles.sectionBlock}>
@@ -991,6 +1073,66 @@ const styles = StyleSheet.create({
     fontSize: 15.5,
     fontWeight: '900',
     letterSpacing: -0.2,
+  },
+  awaitingCard: {
+    marginHorizontal: 14,
+    marginBottom: 16,
+    borderRadius: 18,
+    borderWidth: 1.2,
+    borderLeftWidth: 4,
+    borderLeftColor: '#f59e0b',
+    padding: 14,
+    gap: 12,
+  },
+  awaitingTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  awaitingIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  awaitingTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    marginBottom: 3,
+  },
+  awaitingDesc: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '500',
+  },
+  awaitingActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  awaitingBtnPrimary: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  awaitingBtnPrimaryText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  awaitingBtnSecondary: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  awaitingBtnSecondaryText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   sectionLink: {
     fontSize: 12,

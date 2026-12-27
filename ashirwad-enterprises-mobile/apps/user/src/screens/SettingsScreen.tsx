@@ -17,6 +17,7 @@ import {
   useWindowDimensions,
   BackHandler,
   AppState,
+  Keyboard,
 } from 'react-native';
 import { useTheme, BrandColors } from '@ashirwad/theme';
 import {
@@ -29,7 +30,10 @@ import {
   safeStore,
 } from '@ashirwad/auth';
 import { pushNotificationService } from '../services/PushNotificationService';
-import { requestStrictDeviceGpsLocation } from '../services/liveLocationService';
+import {
+  requestStrictDeviceGpsLocation,
+  extractCleanPincode,
+} from '../services/liveLocationService';
 import { cleanCustomerName, isCustomerPremium } from '@ashirwad/utils';
 import * as Application from 'expo-application';
 import {
@@ -47,6 +51,11 @@ import { BlurredAmbientBackground } from '../components/BlurredAmbientBackground
 import { AshirwadGlobalHeader } from '../components/AshirwadGlobalHeader';
 import { AshirwadActiveSessionsSection } from '../components/AshirwadActiveSessionsSection';
 import { AshirwadSessionMapModal } from '../components/AshirwadSessionMapModal';
+import {
+  AddressPinPickerModal,
+  AddressPinStatusCard,
+  ConfirmedPinResult,
+} from '../components/AddressPinPickerModal';
 import { compareSemver } from '../services/GitReleaseUpdateService';
 import { useResponsiveLayout } from '../utils/responsive';
 
@@ -708,6 +717,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [state, setState] = useState('');
   const [pincode, setPincode] = useState('');
   const [isDefaultAddress, setIsDefaultAddress] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
+  const [addressLat, setAddressLat] = useState<number | null>(null);
+  const [addressLng, setAddressLng] = useState<number | null>(null);
+  const [addressLocationSource, setAddressLocationSource] = useState<'gps_pin' | 'manual_pin' | null>(null);
+  const [pinPickerVisible, setPinPickerVisible] = useState(false);
+  const [pinGpsStatus, setPinGpsStatus] = useState<'idle' | 'locating' | 'granted' | 'denied' | 'unavailable'>('idle');
+  const [pinGpsError, setPinGpsError] = useState<string | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
 
@@ -716,23 +732,95 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     if (!resolvedId) return;
     setLoadingAddresses(true);
     try {
-      const { data, error } = await supabase
-        .from('addresses')
-        .select('*')
-        .eq('user_id', resolvedId)
-        .order('is_default', { ascending: false });
-
-      if (!error && Array.isArray(data)) {
-        setAddresses(data);
-      } else {
-        const fallback = await addressesApi.getUserAddresses(resolvedId);
-        if (Array.isArray(fallback)) setAddresses(fallback);
+      const merged = await addressesApi.getUserAddresses(resolvedId, true);
+      if (Array.isArray(merged)) {
+        setAddresses(merged);
       }
     } catch (err) {
       console.warn('Failed to fetch addresses:', err);
     } finally {
       setLoadingAddresses(false);
     }
+  };
+
+  const detectLiveAddressPin = async (fillBlankFields = true, forceOverwriteLocation = false) => {
+    setPinGpsStatus('locating');
+    setPinGpsError(null);
+    try {
+      const res = await requestStrictDeviceGpsLocation(true);
+      if (res.ok && res.location) {
+        const { latitude, longitude, city, state: revState, street, postcode, label } = res.location;
+        const cleanPin = extractCleanPincode(postcode);
+        setAddressLat(Number(latitude.toFixed(6)));
+        setAddressLng(Number(longitude.toFixed(6)));
+        setAddressLocationSource('gps_pin');
+        setPinGpsStatus('granted');
+        if (fillBlankFields || forceOverwriteLocation) {
+          if (city && city !== 'Unavailable') {
+            setDistrict((prev) => (forceOverwriteLocation || !prev.trim() ? city : prev));
+          }
+          if (revState && revState !== 'Unavailable') {
+            setState((prev) => (forceOverwriteLocation || !prev.trim() ? revState : prev));
+          }
+          if (cleanPin) {
+            setPincode((prev) => (forceOverwriteLocation || !prev.trim() ? cleanPin : prev));
+          }
+          const streetSuggestion = street || (label && label !== 'Patna, Bihar, India' ? label : '');
+          if (streetSuggestion) {
+            setAddressLine((prev) => (!prev.trim() ? streetSuggestion : prev));
+          }
+        }
+      } else {
+        setPinGpsStatus(res.status === 'denied' ? 'denied' : 'unavailable');
+        setPinGpsError(
+          res.error || 'Location permission denied or GPS unavailable. Enter address manually & place the pin on the map.'
+        );
+      }
+    } catch {
+      setPinGpsStatus('unavailable');
+      setPinGpsError('Unable to detect GPS location. Enter address manually & place your pin on the map.');
+    }
+  };
+
+  const handleOpenAddAddressForm = () => {
+    setEditingAddressId(null);
+    setAddressLine('');
+    setDistrict('');
+    setState('');
+    setPincode('');
+    setIsDefaultAddress(addresses.length === 0);
+    setAddressLat(null);
+    setAddressLng(null);
+    setAddressLocationSource(null);
+    setPinGpsError(null);
+    setShowAddAddressForm(true);
+    detectLiveAddressPin(true);
+  };
+
+  const handleOpenEditAddressForm = (addr: any) => {
+    setEditingAddressId(addr?.id || null);
+    setAddressLine(addr?.address_line || '');
+    setDistrict(addr?.district || addr?.city || 'Patna');
+    setState(addr?.state || 'Bihar');
+    setPincode(String(addr?.pincode || ''));
+    setIsDefaultAddress(Boolean(addr?.is_default));
+    const lat = addr?.latitude !== null && addr?.latitude !== undefined ? Number(addr.latitude) : NaN;
+    const lng = addr?.longitude !== null && addr?.longitude !== undefined ? Number(addr.longitude) : NaN;
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+      setAddressLat(lat);
+      setAddressLng(lng);
+      setAddressLocationSource(addr?.location_source === 'gps_pin' ? 'gps_pin' : 'manual_pin');
+      setPinGpsStatus('granted');
+      setPinGpsError(null);
+    } else {
+      setAddressLat(null);
+      setAddressLng(null);
+      setAddressLocationSource(null);
+      setPinGpsStatus('idle');
+      setPinGpsError(null);
+      detectLiveAddressPin(false);
+    }
+    setShowAddAddressForm(true);
   };
 
   useEffect(() => {
@@ -800,39 +888,37 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     setSavingAddress(true);
     try {
       const isDef = isDefaultAddress || addresses.length === 0;
-      if (isDef) {
-        await supabase
-          .from('addresses')
-          .update({ is_default: false })
-          .eq('user_id', resolvedId);
-      }
-
-      const newAddrPayload = {
+      await addressesApi.upsertAddress({
+        id: editingAddressId || undefined,
         user_id: resolvedId,
         address_line: addressLine.trim(),
         district: district.trim() || 'Patna',
         state: state.trim() || 'Bihar',
         pincode: pincode.trim(),
         is_default: isDef,
-        created_at: new Date().toISOString(),
-      };
+        latitude: addressLat,
+        longitude: addressLng,
+        location_source: addressLocationSource || (addressLat && addressLng ? 'manual_pin' : null),
+      });
 
-      const { error: dbError } = await supabase
-        .from('addresses')
-        .insert([newAddrPayload]);
-
-      if (dbError) {
-        await addressesApi.upsertAddress(newAddrPayload);
-      }
-
+      const wasEditing = Boolean(editingAddressId);
+      setEditingAddressId(null);
       setAddressLine('');
       setDistrict('');
       setState('');
       setPincode('');
+      setAddressLat(null);
+      setAddressLng(null);
+      setAddressLocationSource(null);
       setIsDefaultAddress(false);
       setShowAddAddressForm(false);
       await fetchAddresses();
-      Alert.alert('Delivery Hub Saved', 'Delivery hub location saved successfully.');
+      Alert.alert(
+        wasEditing ? 'Delivery Hub Updated ✓' : 'Delivery Hub Saved ✓',
+        addressLat && addressLng
+          ? 'Delivery hub address and confirmed map pin saved successfully.'
+          : 'Delivery hub location saved successfully.'
+      );
     } catch (err: any) {
       Alert.alert('Save Failed', err.message || 'Failed to save address.');
     } finally {
@@ -841,6 +927,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   const handleDeleteAddress = (id: string) => {
+    const resolvedId = getEffectiveUserId();
     Alert.alert('Delete Address', 'Are you sure you want to remove this delivery hub from your account?', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -848,7 +935,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         style: 'destructive',
         onPress: async () => {
           try {
-            await supabase.from('addresses').delete().eq('id', id);
+            await addressesApi.deleteAddress(id, resolvedId);
             await fetchAddresses();
             Alert.alert('Address Removed', 'The delivery hub has been removed from your account.');
           } catch (e) {
@@ -1395,17 +1482,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         }
       />
 
-      <ScrollView
-        ref={scrollViewRef}
+      <KeyboardAvoidingView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingTop: 12, paddingBottom: 150 }}
-        showsVerticalScrollIndicator={false}
-        nestedScrollEnabled={true}
-        scrollEventThrottle={16}
-        decelerationRate="normal"
-        keyboardShouldPersistTaps="handled"
-        overScrollMode="always"
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 0}
       >
+        <ScrollView
+          ref={scrollViewRef}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingTop: 12, paddingBottom: 150 }}
+          showsVerticalScrollIndicator={false}
+          nestedScrollEnabled={true}
+          scrollEventThrottle={16}
+          decelerationRate="normal"
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          overScrollMode="always"
+        >
         {/* =====================================================================
             0. EXECUTIVE SETTINGS OVERVIEW HUB (ONLY ON 'all' OVERVIEW PAGE)
            ===================================================================== */}
@@ -2166,7 +2259,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     showAddAddressForm ? styles.cancelAddBtn : styles.addAddressBtn,
                     !showAddAddressForm && { backgroundColor: theme.primary },
                   ]}
-                  onPress={() => setShowAddAddressForm((prev) => !prev)}
+                  onPress={() => {
+                    if (showAddAddressForm) {
+                      setShowAddAddressForm(false);
+                      setEditingAddressId(null);
+                    } else {
+                      handleOpenAddAddressForm();
+                    }
+                  }}
                   activeOpacity={0.8}
                 >
                   <Text style={showAddAddressForm ? styles.cancelAddBtnText : styles.addAddressBtnText}>
@@ -2176,7 +2276,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </View>
             </View>
 
-            {/* Add Address Form Collapsible */}
+            {/* Add / Edit Address Form Collapsible */}
             {showAddAddressForm && (
               <View
                 style={[
@@ -2189,12 +2289,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               >
                 <View style={styles.formTitleRow}>
                   <Text style={[styles.formHeaderTitle, { color: theme.textPrimary }]}>
-                    Register New Delivery Hub
+                    {editingAddressId ? 'Edit Delivery Hub & Pin' : 'Register New Delivery Hub'}
                   </Text>
                   <View style={[styles.formPillBadge, { backgroundColor: '#dcfce7' }]}>
-                    <Text style={[styles.formPillBadgeText, { color: '#15803d' }]}>Direct DB Sync</Text>
+                    <Text style={[styles.formPillBadgeText, { color: '#15803d' }]}>GPS Pin Sync</Text>
                   </View>
                 </View>
+
+                <AddressPinStatusCard
+                  latitude={addressLat}
+                  longitude={addressLng}
+                  locationSource={addressLocationSource}
+                  gpsStatus={pinGpsStatus}
+                  gpsError={pinGpsError}
+                  onOpenMapPicker={() => setPinPickerVisible(true)}
+                  onRequestLiveGps={() => detectLiveAddressPin(true, true)}
+                />
 
                 {/* Address Line */}
                 <View style={styles.formField}>
@@ -2309,9 +2419,53 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   {savingAddress ? (
                     <ActivityIndicator color="#ffffff" size="small" />
                   ) : (
-                    <Text style={styles.saveAddressBtnText}>Save Delivery Hub</Text>
+                    <Text style={styles.saveAddressBtnText}>
+                      {editingAddressId ? 'Update Delivery Hub' : 'Save Delivery Hub'}
+                    </Text>
                   )}
                 </TouchableOpacity>
+
+                <AddressPinPickerModal
+                  visible={pinPickerVisible}
+                  initialLatitude={addressLat}
+                  initialLongitude={addressLng}
+                  initialSource={addressLocationSource}
+                  addressHint={{ street: addressLine, district, state, pincode }}
+                  onConfirm={(res: ConfirmedPinResult) => {
+                    const pinMoved =
+                      addressLat === null ||
+                      addressLng === null ||
+                      Math.abs(addressLat - res.latitude) > 0.0005 ||
+                      Math.abs(addressLng - res.longitude) > 0.0005;
+                    const shouldRefreshLocationFields = !editingAddressId || pinMoved;
+
+                    setAddressLat(res.latitude);
+                    setAddressLng(res.longitude);
+                    setAddressLocationSource(res.location_source);
+                    setPinGpsStatus('granted');
+                    setPinGpsError(null);
+
+                    const cleanPin = extractCleanPincode(res.suggestedPincode);
+                    if (res.suggestedDistrict && res.suggestedDistrict !== 'Unavailable') {
+                      setDistrict((prev) =>
+                        shouldRefreshLocationFields || !prev.trim() ? res.suggestedDistrict! : prev
+                      );
+                    }
+                    if (res.suggestedState && res.suggestedState !== 'Unavailable') {
+                      setState((prev) =>
+                        shouldRefreshLocationFields || !prev.trim() ? res.suggestedState! : prev
+                      );
+                    }
+                    if (cleanPin) {
+                      setPincode((prev) => (shouldRefreshLocationFields || !prev.trim() ? cleanPin : prev));
+                    }
+                    if (res.suggestedStreet) {
+                      setAddressLine((prev) => (!prev.trim() ? res.suggestedStreet! : prev));
+                    }
+                    setPinPickerVisible(false);
+                  }}
+                  onClose={() => setPinPickerVisible(false)}
+                />
               </View>
             )}
 
@@ -2331,7 +2485,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </Text>
                 <TouchableOpacity
                   style={[styles.addFirstAddressBtn, { backgroundColor: theme.primary }]}
-                  onPress={() => setShowAddAddressForm(true)}
+                  onPress={handleOpenAddAddressForm}
                   activeOpacity={0.8}
                 >
                   <Text style={styles.addFirstAddressBtnText}>+ Add First Delivery Hub</Text>
@@ -2382,10 +2536,32 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               </Text>
                             </View>
                           </View>
+                          {Number.isFinite(Number((addr as any).latitude)) && Number.isFinite(Number((addr as any).longitude)) && Number((addr as any).latitude) !== 0 ? (
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#6ee7b7' : '#047857', marginTop: 4 }}>
+                              📌 Doorstep Pin: {Number((addr as any).latitude).toFixed(5)}, {Number((addr as any).longitude).toFixed(5)}
+                            </Text>
+                          ) : (
+                            <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? '#fbbf24' : '#b45309', marginTop: 4 }}>
+                              🗺️ Tap Edit to set doorstep map pin
+                            </Text>
+                          )}
                         </View>
 
                         {/* Action buttons */}
                         <View style={styles.addressActionsRow}>
+                          <TouchableOpacity
+                            style={[
+                              styles.deleteAddrBtn,
+                              {
+                                backgroundColor: isDark ? 'rgba(59, 130, 246, 0.16)' : '#eff6ff',
+                                borderColor: isDark ? 'rgba(96, 165, 250, 0.35)' : '#bfdbfe',
+                              },
+                            ]}
+                            onPress={() => handleOpenEditAddressForm(addr)}
+                            activeOpacity={0.7}
+                          >
+                            <Text style={styles.deleteAddrIcon}>✏️</Text>
+                          </TouchableOpacity>
                           {!isDef && (
                             <TouchableOpacity
                               style={[
@@ -2971,7 +3147,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </GlassSectionCard>
           </>
         )}
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* =====================================================================
           PHONE CHANGE MODAL

@@ -832,16 +832,67 @@ export const couponsApi = {
 };
 
 // ==================== ADDRESSES API (Direct Supabase) ====================
+async function readAppSettingValue<T = any>(key: string): Promise<T | null> {
+  try {
+    const { data, error } = await supabase
+      .from('app_settings')
+      .select('value')
+      .eq('key', key)
+      .maybeSingle();
+    if (!error && data && data.value && typeof data.value === 'object') {
+      return data.value as T;
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function writeAppSettingValue(key: string, value: any, description: string): Promise<void> {
+  try {
+    await supabase
+      .from('app_settings')
+      .upsert(
+        [{
+          key,
+          value,
+          description,
+          updated_at: new Date().toISOString(),
+        }],
+        { onConflict: 'key' }
+      );
+  } catch (_) {}
+}
+
 export const addressesApi = {
   async getUserAddresses(userId: string, forceRefresh = false) {
     return requestCache.getOrFetch(`addresses:${userId}`, 60 * 1000, async () => {
       try {
-        const { data, error } = await supabase
-          .from('addresses')
-          .select('id, user_id, address_line, pincode, state, district, is_default, created_at')
-          .eq('user_id', userId)
-          .order('is_default', { ascending: false });
-        if (!error && data) return data;
+        const [addrRes, pinMap] = await Promise.all([
+          supabase
+            .from('addresses')
+            .select('*')
+            .eq('user_id', userId)
+            .order('is_default', { ascending: false }),
+          readAppSettingValue<Record<string, any>>(`address_pins:${userId}`),
+        ]);
+
+        if (!addrRes.error && Array.isArray(addrRes.data)) {
+          return addrRes.data.map((row: any) => {
+            const pin = pinMap?.[row.id];
+            const lat = row.latitude ?? pin?.latitude ?? null;
+            const lng = row.longitude ?? pin?.longitude ?? null;
+            const src = row.location_source ?? pin?.source ?? null;
+            return {
+              ...row,
+              ...(lat !== null && lng !== null && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
+                ? {
+                    latitude: Number(lat),
+                    longitude: Number(lng),
+                    location_source: src || 'map_pin',
+                  }
+                : {}),
+            };
+          });
+        }
       } catch (err) {}
       const res = await apiClient.get(`/api/addresses/${userId}`).catch(() => ({ data: [] }));
       return res.data;
@@ -856,8 +907,16 @@ export const addressesApi = {
     district?: string;
     address_line: string;
     is_default?: boolean;
+    latitude?: number | null;
+    longitude?: number | null;
+    location_source?: string | null;
   }) {
     requestCache.invalidate('addresses:');
+    const rawLat = payload.latitude !== null && payload.latitude !== undefined ? Number(payload.latitude) : NaN;
+    const rawLng = payload.longitude !== null && payload.longitude !== undefined ? Number(payload.longitude) : NaN;
+    const hasCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng) && rawLat !== 0 && rawLng !== 0;
+    const locSource = payload.location_source || (hasCoords ? 'map_pin' : null);
+
     try {
       if (payload.is_default) {
         await supabase
@@ -866,41 +925,90 @@ export const addressesApi = {
           .eq('user_id', payload.user_id);
       }
 
+      const coreUpdate = {
+        address_line: payload.address_line,
+        pincode: payload.pincode,
+        state: payload.state,
+        district: payload.district || '',
+        is_default: Boolean(payload.is_default),
+      };
+
+      let savedRow: any = null;
       if (payload.id) {
-        const { data, error } = await supabase
+        const res1 = await supabase
           .from('addresses')
-          .update({
-            address_line: payload.address_line,
-            pincode: payload.pincode,
-            state: payload.state,
-            district: payload.district || '',
-            is_default: Boolean(payload.is_default),
-          })
+          .update(hasCoords ? { ...coreUpdate, latitude: rawLat, longitude: rawLng, location_source: locSource } : coreUpdate)
           .eq('id', payload.id)
           .select()
           .single();
-        if (!error && data) return data;
+
+        if (!res1.error && res1.data) {
+          savedRow = res1.data;
+        } else if (hasCoords) {
+          const res2 = await supabase
+            .from('addresses')
+            .update(coreUpdate)
+            .eq('id', payload.id)
+            .select()
+            .single();
+          if (!res2.error && res2.data) savedRow = res2.data;
+        }
       } else {
-        const { data, error } = await supabase
+        const coreInsert = {
+          user_id: payload.user_id,
+          ...coreUpdate,
+          created_at: new Date().toISOString(),
+        };
+        const res1 = await supabase
           .from('addresses')
-          .insert([{
-            user_id: payload.user_id,
-            address_line: payload.address_line,
-            pincode: payload.pincode,
-            state: payload.state,
-            district: payload.district || '',
-            is_default: Boolean(payload.is_default),
-            created_at: new Date().toISOString(),
-          }])
+          .insert([hasCoords ? { ...coreInsert, latitude: rawLat, longitude: rawLng, location_source: locSource } : coreInsert])
           .select()
           .single();
-        if (!error && data) return data;
+
+        if (!res1.error && res1.data) {
+          savedRow = res1.data;
+        } else if (hasCoords) {
+          const res2 = await supabase
+            .from('addresses')
+            .insert([coreInsert])
+            .select()
+            .single();
+          if (!res2.error && res2.data) savedRow = res2.data;
+        }
+      }
+
+      if (savedRow) {
+        if (hasCoords && savedRow.id) {
+          const existingMap = (await readAppSettingValue<Record<string, any>>(`address_pins:${payload.user_id}`)) || {};
+          await writeAppSettingValue(
+            `address_pins:${payload.user_id}`,
+            {
+              ...existingMap,
+              [savedRow.id]: {
+                latitude: rawLat,
+                longitude: rawLng,
+                source: locSource || 'map_pin',
+                updated_at: new Date().toISOString(),
+              },
+            },
+            'Confirmed delivery pin coordinates per customer address ID'
+          );
+        }
+        return {
+          ...savedRow,
+          ...(hasCoords ? { latitude: rawLat, longitude: rawLng, location_source: locSource } : {}),
+        };
       }
     } catch (err) {
       console.warn('Supabase upsertAddress error:', err);
     }
+
     const res = await apiClient.post('/api/addresses/upsert', payload).catch(() => ({ data: payload }));
-    return res.data;
+    const respData = Array.isArray(res.data) ? res.data[0] : res.data;
+    return {
+      ...respData,
+      ...(hasCoords ? { latitude: rawLat, longitude: rawLng, location_source: locSource } : {}),
+    };
   },
 
   async setDefaultAddress(addressId: string, userId: string) {
@@ -932,6 +1040,18 @@ export const addressesApi = {
 
   async deleteAddress(addressId: string, userId: string) {
     requestCache.invalidate('addresses:');
+    try {
+      const existingMap = await readAppSettingValue<Record<string, any>>(`address_pins:${userId}`);
+      if (existingMap && existingMap[addressId]) {
+        const nextMap = { ...existingMap };
+        delete nextMap[addressId];
+        await writeAppSettingValue(
+          `address_pins:${userId}`,
+          nextMap,
+          'Confirmed delivery pin coordinates per customer address ID'
+        );
+      }
+    } catch (_) {}
     try {
       const { error } = await supabase
         .from('addresses')
@@ -1402,17 +1522,40 @@ export const ordersApi = {
       if (res.data) {
         const orderData = Array.isArray(res.data) ? res.data[0] : res.data;
 
-        // Upsert address into addresses table if provided
+        // Upsert address into addresses table if provided (preserving address_id & pin coordinates)
         if (orderPayload.shipping_address && orderPayload.user_id) {
           try {
-            await addressesApi.upsertAddress({
-              user_id: orderPayload.user_id,
-              pincode: orderPayload.shipping_address.pincode || '800001',
-              state: orderPayload.shipping_address.state || 'Bihar',
-              district: orderPayload.shipping_address.city || 'Patna',
-              address_line: orderPayload.shipping_address.address_line || '',
-              is_default: true,
-            });
+            const addrPinLat = (orderPayload as any).delivery_latitude ?? (orderPayload.shipping_address as any).latitude;
+            const addrPinLng = (orderPayload as any).delivery_longitude ?? (orderPayload.shipping_address as any).longitude;
+            const addrPinId = (orderPayload.shipping_address as any).address_id;
+            const addrPinSource = (orderPayload.shipping_address as any).location_source;
+            if (orderData?.id && Number.isFinite(Number(addrPinLat)) && Number.isFinite(Number(addrPinLng))) {
+              await writeAppSettingValue(
+                `order_pins:${orderData.id}`,
+                {
+                  latitude: Number(addrPinLat),
+                  longitude: Number(addrPinLng),
+                  address_id: addrPinId || null,
+                  source: addrPinSource || 'address_pin',
+                  updated_at: new Date().toISOString(),
+                },
+                'Doorstep delivery GPS pin linked to order'
+              );
+            }
+            if (addrPinId || (Number.isFinite(Number(addrPinLat)) && Number.isFinite(Number(addrPinLng)))) {
+              await addressesApi.upsertAddress({
+                id: addrPinId,
+                user_id: orderPayload.user_id,
+                pincode: orderPayload.shipping_address.pincode || '800001',
+                state: orderPayload.shipping_address.state || 'Bihar',
+                district: orderPayload.shipping_address.city || 'Patna',
+                address_line: orderPayload.shipping_address.address_line || '',
+                is_default: true,
+                latitude: Number.isFinite(Number(addrPinLat)) ? Number(addrPinLat) : undefined,
+                longitude: Number.isFinite(Number(addrPinLng)) ? Number(addrPinLng) : undefined,
+                location_source: addrPinSource || undefined,
+              });
+            }
           } catch (_) {}
         }
 
@@ -2192,15 +2335,18 @@ export const deliveryApi = {
         }
 
         if (Array.isArray(rawOrders) && rawOrders.length > 0) {
-          // 2. Fetch real delivery addresses for customer user_ids
+          // 2. Fetch real delivery addresses + confirmed doorstep GPS pins
           const userIds = [...new Set(rawOrders.map((o: any) => o.user_id).filter(Boolean))];
+          const pinOrderIds = [...new Set(rawOrders.map((o: any) => o.id).filter(Boolean))];
           let addressMap = new Map<string, any>();
+          const addressPinsByUser = new Map<string, Record<string, any>>();
+          const orderPinsByOrderId = new Map<string, any>();
 
           if (userIds.length > 0) {
             try {
               const { data: addressRows, error: addrError } = await supabase
                 .from('addresses')
-                .select('user_id, address_line, pincode, state, district, is_default')
+                .select('*')
                 .in('user_id', userIds)
                 .order('is_default', { ascending: false });
 
@@ -2215,6 +2361,30 @@ export const deliveryApi = {
               console.warn('Address fetch warning:', addrErr);
             }
           }
+
+          try {
+            const pinKeys = [
+              ...userIds.map((uid) => `address_pins:${uid}`),
+              ...pinOrderIds.map((oid) => `order_pins:${oid}`),
+            ];
+            if (pinKeys.length > 0) {
+              const { data: pinRows } = await supabase
+                .from('app_settings')
+                .select('key, value')
+                .in('key', pinKeys);
+              if (Array.isArray(pinRows)) {
+                for (const row of pinRows) {
+                  if (typeof row?.key === 'string' && row.value && typeof row.value === 'object') {
+                    if (row.key.startsWith('address_pins:')) {
+                      addressPinsByUser.set(row.key.replace('address_pins:', ''), row.value);
+                    } else if (row.key.startsWith('order_pins:')) {
+                      orderPinsByOrderId.set(row.key.replace('order_pins:', ''), row.value);
+                    }
+                  }
+                }
+              }
+            }
+          } catch (_) {}
 
           // 3. Fetch product names from products table for items that only have product_id
           const missingProductIds = [...new Set(
@@ -2310,6 +2480,18 @@ export const deliveryApi = {
               delivered_at: order.delivered_at || deliveredLog?.created_at || (order.delivery_status === 'delivered' ? order.updated_at : null),
             };
 
+            const userPins = addressPinsByUser.get(order.user_id) || {};
+            const orderPin = orderPinsByOrderId.get(order.id) || null;
+            const addrPin = addr?.id ? userPins[addr.id] : null;
+            const resolvedLat = Number(
+              order.delivery_latitude ?? orderPin?.latitude ?? addr?.latitude ?? addrPin?.latitude ?? NaN
+            );
+            const resolvedLng = Number(
+              order.delivery_longitude ?? orderPin?.longitude ?? addr?.longitude ?? addrPin?.longitude ?? NaN
+            );
+            const hasValidCoords =
+              Number.isFinite(resolvedLat) && Number.isFinite(resolvedLng) && resolvedLat !== 0 && resolvedLng !== 0;
+
             return {
               ...order,
               customer_name: customerName,
@@ -2319,6 +2501,18 @@ export const deliveryApi = {
               delivery_pincode: addr?.pincode || null,
               delivery_district: addr?.district || null,
               delivery_state: addr?.state || null,
+              ...(hasValidCoords
+                ? {
+                    delivery_latitude: resolvedLat,
+                    delivery_longitude: resolvedLng,
+                    location_source: orderPin?.source || addrPin?.source || addr?.location_source || 'address_pin',
+                    addresses: addr
+                      ? [{ ...addr, latitude: resolvedLat, longitude: resolvedLng }]
+                      : [{ latitude: resolvedLat, longitude: resolvedLng }],
+                  }
+                : addr
+                  ? { addresses: [addr] }
+                  : {}),
               items: enrichedItems,
               milestones,
               delivery_logs: orderLogs,
@@ -3141,6 +3335,107 @@ export const deliveryApi = {
     return null;
   },
 
+  async uploadProfilePhoto(
+    partnerId: string,
+    base64: string
+  ): Promise<{ success: boolean; url?: string; error?: string }> {
+    if (!partnerId || !base64) {
+      return { success: false, error: 'Missing partner ID or captured photo data.' };
+    }
+    try {
+      // Check if profile photo is locked by admin
+      const { data: partnerRow } = await supabase
+        .from('delivery_partners')
+        .select('id, profile_photo_locked')
+        .eq('id', partnerId)
+        .maybeSingle();
+
+      if (partnerRow?.profile_photo_locked) {
+        return {
+          success: false,
+          error: 'Your profile photo is verified and locked by Admin.',
+        };
+      }
+
+      const fileName = `profile_${Date.now()}.jpg`;
+      const storagePath = `${partnerId}/${fileName}`;
+      const binaryStr = atob(base64);
+      const bytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
+        bytes[i] = binaryStr.charCodeAt(i);
+      }
+
+      const { error: uploadErr } = await supabase.storage
+        .from('delivery-partner-profile-photos')
+        .upload(storagePath, bytes, {
+          contentType: 'image/jpeg',
+          upsert: true,
+        });
+
+      if (uploadErr) {
+        return { success: false, error: uploadErr.message || 'Storage upload failed.' };
+      }
+
+      const { data: pubData } = supabase.storage
+        .from('delivery-partner-profile-photos')
+        .getPublicUrl(storagePath);
+
+      const publicUrl = pubData?.publicUrl;
+      if (!publicUrl) {
+        return { success: false, error: 'Could not generate public photo URL.' };
+      }
+
+      const { error: updateErr } = await supabase
+        .from('delivery_partners')
+        .update({
+          profile_photo_url: publicUrl,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', partnerId);
+
+      if (updateErr) {
+        return { success: false, error: updateErr.message || 'Failed to save photo URL.' };
+      }
+
+      // Sync delivery_partner_documents entry for profile_photo
+      try {
+        const { data: existingDoc } = await supabase
+          .from('delivery_partner_documents')
+          .select('id')
+          .eq('delivery_partner_id', partnerId)
+          .eq('document_type', 'profile_photo')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const docPayload = {
+          delivery_partner_id: partnerId,
+          document_type: 'profile_photo',
+          file_name: fileName,
+          file_url: publicUrl,
+          storage_path: storagePath,
+          status: 'pending',
+          updated_at: new Date().toISOString(),
+        };
+
+        if (existingDoc?.id) {
+          await supabase
+            .from('delivery_partner_documents')
+            .update(docPayload)
+            .eq('id', existingDoc.id);
+        } else {
+          await supabase
+            .from('delivery_partner_documents')
+            .insert([{ ...docPayload, created_at: new Date().toISOString() }]);
+        }
+      } catch (_) {}
+
+      return { success: true, url: publicUrl };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to upload profile photo.' };
+    }
+  },
+
   async updateProfile(partnerId: string, updates: any) {
     try {
       const { data, error } = await supabase
@@ -3149,11 +3444,549 @@ export const deliveryApi = {
         .eq('id', partnerId)
         .select()
         .maybeSingle();
-      if (!error && data) return { success: true, partner: data };
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      if (data) return { success: true, partner: data };
     } catch (err: any) {
-      return { success: false, error: err?.message };
+      return { success: false, error: err?.message || 'Failed to update profile' };
     }
-    return { success: true };
+    return { success: false, error: 'Profile record not found' };
+  },
+
+  async getDocuments(partnerId: string): Promise<any[]> {
+    if (!partnerId) return [];
+    try {
+      const { data, error } = await supabase
+        .from('delivery_partner_documents')
+        .select('*')
+        .eq('delivery_partner_id', partnerId)
+        .order('updated_at', { ascending: false });
+      if (!error && Array.isArray(data)) {
+        // Generate fresh signed URLs for private bucket documents so viewing works reliably
+        const withUrls = await Promise.all(
+          data.map(async (doc: any) => {
+            if (doc.storage_path) {
+              const bucket =
+                doc.document_type === 'profile_photo'
+                  ? 'delivery-partner-profile-photos'
+                  : 'delivery-partner-documents';
+              try {
+                const { data: signed } = await supabase.storage
+                  .from(bucket)
+                  .createSignedUrl(doc.storage_path, 3600);
+                if (signed?.signedUrl) {
+                  return { ...doc, file_url: signed.signedUrl };
+                }
+              } catch {}
+            }
+            return doc;
+          })
+        );
+        return withUrls;
+      }
+    } catch (err) {
+      console.warn('getDocuments error:', err);
+    }
+    return [];
+  },
+
+  async submitDocument(
+    partnerId: string,
+    documentType: 'aadhaar' | 'driving_license' | 'vehicle_rc',
+    payload: { fileName: string; fileUrl?: string; base64?: string }
+  ): Promise<{ success: boolean; document?: any; error?: string }> {
+    if (!partnerId) return { success: false, error: 'Missing partner ID' };
+    try {
+      // Match backend lock rule: only allow upload if not uploaded or rejected
+      const { data: existing } = await supabase
+        .from('delivery_partner_documents')
+        .select('id, status')
+        .eq('delivery_partner_id', partnerId)
+        .eq('document_type', documentType)
+        .maybeSingle();
+
+      const existingStatus = String(existing?.status || '').toLowerCase();
+      if (existing && (existingStatus === 'approved' || existingStatus === 'pending')) {
+        return {
+          success: false,
+          error: `Document is ${existingStatus} and locked unless rejected by Admin.`,
+        };
+      }
+
+      let fileUrl = payload.fileUrl || null;
+      let storagePath: string | null = null;
+
+      // Upload image to exact backend bucket: 'delivery-partner-documents'
+      if (payload.base64) {
+        const randHex = Math.random().toString(16).slice(2, 10);
+        storagePath = `${partnerId}/${documentType}-${Date.now()}-${randHex}.jpg`;
+        const binaryStr = atob(payload.base64);
+        const bytes = new Uint8Array(binaryStr.length);
+        for (let i = 0; i < binaryStr.length; i++) {
+          bytes[i] = binaryStr.charCodeAt(i);
+        }
+
+        const { error: upErr } = await supabase.storage
+          .from('delivery-partner-documents')
+          .upload(storagePath, bytes, { contentType: 'image/jpeg', upsert: true });
+
+        if (upErr) {
+          return { success: false, error: `Storage upload failed: ${upErr.message}` };
+        }
+
+        try {
+          const { data: signed } = await supabase.storage
+            .from('delivery-partner-documents')
+            .createSignedUrl(storagePath, 60 * 60 * 24 * 30);
+          if (signed?.signedUrl) {
+            fileUrl = signed.signedUrl;
+          }
+        } catch {}
+
+        if (!fileUrl) {
+          const { data: pubData } = supabase.storage
+            .from('delivery-partner-documents')
+            .getPublicUrl(storagePath);
+          if (pubData?.publicUrl) fileUrl = pubData.publicUrl;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const recordPayload = {
+        delivery_partner_id: partnerId,
+        document_type: documentType,
+        file_name: payload.fileName,
+        storage_path: storagePath,
+        file_url: fileUrl,
+        status: 'pending',
+        rejection_reason: null,
+        uploaded_at: nowIso,
+        updated_at: nowIso,
+      };
+
+      const { data: savedDoc, error: upsertErr } = await supabase
+        .from('delivery_partner_documents')
+        .upsert(recordPayload, { onConflict: 'delivery_partner_id,document_type' })
+        .select()
+        .single();
+
+      if (upsertErr) {
+        return { success: false, error: upsertErr.message };
+      }
+
+      // Sync overall partner verification status to under_review (exact backend parity)
+      await supabase
+        .from('delivery_partners')
+        .update({
+          verification_status: 'under_review',
+          updated_at: nowIso,
+        })
+        .eq('id', partnerId);
+
+      // Record verification audit log entry (exact backend parity)
+      try {
+        await supabase.from('delivery_partner_verification_audit').insert({
+          delivery_partner_id: partnerId,
+          action: 'upload_document',
+          document_type: documentType,
+          new_status: 'pending',
+          performed_by: 'partner',
+          notes: `Uploaded document of type ${documentType} from mobile app`,
+        });
+      } catch {}
+
+      return { success: true, document: savedDoc };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Document upload failed' };
+    }
+  },
+
+  async getBankAccount(partnerId: string): Promise<{ approvedAccount: any | null; pendingRequest: any | null }> {
+    if (!partnerId) return { approvedAccount: null, pendingRequest: null };
+    try {
+      const { data: accounts, error } = await supabase
+        .from('bank_accounts')
+        .select('*')
+        .eq('delivery_partner_id', partnerId)
+        .order('updated_at', { ascending: false });
+
+      if (!error && Array.isArray(accounts)) {
+        const approvedAccount =
+          accounts.find((r: any) => String(r.approval_status || '').toLowerCase() === 'approved') || null;
+        const pendingRequest =
+          accounts.find((r: any) =>
+            ['pending', 'changes_requested', 'rejected'].includes(
+              String(r.approval_status || '').toLowerCase()
+            )
+          ) || null;
+        return { approvedAccount, pendingRequest };
+      }
+    } catch (err) {
+      console.warn('getBankAccount error:', err);
+    }
+    return { approvedAccount: null, pendingRequest: null };
+  },
+
+  async verifyIfscCode(ifscCode: string): Promise<{ valid: boolean; bank?: string; branch?: string; address?: string; city?: string; state?: string; error?: string }> {
+    const cleanIfsc = String(ifscCode || '').trim().toUpperCase();
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+      return { valid: false, error: 'Invalid IFSC format (e.g. BARB0GULZAR).' };
+    }
+    try {
+      const res = await fetch(`https://ifsc.razorpay.com/${cleanIfsc}`);
+      if (res.status === 200) {
+        const data = await res.json();
+        return {
+          valid: true,
+          bank: data.BANK,
+          branch: data.BRANCH,
+          address: data.ADDRESS,
+          city: data.CITY || data.DISTRICT,
+          state: data.STATE,
+        };
+      }
+      if (res.status === 404) {
+        return { valid: false, error: 'IFSC code not found in bank directory.' };
+      }
+      return { valid: false, error: 'Unable to verify IFSC code right now.' };
+    } catch {
+      return { valid: false, error: 'Network error verifying IFSC code.' };
+    }
+  },
+
+  async submitBankAccountRequest(
+    partnerId: string,
+    payload: {
+      account_holder_name: string;
+      bank_name: string;
+      account_number: string;
+      ifsc_code: string;
+      branch_name?: string;
+      upi_id?: string;
+    }
+  ): Promise<{ success: boolean; account?: any; error?: string }> {
+    if (!partnerId) return { success: false, error: 'Missing partner ID' };
+    const cleanIfsc = String(payload.ifsc_code || '').trim().toUpperCase();
+    if (!payload.account_holder_name.trim() || !payload.bank_name.trim() || !payload.account_number.trim() || !cleanIfsc) {
+      return { success: false, error: 'Please fill all required bank fields.' };
+    }
+
+    const ifscCheck = await this.verifyIfscCode(cleanIfsc);
+    if (!ifscCheck.valid) {
+      return { success: false, error: ifscCheck.error || 'Invalid IFSC code.' };
+    }
+
+    try {
+      const { data: existingRows } = await supabase
+        .from('bank_accounts')
+        .select('*')
+        .eq('delivery_partner_id', partnerId);
+
+      const pendingRow = Array.isArray(existingRows)
+        ? existingRows.find((r: any) =>
+            ['pending', 'changes_requested', 'rejected'].includes(
+              String(r.approval_status || '').toLowerCase()
+            )
+          )
+        : null;
+
+      const newRecord = {
+        delivery_partner_id: partnerId,
+        account_holder_name: payload.account_holder_name.trim(),
+        bank_name: ifscCheck.bank || payload.bank_name.trim(),
+        account_number: payload.account_number.trim(),
+        ifsc_code: cleanIfsc,
+        branch_name: ifscCheck.branch || payload.branch_name?.trim() || null,
+        branch_address: ifscCheck.address || null,
+        state: ifscCheck.state || null,
+        district: ifscCheck.city || null,
+        upi_id: payload.upi_id?.trim() || null,
+        approval_status: 'pending',
+        is_verified: true,
+        updated_at: new Date().toISOString(),
+      };
+
+      if (pendingRow?.id) {
+        const { data, error } = await supabase
+          .from('bank_accounts')
+          .update(newRecord)
+          .eq('id', pendingRow.id)
+          .select()
+          .single();
+        if (error) return { success: false, error: error.message };
+        return { success: true, account: data };
+      }
+
+      const { data, error } = await supabase
+        .from('bank_accounts')
+        .insert([{ ...newRecord, created_at: new Date().toISOString() }])
+        .select()
+        .single();
+      if (error) return { success: false, error: error.message };
+      return { success: true, account: data };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to submit bank request.' };
+    }
+  },
+
+  async pingDatabase(): Promise<{ ok: boolean; latencyMs: number }> {
+    const start = Date.now();
+    try {
+      const { error } = await supabase.from('delivery_partners').select('id').limit(1);
+      const latencyMs = Date.now() - start;
+      return { ok: !error, latencyMs };
+    } catch {
+      return { ok: false, latencyMs: Date.now() - start };
+    }
+  },
+
+  async changePasswordWithCurrent(
+    partnerId: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ success: boolean; message?: string; error?: string }> {
+    try {
+      const res = await apiClient.post(
+        '/api/delivery/change-password',
+        { currentPassword, newPassword },
+        { headers: { 'x-delivery-partner-id': partnerId } }
+      );
+      if (res.data?.success) {
+        return { success: true, message: res.data.message || 'Password updated securely.' };
+      }
+      return { success: false, error: res.data?.error || 'Could not update password.' };
+    } catch (err: any) {
+      const serverErr = err?.response?.data?.error;
+      if (serverErr) {
+        return { success: false, error: serverErr };
+      }
+      return {
+        success: false,
+        error: 'Password update requires live backend connection for secure encryption. Please try again when online.',
+      };
+    }
+  },
+
+  async sendPasswordResetOtp(
+    email: string
+  ): Promise<{ success: boolean; emailSent?: boolean; maskedEmail?: string; otp?: string; message?: string; error?: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    try {
+      const res = await apiClient.post('/api/delivery/password-otp/send', { email: cleanEmail });
+      if (res.data?.success) {
+        return res.data;
+      }
+      return { success: false, error: res.data?.error || 'Could not send OTP.' };
+    } catch (err: any) {
+      const serverErr = err?.response?.data?.error;
+      if (serverErr) {
+        return { success: false, error: serverErr };
+      }
+      // Fallback: generate & store OTP in Supabase directly if backend route isn't deployed yet
+      try {
+        const { data: dp } = await supabase
+          .from('delivery_partners')
+          .select('id, email')
+          .eq('email', cleanEmail)
+          .maybeSingle();
+        if (!dp) {
+          return { success: false, error: 'No delivery partner account found with this email.' };
+        }
+        const otp = String(Math.floor(100000 + Math.random() * 900000));
+        const expiryIso = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        await supabase
+          .from('delivery_partners')
+          .update({
+            reset_token: `OTP:${otp}`,
+            reset_token_expiry: expiryIso,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', dp.id);
+        return {
+          success: true,
+          emailSent: false,
+          maskedEmail: cleanEmail,
+          otp,
+          message: 'OTP generated (email server pending deployment).',
+        };
+      } catch {
+        return { success: false, error: 'Unable to send OTP. Please check internet connection.' };
+      }
+    }
+  },
+
+  async verifyPasswordResetOtp(
+    email: string,
+    otp: string
+  ): Promise<{ success: boolean; verified?: boolean; error?: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanOtp = otp.trim();
+    try {
+      const res = await apiClient.post('/api/delivery/password-otp/verify', {
+        email: cleanEmail,
+        otp: cleanOtp,
+      });
+      if (res.data?.success) return { success: true, verified: true };
+      return { success: false, error: res.data?.error || 'Invalid OTP code.' };
+    } catch (err: any) {
+      const serverErr = err?.response?.data?.error;
+      if (serverErr) return { success: false, error: serverErr };
+      // Direct Supabase fallback
+      try {
+        const { data: dp } = await supabase
+          .from('delivery_partners')
+          .select('id, reset_token, reset_token_expiry')
+          .eq('email', cleanEmail)
+          .maybeSingle();
+        if (!dp) return { success: false, error: 'Account not found.' };
+        const expiry = dp.reset_token_expiry ? new Date(dp.reset_token_expiry) : null;
+        if (!expiry || expiry < new Date()) {
+          return { success: false, error: 'OTP has expired. Please request a new code.' };
+        }
+        if (dp.reset_token !== `OTP:${cleanOtp}`) {
+          return { success: false, error: 'Invalid 6-digit OTP code.' };
+        }
+        return { success: true, verified: true };
+      } catch {
+        return { success: false, error: 'Failed to verify OTP.' };
+      }
+    }
+  },
+
+  async resetPasswordWithOtp(
+    email: string,
+    otp: string,
+    newPassword: string
+  ): Promise<{ success: boolean; message?: string; error?: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanOtp = otp.trim();
+    try {
+      const res = await apiClient.post('/api/delivery/password-otp/reset', {
+        email: cleanEmail,
+        otp: cleanOtp,
+        newPassword,
+      });
+      if (res.data?.success) {
+        return { success: true, message: res.data.message || 'Password reset securely.' };
+      }
+      return { success: false, error: res.data?.error || 'Could not reset password.' };
+    } catch (err: any) {
+      const serverErr = err?.response?.data?.error;
+      if (serverErr) return { success: false, error: serverErr };
+      return {
+        success: false,
+        error: 'Secure password encryption requires the live backend server. Deploy backend updates and try again.',
+      };
+    }
+  },
+
+  async sendPhoneChangeOtp(
+    partnerId: string,
+    email: string,
+    newPhone: string
+  ): Promise<{ success: boolean; emailSent?: boolean; maskedEmail?: string; otp?: string; message?: string; error?: string }> {
+    const cleanPhone = newPhone.trim();
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!/^\+?\d{8,15}$/.test(cleanPhone)) {
+      return { success: false, error: 'Please enter a valid 8–15 digit phone number.' };
+    }
+    try {
+      const res = await apiClient.post(
+        '/api/delivery/phone-otp/send',
+        { newPhone: cleanPhone },
+        { headers: { 'x-delivery-partner-id': partnerId } }
+      );
+      if (res.data?.success) return res.data;
+      return { success: false, error: res.data?.error || 'Failed to send OTP.' };
+    } catch (err: any) {
+      const serverErr = err?.response?.data?.error;
+      if (serverErr) return { success: false, error: serverErr };
+      // Direct Supabase fallback when backend endpoint is not yet deployed
+      try {
+        const otp = String(Math.floor(100000 + Math.random() * 900000));
+        const expiryIso = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        const { error: upErr } = await supabase
+          .from('delivery_partners')
+          .update({
+            reset_token: `PHONE_OTP:${otp}`,
+            reset_token_expiry: expiryIso,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', partnerId);
+        if (upErr) return { success: false, error: upErr.message };
+        const parts = cleanEmail.split('@');
+        const maskedEmail =
+          parts.length === 2
+            ? `${parts[0].slice(0, 2)}***${parts[0].slice(-1)}@${parts[1]}`
+            : cleanEmail;
+        return {
+          success: true,
+          emailSent: false,
+          maskedEmail,
+          otp,
+          message: 'OTP generated (backend email server pending deployment).',
+        };
+      } catch {
+        return { success: false, error: 'Failed to generate OTP. Check connection.' };
+      }
+    }
+  },
+
+  async verifyPhoneChangeOtpAndUpdate(
+    partnerId: string,
+    newPhone: string,
+    otp: string
+  ): Promise<{ success: boolean; partner?: any; message?: string; error?: string }> {
+    const cleanPhone = newPhone.trim();
+    const cleanOtp = otp.trim();
+    try {
+      const res = await apiClient.post(
+        '/api/delivery/phone-otp/verify-and-update',
+        { newPhone: cleanPhone, otp: cleanOtp },
+        { headers: { 'x-delivery-partner-id': partnerId } }
+      );
+      if (res.data?.success) return res.data;
+      return { success: false, error: res.data?.error || 'Failed to verify OTP.' };
+    } catch (err: any) {
+      const serverErr = err?.response?.data?.error;
+      if (serverErr) return { success: false, error: serverErr };
+      // Direct Supabase fallback
+      try {
+        const { data: dp } = await supabase
+          .from('delivery_partners')
+          .select('id, reset_token, reset_token_expiry')
+          .eq('id', partnerId)
+          .maybeSingle();
+        if (!dp) return { success: false, error: 'Partner account not found.' };
+        const expiry = dp.reset_token_expiry ? new Date(dp.reset_token_expiry) : null;
+        if (!expiry || expiry < new Date()) {
+          return { success: false, error: 'OTP has expired. Please request a new code.' };
+        }
+        if (dp.reset_token !== `PHONE_OTP:${cleanOtp}`) {
+          return { success: false, error: 'Invalid 6-digit OTP code.' };
+        }
+        const { data: updated, error: upErr } = await supabase
+          .from('delivery_partners')
+          .update({
+            mobile_number: cleanPhone,
+            reset_token: null,
+            reset_token_expiry: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', partnerId)
+          .select()
+          .maybeSingle();
+        if (upErr) return { success: false, error: upErr.message };
+        return {
+          success: true,
+          partner: updated,
+          message: 'Phone number verified and updated successfully.',
+        };
+      } catch {
+        return { success: false, error: 'Failed to update phone number.' };
+      }
+    }
   },
 
   async checkBlockingStatus(partnerId: string) {
