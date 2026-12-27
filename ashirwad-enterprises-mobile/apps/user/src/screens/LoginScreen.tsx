@@ -47,10 +47,12 @@ import { AshirwadFestiveLogo } from '../components/AshirwadFestiveLogo';
 const processedOAuthCallbacks = new Set<string>();
 const STORE_REMEMBER_PREF = 'ashirwad_remember_me_pref';
 const STORE_REMEMBER_EMAIL = 'ashirwad_remembered_user_email';
+let cachedMobileAuthBridgeOk = false;
 
 WebBrowser.maybeCompleteAuthSession();
 
-async function probeMobileAuthBridge(timeoutMs = 1500): Promise<boolean> {
+async function probeMobileAuthBridge(timeoutMs = 3000): Promise<boolean> {
+  if (cachedMobileAuthBridgeOk) return true;
   try {
     let timer: any;
     const timeoutPromise = new Promise<null>((resolve) => {
@@ -61,18 +63,26 @@ async function probeMobileAuthBridge(timeoutMs = 1500): Promise<boolean> {
       headers: { Accept: 'application/json' },
     })
       .then(async (res) => {
-        if (!res.ok) return null;
+        if (!res.ok) return { explicitMissing: res.status === 404 };
         const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return null;
+        if (!ct.includes('application/json')) return { explicitMissing: false };
         return await res.json().catch(() => null);
       })
       .catch(() => null);
 
     const json: any = await Promise.race([fetchPromise, timeoutPromise]);
     if (timer) clearTimeout(timer);
-    return Boolean(json?.mobileAuthBridge === true);
+    if (json?.mobileAuthBridge === true) {
+      cachedMobileAuthBridgeOk = true;
+      return true;
+    }
+    if (json?.explicitMissing) {
+      return false;
+    }
+    // Live production host carries /mobile-auth; prefer the bridge over opening raw Site URL on timeout
+    return true;
   } catch (_) {
-    return false;
+    return true;
   }
 }
 
@@ -129,6 +139,8 @@ export const LoginScreen: React.FC<{
   const oauthCallbackReceivedRef = useRef(false);
   const oauthCompletedRef = useRef(false);
   const waitingExternalBrowserRef = useRef(false);
+  const latestLocationRef = useRef<LiveLocationResult | null>(null);
+  const processOAuthCallbackRef = useRef<((url: string, overrideLocation?: any) => Promise<void>) | null>(null);
   const passwordInputRef = useRef<TextInput>(null);
 
   useEffect(() => {
@@ -185,6 +197,7 @@ export const LoginScreen: React.FC<{
   // Strict Hardware GPS Location Verification States (Website Login.jsx Parity)
   const [locationStatus, setLocationStatus] = useState<'requesting' | 'granted' | 'denied'>('requesting');
   const [locationData, setLocationData] = useState<LiveLocationResult | null>(null);
+  latestLocationRef.current = locationData;
   const [locationError, setLocationError] = useState<string | null>(null);
   const [canAskLocationAgain, setCanAskLocationAgain] = useState(true);
   const [isUpdatingLocation, setIsUpdatingLocation] = useState(false);
@@ -751,7 +764,7 @@ export const LoginScreen: React.FC<{
 
       // Check whether the deployed website hosts MobileAuthBridge cleanly
       let launchUrl = data.url;
-      const hasBridge = await probeMobileAuthBridge(1400);
+      const hasBridge = await probeMobileAuthBridge(3000);
       if (hasBridge) {
         launchUrl = `${WEBSITE_BASE_URL}/mobile-auth?redirect=${encodeURIComponent(
           redirectUri
@@ -759,16 +772,36 @@ export const LoginScreen: React.FC<{
       }
 
       try {
-        const authResult = await WebBrowser.openAuthSessionAsync(launchUrl, redirectUri);
+        const authResult = await WebBrowser.openAuthSessionAsync(launchUrl, redirectUri, {
+          preferEphemeralSession: false,
+          showInRecents: true,
+        });
 
         if (authResult?.type === 'success' && authResult?.url) {
           await processOAuthCallbackUrl(authResult.url, resolvedLoc);
           return;
         }
 
-        if (authResult?.type === 'cancel') {
-          await new Promise((r) => setTimeout(r, 200));
+        if (authResult?.type === 'cancel' || authResult?.type === 'dismiss') {
+          await new Promise((r) => setTimeout(r, 650));
           if (!oauthCallbackReceivedRef.current && !isProcessingOAuthRef.current && !oauthCompletedRef.current) {
+            const initialUrl = await Linking.getInitialURL().catch(() => null);
+            if (initialUrl && (initialUrl.includes('code=') || initialUrl.includes('access_token='))) {
+              await processOAuthCallbackUrl(initialUrl, resolvedLoc);
+              return;
+            }
+            const { data: sessionSnap } = await supabaseAuth.auth
+              .getSession()
+              .catch(() => ({ data: { session: null } }));
+            if (sessionSnap?.session?.user && sessionSnap?.session?.access_token) {
+              await verifyAndCompleteLogin(
+                sessionSnap.session.user,
+                sessionSnap.session.access_token,
+                resolvedLoc,
+                sessionSnap.session.refresh_token
+              );
+              return;
+            }
             await supabaseAuth.auth.signOut({ scope: 'local' }).catch(() => {});
             setGoogleLoading(false);
             setLoginError(
@@ -780,7 +813,7 @@ export const LoginScreen: React.FC<{
           return;
         }
 
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => setTimeout(r, 650));
         if (!oauthCallbackReceivedRef.current && !isProcessingOAuthRef.current && !oauthCompletedRef.current) {
           const { data: sessionSnap } = await supabaseAuth.auth
             .getSession()
@@ -1040,8 +1073,6 @@ export const LoginScreen: React.FC<{
                     full_name: googleName,
                     role: 'user',
                     is_verified: false,
-                    is_premium: false,
-                    can_order: false,
                     profile_photo_url: googlePhoto,
                   },
                 ],
@@ -1070,7 +1101,8 @@ export const LoginScreen: React.FC<{
       }
 
       const rawName = dbUser?.full_name || googleName;
-      const finalLocation = overrideLocation || locationData || (await resolveActiveLocation());
+      const finalLocation =
+        overrideLocation || latestLocationRef.current || locationData || (await resolveActiveLocation());
 
       const ok = await loginUser(
         token,
@@ -1251,16 +1283,18 @@ export const LoginScreen: React.FC<{
     }
   };
 
+  processOAuthCallbackRef.current = processOAuthCallbackUrl;
+
   useEffect(() => {
     if (initialOAuthUrl) {
-      processOAuthCallbackUrl(initialOAuthUrl);
+      processOAuthCallbackRef.current?.(initialOAuthUrl, latestLocationRef.current);
       onConsumeOAuthUrl?.();
     }
   }, [initialOAuthUrl]);
 
   useEffect(() => {
     const handleUrlEvent = (event: { url: string }) => {
-      if (event?.url) processOAuthCallbackUrl(event.url);
+      if (event?.url) processOAuthCallbackRef.current?.(event.url, latestLocationRef.current);
     };
     const sub = Linking.addEventListener('url', handleUrlEvent);
 
