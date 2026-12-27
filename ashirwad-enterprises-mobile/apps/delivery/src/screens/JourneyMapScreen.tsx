@@ -14,6 +14,7 @@ import {
   Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
 import { formatCurrency } from '@ashirwad/utils';
 import { persistentCache } from '@ashirwad/api';
 import {
@@ -62,6 +63,7 @@ const getExpectedCodAmount = (order: any): number => {
 export const JourneyMapScreen: React.FC<{ route: any; navigation: any }> = ({
   route,
 }) => {
+  const ft = useFestivalTheme();
   const { order } = route.params || {};
 
   const address =
@@ -296,12 +298,12 @@ export const JourneyMapScreen: React.FC<{ route: any; navigation: any }> = ({
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: ft.bg }]}
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
     >
       {/* ==================== LIGHT FESTIVE ROUTE HERO ==================== */}
-      <View style={styles.heroCard}>
+      <View style={[styles.heroCard, { backgroundColor: ft.heroBg, borderColor: ft.border }]}>
         <View style={styles.heroTopRow}>
           <View style={styles.liveTag}>
             <View style={styles.liveTagDot} />

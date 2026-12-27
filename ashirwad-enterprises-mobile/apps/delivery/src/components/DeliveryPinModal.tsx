@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppLockService } from '@ashirwad/auth';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
 
 export type PinModalMode = 'create' | 'change' | 'verify';
 
@@ -49,6 +50,7 @@ export const DeliveryPinModal: React.FC<DeliveryPinModalProps> = ({
   onSuccess,
   onCancel,
 }) => {
+  const ft = useFestivalTheme();
   const [step, setStep] = useState<Step>('enter_new');
   const [pin, setPin] = useState('');
   const [draftNewPin, setDraftNewPin] = useState('');
@@ -176,15 +178,20 @@ export const DeliveryPinModal: React.FC<DeliveryPinModalProps> = ({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onCancel}>
       <View style={styles.overlay}>
-        <View style={styles.sheet}>
-          <View style={styles.handle} />
+        <View style={[styles.sheet, { backgroundColor: ft.heroBg, borderColor: ft.border }]}>
+          <View style={[styles.handle, { backgroundColor: ft.border }]} />
 
           <TouchableOpacity onPress={onCancel} style={styles.closeBtn}>
             <Ionicons name="close" size={19} color={COLORS.textMuted} />
           </TouchableOpacity>
 
-          <View style={styles.iconCircle}>
-            <Ionicons name="lock-closed" size={24} color={COLORS.primary} />
+          <View
+            style={[
+              styles.iconCircle,
+              { backgroundColor: ft.primarySoft, borderColor: ft.primaryBorder },
+            ]}
+          >
+            <Ionicons name="lock-closed" size={24} color={ft.primary} />
           </View>
 
           <Text style={styles.title}>{heading}</Text>
@@ -201,7 +208,8 @@ export const DeliveryPinModal: React.FC<DeliveryPinModalProps> = ({
                   key={i}
                   style={[
                     styles.dot,
-                    filled && styles.dotFilled,
+                    { borderColor: ft.primaryBorder },
+                    filled && { backgroundColor: ft.primary, borderColor: ft.primary },
                     errorMsg && styles.dotError,
                   ]}
                 />
@@ -211,7 +219,7 @@ export const DeliveryPinModal: React.FC<DeliveryPinModalProps> = ({
 
           <View style={styles.statusSlot}>
             {busy ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
+              <ActivityIndicator size="small" color={ft.primary} />
             ) : errorMsg ? (
               <Text style={styles.errorText}>{errorMsg}</Text>
             ) : null}

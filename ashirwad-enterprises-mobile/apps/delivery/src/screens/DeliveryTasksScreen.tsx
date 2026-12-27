@@ -16,6 +16,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
 import { formatCurrency } from '@ashirwad/utils';
 import { deliveryApi } from '@ashirwad/api';
 import { Order, DeliveryStatus } from '@ashirwad/types';
@@ -149,6 +150,7 @@ export const DeliveryTasksScreen: React.FC<{
   onActiveTasksCountChange,
   refreshTrigger = 0,
 }) => {
+  const ft = useFestivalTheme();
   const [orders, setOrders] = useState<Order[]>([]);
   const [stats, setStats] = useState<any>({});
   const [loading, setLoading] = useState(true);
@@ -215,9 +217,14 @@ export const DeliveryTasksScreen: React.FC<{
   const [remainingTime, setRemainingTime] = useState({ hours: 0, minutes: 0, isPassed: false });
   const [todayIstDate, setTodayIstDate] = useState(() => new Date().toISOString().split('T')[0]);
 
+  const getPartnerUuid = useCallback(() => {
+    return partner?.id || partnerId || partner?.delivery_partner_id || '';
+  }, [partner?.id, partnerId, partner?.delivery_partner_id]);
+
   const checkDashboardBlocking = useCallback(async () => {
     try {
-      const pid = partner?.delivery_partner_id || partner?.id || partnerId;
+      const pid = getPartnerUuid();
+      const legacyPid = partner?.delivery_partner_id;
       const config = await deliveryApi.getDashboardBlockingConfig();
 
       const normalizedBlockTime = config.blockTime || '17:30';
@@ -235,31 +242,40 @@ export const DeliveryTasksScreen: React.FC<{
 
       setDashboardBlocked(config.isBlocked);
 
-      if (config.isBlocked && pid) {
+      if (config.isBlocked && (pid || legacyPid)) {
         const today = config.todayIst;
         const sanitizeKey = (s: string) => s.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const sessionKey = `db_unlock_${sanitizeKey(pid)}_${sanitizeKey(today)}`;
-        try {
-          const stored = await SecureStore.getItemAsync(sessionKey);
-          if (stored) {
-            const session = JSON.parse(stored);
-            if (
-              session.today === today &&
-              (session.blockTime === normalizedBlockTime || session.blockTime + ':00' === config.rawBlockTime)
-            ) {
-              setDashboardLocked(false);
-              setDashboardBlocked(true);
-              return;
+        const keysToCheck = [
+          pid ? `db_unlock_${sanitizeKey(pid)}_${sanitizeKey(today)}` : null,
+          legacyPid && legacyPid !== pid
+            ? `db_unlock_${sanitizeKey(legacyPid)}_${sanitizeKey(today)}`
+            : null,
+        ].filter(Boolean) as string[];
+
+        for (const sessionKey of keysToCheck) {
+          try {
+            const stored = await SecureStore.getItemAsync(sessionKey);
+            if (stored) {
+              const session = JSON.parse(stored);
+              if (
+                session.today === today &&
+                (session.blockTime === normalizedBlockTime ||
+                  `${session.blockTime}:00` === config.rawBlockTime)
+              ) {
+                setDashboardLocked(false);
+                setDashboardBlocked(true);
+                return;
+              }
             }
-          }
-        } catch {}
+          } catch {}
+        }
       }
 
       setDashboardLocked(config.isBlocked);
     } catch (err) {
       console.warn('Failed to check dashboard blocking:', err);
     }
-  }, [partner?.delivery_partner_id, partner?.id, partnerId]);
+  }, [getPartnerUuid, partner?.delivery_partner_id]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -267,6 +283,14 @@ export const DeliveryTasksScreen: React.FC<{
       const indiaTime = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
       const curH = indiaTime.getUTCHours();
       const curM = indiaTime.getUTCMinutes();
+      const y = indiaTime.getUTCFullYear();
+      const mon = String(indiaTime.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(indiaTime.getUTCDate()).padStart(2, '0');
+      const liveTodayIst = `${y}-${mon}-${d}`;
+      if (liveTodayIst !== todayIstDate) {
+        setTodayIstDate(liveTodayIst);
+      }
+
       const [bh, bm] = blockTime.split(':').map(Number);
       const currentMins = curH * 60 + curM;
       const blockMins = (bh || 17) * 60 + (bm || 30);
@@ -283,16 +307,17 @@ export const DeliveryTasksScreen: React.FC<{
       });
 
       if (isBlockingEnabled && isPassed && !dashboardLocked) {
-        const pid = partner?.delivery_partner_id || partner?.id || partnerId;
-        const today = todayIstDate;
+        const pid = getPartnerUuid();
         const sanitizeKey = (s: string) => s.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const sessionKey = `db_unlock_${sanitizeKey(pid)}_${sanitizeKey(today)}`;
+        const sessionKey = `db_unlock_${sanitizeKey(pid)}_${sanitizeKey(liveTodayIst)}`;
         SecureStore.getItemAsync(sessionKey)
           .then((stored) => {
             if (stored) {
               try {
                 const session = JSON.parse(stored);
-                if (session.today === today) return;
+                if (session.today === liveTodayIst && session.blockTime === blockTime) {
+                  return;
+                }
               } catch {}
             }
             setDashboardLocked(true);
@@ -304,7 +329,7 @@ export const DeliveryTasksScreen: React.FC<{
     }, 10000);
 
     return () => clearInterval(timer);
-  }, [blockTime, isBlockingEnabled, dashboardLocked, partner?.delivery_partner_id, partner?.id, partnerId, todayIstDate]);
+  }, [blockTime, isBlockingEnabled, dashboardLocked, getPartnerUuid, todayIstDate]);
 
   useEffect(() => {
     checkDashboardBlocking();
@@ -1282,7 +1307,7 @@ export const DeliveryTasksScreen: React.FC<{
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: ft.bg }]}>
       {loading ? (
         <View style={styles.loadingWrap}>
           <View style={styles.loadingCard}>
@@ -1485,9 +1510,11 @@ export const DeliveryTasksScreen: React.FC<{
       <DashboardBlockLockModal
         isBlocked={dashboardLocked}
         blockTime={blockTime}
-        partnerId={partner?.delivery_partner_id || partner?.id || partnerId}
+        partnerId={getPartnerUuid()}
+        partnerCode={partner?.delivery_partner_id}
         unsettledAmount={codCollected}
         todayIst={todayIstDate}
+        onRefreshStatus={checkDashboardBlocking}
         onUnlock={() => {
           setDashboardLocked(false);
           setDashboardBlocked(true);

@@ -4126,51 +4126,104 @@ export const deliveryApi = {
     message: string;
     error?: string;
   }> {
-    const cleanKey = (accessKey || '').trim().toUpperCase();
+    const cleanKey = (accessKey || '').replace(/\s+/g, '').toUpperCase();
     if (!cleanKey) {
       return { canAccess: false, message: 'Please enter an access key' };
     }
 
-    // 1. Try backend route first
+    // Always resolve the delivery partner's UUID safely first.
+    // The backend & delivery_partner_access_keys table store partner_id as UUID (delivery_partners.id),
+    // NOT the human-readable code (DP-...).
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    let partnerUuid = String(partnerId || '').trim();
+    if (partnerUuid && !UUID_RE.test(partnerUuid)) {
+      try {
+        const { data: dp } = await supabase
+          .from('delivery_partners')
+          .select('id')
+          .eq('delivery_partner_id', partnerUuid)
+          .maybeSingle();
+        if (dp?.id) {
+          partnerUuid = dp.id;
+        }
+      } catch (_) {}
+    }
+
+    // 1. Try backend route first (with resolved UUID)
+    let backendResponded = false;
     try {
       const res = await apiClient.post(
         '/api/dashboard-blocking/check-dashboard-access',
         {
-          partnerId,
+          partnerId: partnerUuid,
           accessKey: cleanKey,
         },
-        { timeout: 4000 }
+        { timeout: 8000 }
       );
-      if (res.data) {
-        return {
-          canAccess: Boolean(res.data.canAccess),
-          message: res.data.message || (res.data.canAccess ? 'Access granted' : 'Access denied'),
-          error: res.data.error,
-        };
+      if (res.data && typeof res.data.canAccess === 'boolean') {
+        backendResponded = true;
+        if (res.data.canAccess) {
+          return {
+            canAccess: true,
+            message: res.data.message || 'Access granted',
+          };
+        }
+        // Only short-circuit on definitive key errors when we have a valid UUID;
+        // otherwise let direct Supabase fallback verify cleanly.
+        const msg = String(res.data.message || res.data.error || '').toLowerCase();
+        const isDefinitiveDenial =
+          msg.includes('already been used') ||
+          msg.includes('already used') ||
+          msg.includes('expired');
+        if (isDefinitiveDenial || UUID_RE.test(partnerUuid)) {
+          return {
+            canAccess: false,
+            message: res.data.message || res.data.error || 'Access denied',
+            error: res.data.error,
+          };
+        }
       }
     } catch (_) {}
 
     // 2. Direct Supabase query and update fallback
     try {
-      let partnerUuid = partnerId;
-      if (partnerId.startsWith('DP-') || !partnerId.includes('-')) {
-        const { data: dp } = await supabase
-          .from('delivery_partners')
-          .select('id')
-          .or(`delivery_partner_id.eq.${partnerId},id.eq.${partnerId}`)
-          .maybeSingle();
-        if (dp?.id) partnerUuid = dp.id;
+      if (!UUID_RE.test(partnerUuid)) {
+        return {
+          canAccess: false,
+          message: backendResponded
+            ? 'Invalid access key. Please check and try again.'
+            : 'Unable to identify your delivery partner account. Please sign out and sign back in.',
+        };
       }
 
-      // Query access key
+      // Query access key (case-insensitive to prevent mismatch)
       const { data: keyData, error: keyError } = await supabase
         .from('delivery_partner_access_keys')
         .select('*')
-        .eq('access_key', cleanKey)
+        .ilike('access_key', cleanKey)
         .eq('partner_id', partnerUuid)
         .maybeSingle();
 
-      if (keyError || !keyData) {
+      if (keyError) {
+        return {
+          canAccess: false,
+          message: keyError.message || 'Unable to verify access key right now. Please try again.',
+        };
+      }
+
+      if (!keyData) {
+        // Check if this key exists for a different partner to give a clearer error
+        const { data: otherKey } = await supabase
+          .from('delivery_partner_access_keys')
+          .select('id, partner_id')
+          .ilike('access_key', cleanKey)
+          .maybeSingle();
+        if (otherKey && otherKey.partner_id !== partnerUuid) {
+          return {
+            canAccess: false,
+            message: 'This access key was issued for a different delivery partner account.',
+          };
+        }
         return { canAccess: false, message: 'Invalid access key. Please check and try again.' };
       }
 
@@ -4192,13 +4245,21 @@ export const deliveryApi = {
       }
 
       // Mark single-use key as used
-      await supabase
+      const { error: updateError } = await supabase
         .from('delivery_partner_access_keys')
         .update({
           is_used: true,
           used_at: new Date().toISOString(),
         })
-        .eq('id', keyData.id);
+        .eq('id', keyData.id)
+        .eq('is_used', false);
+
+      if (updateError) {
+        return {
+          canAccess: false,
+          message: 'Failed to redeem access key. Please try again.',
+        };
+      }
 
       return { canAccess: true, message: 'Access granted' };
     } catch (err: any) {

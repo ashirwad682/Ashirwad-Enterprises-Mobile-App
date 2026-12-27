@@ -75,6 +75,7 @@ import { VersionDetailsScreen } from './src/screens/VersionDetailsScreen';
 import { RefundsScreen } from './src/screens/RefundsScreen';
 import { MobilePushBanner } from './src/components/MobilePushBanner';
 import { pushNotificationService } from './src/services/PushNotificationService';
+import { syncFestivalAppIcon } from './src/services/festivalIconService';
 import {
   GitReleaseUpdateService,
   compareSemver,
@@ -116,8 +117,8 @@ type Tab = 'Home' | 'Products' | 'Cart' | 'Orders' | 'Wallet' | 'Profile';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const DRAWER_WIDTH = Math.min(340, Math.floor(SCREEN_WIDTH * 0.84));
 
-const CURRENT_APP_VERSION = '3.0.2';
-const CURRENT_APP_BUILD = '32';
+const CURRENT_APP_VERSION = '3.1.0';
+const CURRENT_APP_BUILD = '33';
 
 const getEffectiveAppVersion = (): string => {
   const nativeVer = Application.nativeApplicationVersion;
@@ -176,6 +177,17 @@ function MainApp() {
 
   const effectiveVersion = useMemo(() => getEffectiveAppVersion(), []);
   const effectiveBuild = useMemo(() => getEffectiveAppBuild(), []);
+
+  // Auto-sync festival app icon on cold launch & every foreground resume (zero app update needed)
+  useEffect(() => {
+    syncFestivalAppIcon().catch(() => {});
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        syncFestivalAppIcon().catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   // Update availability state from GitHub Releases & backend / Supabase
   const [availableUpdate, setAvailableUpdate] = useState<{

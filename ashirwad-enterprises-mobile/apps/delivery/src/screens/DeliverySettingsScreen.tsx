@@ -12,6 +12,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
 import { deliveryApi, persistentCache } from '@ashirwad/api';
 import {
   AppLockService,
@@ -71,6 +72,7 @@ export const DeliverySettingsScreen: React.FC<{
   onLogout?: () => void;
   onLockAppNow?: () => void;
 }> = ({ partner, navigation, onLogout, onLockAppNow }) => {
+  const ft = useFestivalTheme();
   const partnerId = partner?.id || partner?.delivery_partner_id || '';
   const [settings, setSettings] = useState<DeliverySettings>(() => {
     const saved = persistentCache.getSync<DeliverySettings>(SETTINGS_STORAGE_KEY);
@@ -279,14 +281,14 @@ export const DeliverySettingsScreen: React.FC<{
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: ft.bg }]}
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
     >
       {/* Hero Summary Card */}
-      <View style={styles.heroCard}>
-        <View style={styles.heroIconWrap}>
-          <Ionicons name="settings" size={22} color={COLORS.primary} />
+      <View style={[styles.heroCard, { backgroundColor: ft.heroBg, borderColor: ft.border }]}>
+        <View style={[styles.heroIconWrap, { backgroundColor: ft.primarySoft, borderColor: ft.primaryBorder }]}>
+          <Ionicons name="settings" size={22} color={ft.primary} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.heroTitle}>App Settings</Text>

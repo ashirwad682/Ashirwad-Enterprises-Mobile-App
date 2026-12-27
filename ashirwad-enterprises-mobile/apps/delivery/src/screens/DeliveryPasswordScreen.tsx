@@ -13,6 +13,7 @@ import {
   Keyboard,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
 import { deliveryApi } from '@ashirwad/api';
 
 const COLORS = {
@@ -59,6 +60,7 @@ export const DeliveryPasswordScreen: React.FC<{
   partner?: any;
   navigation?: any;
 }> = ({ partner, navigation }) => {
+  const ft = useFestivalTheme();
   const partnerId = partner?.id || '';
   const email = partner?.email || '';
 
@@ -253,15 +255,15 @@ export const DeliveryPasswordScreen: React.FC<{
       style={styles.flex}
     >
       <ScrollView
-        style={styles.container}
+        style={[styles.container, { backgroundColor: ft.bg }]}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         {/* Hero Header */}
-        <View style={styles.heroCard}>
-          <View style={styles.heroIconWrap}>
-            <Ionicons name="shield-checkmark" size={24} color={COLORS.primary} />
+        <View style={[styles.heroCard, { backgroundColor: ft.heroBg, borderColor: ft.border }]}>
+          <View style={[styles.heroIconWrap, { backgroundColor: ft.primarySoft, borderColor: ft.primaryBorder }]}>
+            <Ionicons name="shield-checkmark" size={24} color={ft.primary} />
           </View>
           <Text style={styles.heroTitle}>Account Security & Password</Text>
           <Text style={styles.heroSub}>

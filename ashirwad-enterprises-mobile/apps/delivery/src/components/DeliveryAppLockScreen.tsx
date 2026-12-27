@@ -15,6 +15,8 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { AppLockService, BiometricService, BiometricCapabilities } from '@ashirwad/auth';
 import { DeliveryPinModal } from './DeliveryPinModal';
+import { WinterSnowOverlay } from './WinterSnowOverlay';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
 
 const COLORS = {
   bg: '#FDF4F5',
@@ -37,6 +39,7 @@ export const DeliveryAppLockScreen: React.FC<{
   onUnlock: () => void;
   onLogout: () => void;
 }> = ({ visible, partner, onUnlock, onLogout }) => {
+  const ft = useFestivalTheme();
   const partnerId = partner?.id || '';
   const name = partner?.name || 'Delivery Partner';
   const photoUrl = partner?.profile_photo_url || null;
@@ -129,29 +132,42 @@ export const DeliveryAppLockScreen: React.FC<{
   };
 
   return (
-    <View style={styles.container}>
-      <SafeAreaView style={styles.topSafe} />
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.bg} />
+    <View style={[styles.container, { backgroundColor: ft.bg }]}>
+      <SafeAreaView style={[styles.topSafe, { backgroundColor: ft.bg }]} />
+      <StatusBar barStyle="dark-content" backgroundColor={ft.bg} />
+      <WinterSnowOverlay active={ft.isWinter} />
 
       <View style={styles.inner}>
         {/* Lock Badge */}
-        <View style={styles.lockPill}>
-          <Ionicons name="shield-checkmark" size={14} color={COLORS.primary} />
-          <Text style={styles.lockPillText}>APP LOCKED</Text>
+        <View
+          style={[
+            styles.lockPill,
+            { backgroundColor: ft.primarySoft, borderColor: ft.primaryBorder },
+          ]}
+        >
+          <Ionicons name="shield-checkmark" size={14} color={ft.primary} />
+          <Text style={[styles.lockPillText, { color: ft.primary }]}>APP LOCKED</Text>
         </View>
 
         {/* Partner Avatar */}
-        <Animated.View style={[styles.avatarRing, { transform: [{ scale: pulseAnim }] }]}>
-          <View style={styles.avatar}>
+        <Animated.View
+          style={[
+            styles.avatarRing,
+            { borderColor: ft.primaryBorder, transform: [{ scale: pulseAnim }] },
+          ]}
+        >
+          <View style={[styles.avatar, { backgroundColor: ft.primarySoft }]}>
             {photoUrl ? (
               <Image source={{ uri: photoUrl }} style={styles.avatarImg} resizeMode="cover" />
             ) : (
-              <Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text>
+              <Text style={[styles.avatarText, { color: ft.primary }]}>
+                {name.charAt(0).toUpperCase()}
+              </Text>
             )}
           </View>
         </Animated.View>
 
-        <Text style={styles.title}>Ashirwad Delivery</Text>
+        <Text style={styles.title}>Ashirwad Go</Text>
         <Text style={styles.subtitle}>Welcome back, {name}</Text>
         <Text style={styles.hint}>Verify your identity to access orders & deliveries</Text>
 
@@ -166,7 +182,7 @@ export const DeliveryAppLockScreen: React.FC<{
         {useBiometrics && (
           <TouchableOpacity
             activeOpacity={0.85}
-            style={styles.primaryBtn}
+            style={[styles.primaryBtn, { backgroundColor: ft.primary, shadowColor: ft.primary }]}
             onPress={triggerBiometricUnlock}
             disabled={authBusy}
           >
@@ -185,7 +201,11 @@ export const DeliveryAppLockScreen: React.FC<{
         {hasPin && (
           <TouchableOpacity
             activeOpacity={0.8}
-            style={useBiometrics ? styles.secondaryBtn : styles.primaryBtn}
+            style={
+              useBiometrics
+                ? [styles.secondaryBtn, { borderColor: ft.border }]
+                : [styles.primaryBtn, { backgroundColor: ft.primary, shadowColor: ft.primary }]
+            }
             onPress={() => setPinModalVisible(true)}
           >
             <Ionicons

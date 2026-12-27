@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
   KeyboardAvoidingView,
   ScrollView,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { deliveryApi } from '@ashirwad/api';
 import * as SecureStore from 'expo-secure-store';
 
@@ -18,8 +19,10 @@ interface DashboardBlockLockModalProps {
   isBlocked: boolean;
   blockTime?: string;
   partnerId: string;
+  partnerCode?: string;
   unsettledAmount?: number;
   todayIst?: string;
+  onRefreshStatus?: () => Promise<void> | void;
   onUnlock: () => void;
 }
 
@@ -29,14 +32,27 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
   isBlocked,
   blockTime = '17:30',
   partnerId,
+  partnerCode,
   unsettledAmount = 0,
   todayIst,
+  onRefreshStatus,
   onUnlock,
 }) => {
   const [accessKey, setAccessKey] = useState('');
   const [unlocking, setUnlocking] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isBlocked) {
+      setError(null);
+      setSuccessMessage(null);
+      setUnlocking(false);
+      setRefreshingStatus(false);
+      setAccessKey('');
+    }
+  }, [isBlocked]);
 
   if (!isBlocked) return null;
 
@@ -48,13 +64,35 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
     const minute = parts[1] || '00';
     const ampm = hour >= 12 ? 'PM' : 'AM';
     const displayHour = hour % 12 || 12;
-    return `${displayHour}:${minute} ${ampm}`;
+    return `${displayHour}:${minute.padStart(2, '0')} ${ampm}`;
+  };
+
+  const getIstToday = () => {
+    if (todayIst) return todayIst;
+    const indiaTime = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    const y = indiaTime.getUTCFullYear();
+    const mon = String(indiaTime.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(indiaTime.getUTCDate()).padStart(2, '0');
+    return `${y}-${mon}-${d}`;
+  };
+
+  const handleRefreshStatus = async () => {
+    if (!onRefreshStatus || refreshingStatus) return;
+    try {
+      setRefreshingStatus(true);
+      setError(null);
+      await onRefreshStatus();
+    } catch {
+      setError('Unable to check status right now. Please try again.');
+    } finally {
+      setRefreshingStatus(false);
+    }
   };
 
   const handleUnlock = async () => {
-    const cleanKey = accessKey.trim().toUpperCase();
+    const cleanKey = accessKey.replace(/\s+/g, '').toUpperCase();
     if (!cleanKey) {
-      setError('Please enter an access key');
+      setError('Please enter your access key');
       return;
     }
 
@@ -70,39 +108,50 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
         const lowerError = errorText.toLowerCase();
 
         if (lowerError.includes('already used') || lowerError.includes('already been used')) {
-          setError('This access key has already been used. Please contact the admin to get a new one.');
+          setError('This access key has already been used. Please contact your admin for a new one.');
         } else if (lowerError.includes('expired')) {
-          setError('This access key has expired. Please contact the admin to get a new one.');
+          setError('This access key has expired. Please contact your admin for a new one.');
+        } else if (lowerError.includes('different delivery partner')) {
+          setError('This access key was issued for a different partner account.');
         } else if (lowerError.includes('invalid')) {
-          setError('Invalid access key. Please check and try again.');
+          setError('Invalid access key. Please double-check the code and try again.');
         } else {
           setError(errorText);
         }
         return;
       }
 
-      // Access granted - save unlock session to SecureStore
-      const today = todayIst || new Date().toISOString().split('T')[0];
-      const storageKey = `db_unlock_${sanitizeKey(partnerId)}_${sanitizeKey(today)}`;
+      // Access granted - save unlock session to SecureStore for today's IST block window
+      const today = getIstToday();
+      const payload = JSON.stringify({
+        unlockedAt: new Date().toISOString(),
+        blockTime: blockTime,
+        partnerId: partnerId,
+        today: today,
+      });
+
       try {
-        await SecureStore.setItemAsync(
-          storageKey,
-          JSON.stringify({
-            unlockedAt: new Date().toISOString(),
-            blockTime: blockTime,
-            partnerId: partnerId,
-            today: today,
-          })
-        );
+        if (partnerId) {
+          await SecureStore.setItemAsync(
+            `db_unlock_${sanitizeKey(partnerId)}_${sanitizeKey(today)}`,
+            payload
+          );
+        }
+        if (partnerCode && partnerCode !== partnerId) {
+          await SecureStore.setItemAsync(
+            `db_unlock_${sanitizeKey(partnerCode)}_${sanitizeKey(today)}`,
+            payload
+          );
+        }
       } catch (_) {}
 
-      setSuccessMessage('Access key verified! Dashboard unlocking...');
+      setSuccessMessage('Access key verified! Unlocking dashboard...');
       setAccessKey('');
       setError(null);
 
       setTimeout(() => {
         onUnlock();
-      }, 900);
+      }, 650);
     } catch (err: any) {
       setError(err?.message || 'Failed to verify access key');
     } finally {
@@ -130,62 +179,96 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.card}>
-            {/* Decorative top gradient bar */}
+            {/* Decorative top accent bar */}
             <View style={styles.topAccentBar} />
 
             {/* Lock Icon */}
             <View style={styles.iconCircle}>
-              <Text style={styles.iconEmoji}>🔐</Text>
+              <Ionicons name="shield-checkmark" size={30} color="#E11D48" />
             </View>
 
             {/* Header Title */}
+            <View style={styles.statusPill}>
+              <View style={styles.statusDot} />
+              <Text style={styles.statusPillText}>DAILY CUTOFF ACTIVE</Text>
+            </View>
+
             <Text style={styles.title}>Access Restricted</Text>
 
             <Text style={styles.subtitle}>
-              The delivery dashboard is temporarily restricted after{' '}
-              <Text style={{ fontWeight: '700', color: '#1E293B' }}>{displayTime}</Text> for
-              settlement of your collected money.{'\n'}Enter your access key to continue.
+              The delivery dashboard is restricted after{' '}
+              <Text style={{ fontWeight: '800', color: '#0F172A' }}>{displayTime} IST</Text> for
+              daily cash settlement. Enter your one-time access key to continue.
             </Text>
 
             {/* Daily Restriction Info Box */}
             <View style={styles.timeInfoBox}>
-              <Text style={{ fontSize: 16 }}>⏰</Text>
-              <Text style={styles.timeInfoText}>Daily restriction: {displayTime} onwards</Text>
+              <View style={styles.timeIconWrap}>
+                <Ionicons name="time-outline" size={16} color="#E11D48" />
+              </View>
+              <Text style={styles.timeInfoText}>
+                Daily restriction: {displayTime} IST onwards
+              </Text>
             </View>
 
             {/* Unsettled Cash Alert if amount > 0 */}
             {unsettledAmount > 0 && (
               <View style={styles.cashAlertBox}>
                 <Text style={styles.cashAlertLabel}>Pending COD Cash in Hand</Text>
-                <Text style={styles.cashAlertValue}>₹{unsettledAmount.toLocaleString('en-IN')}</Text>
-                <Text style={styles.cashAlertHint}>Deposit cash at Patna Central Depot for clearance</Text>
+                <Text style={styles.cashAlertValue}>
+                  ₹{unsettledAmount.toLocaleString('en-IN')}
+                </Text>
+                <Text style={styles.cashAlertHint}>
+                  Deposit cash at depot for clearance
+                </Text>
               </View>
             )}
 
             {/* Access Key Input */}
             <View style={styles.inputGroup}>
               <Text style={styles.inputLabel}>ACCESS KEY</Text>
-              <TextInput
-                style={[styles.input, error ? styles.inputError : null]}
-                placeholder="Enter your access key"
-                placeholderTextColor="#9CA3AF"
-                value={accessKey}
-                onChangeText={(text) => {
-                  setAccessKey(text.toUpperCase());
-                  if (error) setError(null);
-                }}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                maxLength={16}
-                returnKeyType="done"
-                onSubmitEditing={handleUnlock}
-              />
+              <View
+                style={[
+                  styles.inputShell,
+                  error ? styles.inputError : null,
+                  successMessage ? styles.inputSuccess : null,
+                ]}
+              >
+                <Ionicons name="key-outline" size={18} color="#64748B" />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Enter access key"
+                  placeholderTextColor="#94A3B8"
+                  value={accessKey}
+                  onChangeText={(text) => {
+                    const cleaned = text.replace(/\s+/g, '').toUpperCase();
+                    setAccessKey(cleaned);
+                    if (error) setError(null);
+                  }}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={24}
+                  returnKeyType="done"
+                  onSubmitEditing={handleUnlock}
+                />
+                {accessKey.length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setAccessKey('');
+                      setError(null);
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Ionicons name="close-circle" size={18} color="#94A3B8" />
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
 
             {/* Error Banner */}
             {error && (
               <View style={styles.errorBox}>
-                <Text style={styles.errorIcon}>⚠</Text>
+                <Ionicons name="alert-circle" size={16} color="#DC2626" style={{ marginTop: 1 }} />
                 <Text style={styles.errorText}>{error}</Text>
               </View>
             )}
@@ -193,7 +276,7 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
             {/* Success Banner */}
             {successMessage && (
               <View style={styles.successBox}>
-                <Text style={styles.successIcon}>✓</Text>
+                <Ionicons name="checkmark-circle" size={16} color="#059669" />
                 <Text style={styles.successText}>{successMessage}</Text>
               </View>
             )}
@@ -211,28 +294,50 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
               {unlocking ? (
                 <View style={styles.btnLoadingRow}>
                   <ActivityIndicator color="#FFFFFF" size="small" style={{ marginRight: 8 }} />
-                  <Text style={styles.unlockButtonText}>VERIFYING...</Text>
+                  <Text style={styles.unlockButtonText}>Verifying Key...</Text>
                 </View>
               ) : (
-                <Text style={styles.unlockButtonText}>🔓 UNLOCK DASHBOARD</Text>
+                <View style={styles.btnLoadingRow}>
+                  <Ionicons name="lock-open-outline" size={16} color="#FFFFFF" />
+                  <Text style={styles.unlockButtonText}>Unlock Dashboard</Text>
+                </View>
               )}
             </TouchableOpacity>
 
+            {/* Refresh Status Button */}
+            {onRefreshStatus && (
+              <TouchableOpacity
+                activeOpacity={0.75}
+                style={styles.refreshBtn}
+                onPress={handleRefreshStatus}
+                disabled={refreshingStatus}
+              >
+                {refreshingStatus ? (
+                  <ActivityIndicator color="#2563EB" size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="refresh" size={14} color="#2563EB" />
+                    <Text style={styles.refreshBtnText}>Check Cutoff Status Again</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
+
             {/* One-Time Unlock Notice */}
             <View style={styles.amberNoticeBox}>
-              <Text style={{ fontSize: 16, marginTop: 1 }}>ℹ</Text>
+              <Ionicons name="information-circle" size={17} color="#D97706" style={{ marginTop: 1 }} />
               <View style={{ flex: 1, marginLeft: 8 }}>
                 <Text style={styles.amberNoticeTitle}>One-Time Unlock for Today</Text>
                 <Text style={styles.amberNoticeBody}>
-                  Once you unlock the dashboard with your access key, you won't be asked again until
-                  the next block period. Your access key can only be used once.
+                  Once unlocked with your access key, you won't be asked again until the next
+                  cutoff period. Each key can only be used once.
                 </Text>
               </View>
             </View>
 
             {/* Lost Key Support Text */}
             <Text style={styles.supportText}>
-              Lost your access key? Contact your administrator for assistance.
+              Need a new access key? Contact your depot administrator.
             </Text>
           </View>
         </ScrollView>
@@ -244,28 +349,30 @@ export const DashboardBlockLockModal: React.FC<DashboardBlockLockModalProps> = (
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 39, 0.78)',
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
   },
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
-    paddingVertical: 40,
+    padding: 18,
+    paddingVertical: 36,
   },
   card: {
     width: '100%',
-    maxWidth: 440,
+    maxWidth: 420,
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 24,
+    borderRadius: 24,
+    padding: 22,
     paddingTop: 28,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 16 },
-    shadowOpacity: 0.35,
-    shadowRadius: 28,
-    elevation: 16,
+    borderWidth: 1,
+    borderColor: '#F0E6DE',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.22,
+    shadowRadius: 24,
+    elevation: 14,
     overflow: 'hidden',
     position: 'relative',
   },
@@ -275,19 +382,42 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 5,
-    backgroundColor: '#EA580C',
+    backgroundColor: '#FF5C77',
   },
   iconCircle: {
-    width: 66,
-    height: 66,
-    borderRadius: 18,
-    backgroundColor: '#DBEAFE',
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    backgroundColor: '#FFF1F2',
+    borderWidth: 1,
+    borderColor: '#FECDD3',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 12,
   },
-  iconEmoji: {
-    fontSize: 32,
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFF1F2',
+    borderColor: '#FECDD3',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginBottom: 8,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#E11D48',
+  },
+  statusPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#E11D48',
+    letterSpacing: 0.6,
   },
   title: {
     fontSize: 22,
@@ -298,45 +428,55 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 13,
-    color: '#64748B',
+    color: '#475569',
     textAlign: 'center',
-    marginTop: 8,
+    marginTop: 6,
     lineHeight: 19,
-    paddingHorizontal: 8,
+    paddingHorizontal: 4,
   },
   timeInfoBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F1F5F9',
-    borderColor: '#E2E8F0',
+    backgroundColor: '#FFF9F2',
+    borderColor: '#F0E6DE',
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingVertical: 10,
-    paddingHorizontal: 14,
-    marginTop: 18,
+    paddingHorizontal: 12,
+    marginTop: 16,
     width: '100%',
-    gap: 8,
+    gap: 10,
+  },
+  timeIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: '#FFF1F2',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   timeInfoText: {
-    fontSize: 13,
+    fontSize: 12.5,
     color: '#334155',
     fontWeight: '700',
+    flex: 1,
   },
   cashAlertBox: {
     backgroundColor: '#FFFBEB',
     borderColor: '#FDE68A',
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 12,
-    marginTop: 12,
+    marginTop: 10,
     width: '100%',
     alignItems: 'center',
   },
   cashAlertLabel: {
-    fontSize: 11,
+    fontSize: 10.5,
     color: '#92400E',
-    fontWeight: '700',
+    fontWeight: '800',
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   cashAlertValue: {
     fontSize: 22,
@@ -350,92 +490,92 @@ const styles = StyleSheet.create({
   },
   inputGroup: {
     width: '100%',
-    marginTop: 18,
+    marginTop: 16,
   },
   inputLabel: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
     color: '#475569',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     marginBottom: 6,
   },
-  input: {
+  inputShell: {
+    flexDirection: 'row',
+    alignItems: 'center',
     width: '100%',
-    backgroundColor: '#F8FAFC',
-    borderWidth: 2,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    backgroundColor: '#FDF8F6',
+    borderWidth: 1.5,
+    borderColor: '#E7DDD5',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 50,
+    gap: 10,
+  },
+  input: {
+    flex: 1,
     fontSize: 16,
     fontWeight: '800',
     color: '#0F172A',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    letterSpacing: 2,
-    textAlign: 'center',
+    letterSpacing: 2.2,
+    paddingVertical: 0,
   },
   inputError: {
     borderColor: '#EF4444',
     backgroundColor: '#FEF2F2',
   },
+  inputSuccess: {
+    borderColor: '#10B981',
+    backgroundColor: '#ECFDF5',
+  },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: '#FEE2E2',
+    backgroundColor: '#FEF2F2',
     borderColor: '#FECACA',
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
+    borderRadius: 12,
+    padding: 11,
     marginTop: 12,
     width: '100%',
-  },
-  errorIcon: {
-    fontSize: 14,
-    color: '#991B1B',
-    marginRight: 6,
-    marginTop: 1,
+    gap: 8,
   },
   errorText: {
     flex: 1,
     fontSize: 12,
     color: '#991B1B',
     fontWeight: '600',
-    lineHeight: 16,
+    lineHeight: 16.5,
   },
   successBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#DCFCE7',
-    borderColor: '#BBF7D0',
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
+    borderRadius: 12,
+    padding: 11,
     marginTop: 12,
     width: '100%',
     justifyContent: 'center',
-  },
-  successIcon: {
-    fontSize: 14,
-    color: '#166534',
-    fontWeight: '900',
-    marginRight: 6,
+    gap: 7,
   },
   successText: {
-    fontSize: 12,
-    color: '#166534',
+    fontSize: 12.5,
+    color: '#065F46',
     fontWeight: '700',
   },
   unlockButton: {
     width: '100%',
-    backgroundColor: '#EA580C',
-    paddingVertical: 14,
-    borderRadius: 12,
+    backgroundColor: '#2563EB',
+    height: 48,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 16,
-    shadowColor: '#EA580C',
+    shadowColor: '#2563EB',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.25,
     shadowRadius: 8,
     elevation: 4,
   },
@@ -447,21 +587,38 @@ const styles = StyleSheet.create({
   btnLoadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 7,
   },
   unlockButtonText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
-    letterSpacing: 0.6,
+    letterSpacing: 0.3,
+  },
+  refreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+  },
+  refreshBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2563EB',
   },
   amberNoticeBox: {
     flexDirection: 'row',
-    backgroundColor: '#FEF3C7',
+    backgroundColor: '#FFFBEB',
     borderColor: '#FDE68A',
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 12,
-    marginTop: 16,
+    marginTop: 14,
     width: '100%',
   },
   amberNoticeTitle: {
@@ -473,13 +630,13 @@ const styles = StyleSheet.create({
   amberNoticeBody: {
     fontSize: 11,
     color: '#B45309',
-    lineHeight: 16,
+    lineHeight: 15.5,
   },
   supportText: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: '#64748B',
     textAlign: 'center',
-    marginTop: 14,
+    marginTop: 12,
     lineHeight: 15,
   },
 });

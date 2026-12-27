@@ -18,6 +18,18 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { deliveryApi } from '@ashirwad/api';
+import { safeStore } from '@ashirwad/auth';
+import { useFestivalTheme } from '../context/FestivalThemeContext';
+
+const SAVED_CREDENTIALS_KEY = 'ashirwad_delivery_saved_credentials_v1';
+
+interface SavedCredentials {
+  email: string;
+  password: string;
+  name?: string;
+  partnerCode?: string;
+  savedAt?: string;
+}
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -229,12 +241,36 @@ const vehicleStyles = StyleSheet.create({
 export const DeliveryLoginScreen: React.FC<{
   onLoginSuccess: (partner: any) => void;
 }> = ({ onLoginSuccess }) => {
-  const [email, setEmail] = useState('pathak@gmail.com');
-  const [password, setPassword] = useState('123456');
+  const ft = useFestivalTheme();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberCredentials, setRememberCredentials] = useState(true);
+  const [savedCreds, setSavedCreds] = useState<SavedCredentials | null>(null);
   const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Load saved login credentials from encrypted device storage on mount
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const raw = await safeStore.getItemAsync(SAVED_CREDENTIALS_KEY);
+        if (!raw || !mounted) return;
+        const parsed = JSON.parse(raw) as SavedCredentials;
+        if (parsed?.email && parsed?.password) {
+          setSavedCreds(parsed);
+          setEmail(parsed.email);
+          setPassword(parsed.password);
+          setRememberCredentials(true);
+        }
+      } catch {}
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Forgot Password Modal State
   const [showForgotModal, setShowForgotModal] = useState(false);
@@ -398,12 +434,14 @@ export const DeliveryLoginScreen: React.FC<{
     }, 1650);
   };
 
-  const handleLogin = async () => {
-    if (!email.trim()) {
+  const performLogin = async (loginEmail: string, loginPassword: string, shouldSave: boolean) => {
+    const cleanEmail = loginEmail.trim().toLowerCase();
+    const cleanPassword = loginPassword.trim();
+    if (!cleanEmail) {
       setError('Please enter your registered email address.');
       return;
     }
-    if (!password.trim()) {
+    if (!cleanPassword) {
       setError('Please enter your password.');
       return;
     }
@@ -411,8 +449,22 @@ export const DeliveryLoginScreen: React.FC<{
     setLoading(true);
 
     try {
-      const res = await deliveryApi.login(email.trim().toLowerCase(), password.trim());
+      const res = await deliveryApi.login(cleanEmail, cleanPassword);
       if (res.success && res.deliveryPartner) {
+        if (shouldSave) {
+          const payload: SavedCredentials = {
+            email: cleanEmail,
+            password: cleanPassword,
+            name: res.deliveryPartner.name,
+            partnerCode: res.deliveryPartner.delivery_partner_id,
+            savedAt: new Date().toISOString(),
+          };
+          safeStore.setItemAsync(SAVED_CREDENTIALS_KEY, JSON.stringify(payload)).catch(() => {});
+          setSavedCreds(payload);
+        } else {
+          safeStore.deleteItemAsync(SAVED_CREDENTIALS_KEY).catch(() => {});
+          setSavedCreds(null);
+        }
         setLoading(false);
         triggerLaunchAnimation(res.deliveryPartner);
         return;
@@ -424,6 +476,26 @@ export const DeliveryLoginScreen: React.FC<{
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleLogin = () => {
+    performLogin(email, password, rememberCredentials);
+  };
+
+  const handleQuickLogin = () => {
+    if (!savedCreds) return;
+    setEmail(savedCreds.email);
+    setPassword(savedCreds.password);
+    performLogin(savedCreds.email, savedCreds.password, true);
+  };
+
+  const handleForgetSaved = async () => {
+    try {
+      await safeStore.deleteItemAsync(SAVED_CREDENTIALS_KEY);
+    } catch {}
+    setSavedCreds(null);
+    setEmail('');
+    setPassword('');
   };
 
   const handleForgotPassword = async () => {
@@ -454,9 +526,9 @@ export const DeliveryLoginScreen: React.FC<{
   };
 
   return (
-    <View style={styles.root}>
-      <SafeAreaView style={styles.topSafe} />
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.bg} />
+    <View style={[styles.root, { backgroundColor: ft.bg }]}>
+      <SafeAreaView style={[styles.topSafe, { backgroundColor: ft.bg }]} />
+      <StatusBar barStyle="dark-content" backgroundColor={ft.bg} />
 
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -469,7 +541,7 @@ export const DeliveryLoginScreen: React.FC<{
           bounces={false}
         >
           {/* ==================== DEEP SAFFRON ANIMATED HERO ==================== */}
-          <View style={styles.hero}>
+          <View style={[styles.hero, { backgroundColor: ft.heroBg, borderBottomColor: ft.border }]}>
             {/* Decorative soft ambient circles */}
             <View style={styles.orbTopRight} />
             <View style={styles.orbLeft} />
@@ -485,9 +557,9 @@ export const DeliveryLoginScreen: React.FC<{
             </View>
 
             {/* Brand Identity */}
-            <Text style={styles.brandTitle}>Ashirwad Enterprises</Text>
+            <Text style={styles.brandTitle}>Ashirwad Go</Text>
             <Text style={styles.brandSub}>
-              Live Dispatch • Smart Routes • Fast Payouts
+              Ashirwad Enterprises • Live Dispatch • Smart Routes
             </Text>
 
             {/* Live Moving Vehicle Highway Scene */}
@@ -547,6 +619,43 @@ export const DeliveryLoginScreen: React.FC<{
             <Text style={styles.welcomeSub}>
               Sign in with your partner credentials to start deliveries
             </Text>
+
+            {/* Saved Account One-Tap Fast Login Card */}
+            {savedCreds && (
+              <View style={styles.savedCard}>
+                <View style={styles.savedAvatar}>
+                  <Text style={styles.savedAvatarText}>
+                    {(savedCreds.name || savedCreds.email || 'P').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+                <View style={styles.savedInfo}>
+                  <Text style={styles.savedLabel}>SAVED ACCOUNT</Text>
+                  <Text style={styles.savedName} numberOfLines={1}>
+                    {savedCreds.name || savedCreds.email.split('@')[0]}
+                  </Text>
+                  <Text style={styles.savedEmail} numberOfLines={1}>
+                    {savedCreds.email}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.quickBtn}
+                  onPress={handleQuickLogin}
+                  disabled={loading}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="flash" size={13} color="#FFFFFF" />
+                  <Text style={styles.quickBtnText}>Login</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.forgetBtn}
+                  onPress={handleForgetSaved}
+                  disabled={loading}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Ionicons name="close" size={16} color={COLORS.textMuted} />
+                </TouchableOpacity>
+              </View>
+            )}
 
             {error && (
               <View style={styles.errorAlert}>
@@ -639,6 +748,23 @@ export const DeliveryLoginScreen: React.FC<{
                 </TouchableOpacity>
               </View>
             </View>
+
+            {/* Save Credentials Locally Toggle */}
+            <TouchableOpacity
+              style={styles.rememberRow}
+              activeOpacity={0.75}
+              onPress={() => setRememberCredentials((v) => !v)}
+            >
+              <View
+                style={[
+                  styles.rememberCheck,
+                  rememberCredentials && styles.rememberCheckActive,
+                ]}
+              >
+                {rememberCredentials && <Ionicons name="checkmark" size={13} color="#FFFFFF" />}
+              </View>
+              <Text style={styles.rememberText}>Save login on this device for fast sign-in</Text>
+            </TouchableOpacity>
 
             {/* Primary Sign In Button */}
             <TouchableOpacity
@@ -1311,5 +1437,96 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     marginTop: 12,
+  },
+  savedCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF9F2',
+    borderWidth: 1,
+    borderColor: '#F0E6DE',
+    borderRadius: 16,
+    padding: 10,
+    marginTop: 14,
+    marginBottom: 4,
+    gap: 10,
+  },
+  savedAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#FFF1F2',
+    borderWidth: 1.5,
+    borderColor: '#FECDD3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedAvatarText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#E11D48',
+  },
+  savedInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  savedLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#E11D48',
+    letterSpacing: 0.6,
+  },
+  savedName: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  savedEmail: {
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '500',
+  },
+  quickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  quickBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  forgetBtn: {
+    padding: 4,
+  },
+  rememberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    marginBottom: 14,
+    marginTop: -4,
+    paddingVertical: 2,
+  },
+  rememberCheck: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rememberCheckActive: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  rememberText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#475569',
   },
 });
