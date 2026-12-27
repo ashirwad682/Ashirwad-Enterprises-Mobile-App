@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,8 @@ import {
   ActivityIndicator,
   Image,
   Platform,
+  KeyboardAvoidingView,
+  Keyboard,
   useWindowDimensions,
 } from 'react-native';
 import { useTheme } from '@ashirwad/theme';
@@ -92,6 +94,16 @@ export interface CheckoutScreenNewUIProps {
   paymentProcessing: boolean;
   validationStatusText: string;
   onPlaceOrder: () => void;
+
+  // Delivery Pin
+  deliveryLatitude?: number | null;
+  deliveryLongitude?: number | null;
+
+  // Verification / Approval Gate
+  canOrder?: boolean;
+  refreshingVerification?: boolean;
+  onRefreshVerification?: () => void;
+  onOpenProfile?: () => void;
 }
 
 export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
@@ -149,12 +161,32 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
   paymentProcessing,
   validationStatusText,
   onPlaceOrder,
+  deliveryLatitude,
+  deliveryLongitude,
+  canOrder = true,
+  refreshingVerification = false,
+  onRefreshVerification,
+  onOpenProfile,
 }) => {
   const { isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isCompact = width < 380;
 
   const [itemsExpanded, setItemsExpanded] = useState(true);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const couponCardYRef = useRef<number>(0);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const surface = isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.94)';
   const surfaceSoft = isDark ? 'rgba(30, 41, 59, 0.72)' : '#f8fafc';
@@ -172,13 +204,105 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
   );
   const totalUnitQty = resolvedItems.reduce((sum, i) => sum + Number(i.qty || 1), 0);
 
+  if (canOrder === false) {
+    return (
+      <View style={[styles.root, styles.blockedRoot]}>
+        <View
+          style={[
+            styles.blockedCard,
+            {
+              backgroundColor: surface,
+              borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#fde68a',
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.blockedIconBox,
+              {
+                backgroundColor: isDark ? 'rgba(245, 158, 11, 0.16)' : '#fffbeb',
+                borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#fcd34d',
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 30 }}>⏳</Text>
+          </View>
+
+          <View
+            style={[
+              styles.blockedBadge,
+              {
+                backgroundColor: isDark ? 'rgba(245, 158, 11, 0.18)' : '#fef3c7',
+                borderColor: isDark ? 'rgba(251, 191, 36, 0.35)' : '#fde68a',
+              },
+            ]}
+          >
+            <Text style={[styles.blockedBadgeText, { color: isDark ? '#fbbf24' : '#b45309' }]}>
+              AWAITING VERIFICATION • PENDING APPROVAL
+            </Text>
+          </View>
+
+          <Text style={[styles.blockedTitle, { color: inkPrimary }]}>
+            Ordering temporarily unavailable
+          </Text>
+          <Text style={[styles.blockedDesc, { color: inkMuted }]}>
+            Once your profile is verified by the Authorized Ashirwad Enterprises team, you will be able to place orders and access checkout from this dashboard. You will receive an email confirmation once approved.
+          </Text>
+
+          <View style={styles.blockedActions}>
+            {onRefreshVerification && (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={onRefreshVerification}
+                disabled={refreshingVerification}
+                style={styles.blockedPrimaryBtn}
+              >
+                {refreshingVerification ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <Text style={styles.blockedPrimaryText}>↻ Check Approval Status</Text>
+                )}
+              </TouchableOpacity>
+            )}
+            {onOpenProfile && (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={onOpenProfile}
+                style={[
+                  styles.blockedSecondaryBtn,
+                  {
+                    backgroundColor: surfaceSoft,
+                    borderColor: borderCol,
+                  },
+                ]}
+              >
+                <Text style={[styles.blockedSecondaryText, { color: inkPrimary }]}>
+                  View Profile & KYC ›
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.root}>
+    <KeyboardAvoidingView
+      style={styles.root}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 0}
+    >
       <ScrollView
+        ref={scrollRef}
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isKeyboardVisible && { paddingBottom: 44 },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
         {/* ─── Compact Step Readiness Bar ─── */}
         <View style={[styles.stepperCard, { backgroundColor: surface, borderColor: borderCol }]}>
@@ -307,6 +431,13 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
                     : expressServiceable
                       ? `Express eligible in ${district || city}`
                       : expressCheckMessage || 'Standard 3–5 day route active'}
+              </Text>
+            </View>
+          )}
+          {shippingMethod !== 'pickup_drive' && Boolean(deliveryLatitude && deliveryLongitude) && (
+            <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#047857' }}>
+                📍 Doorstep Pin Linked: {Number(deliveryLatitude).toFixed(5)}, {Number(deliveryLongitude).toFixed(5)}
               </Text>
             </View>
           )}
@@ -597,10 +728,26 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
         </View>
 
         {/* ─── 4. Promo & Coupon Quick Bar ─── */}
-        <View style={[styles.card, { backgroundColor: surface, borderColor: borderCol }]}>
-          <Text style={[styles.sectionTitle, { color: inkPrimary, marginBottom: 8 }]}>
-            Offers & Coupons
-          </Text>
+        <View
+          onLayout={(e) => {
+            couponCardYRef.current = e.nativeEvent.layout.y;
+          }}
+          style={[styles.card, { backgroundColor: surface, borderColor: borderCol }]}
+        >
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.sectionTitle, { color: inkPrimary }]}>
+              Offers & Coupons
+            </Text>
+            {isKeyboardVisible && (
+              <TouchableOpacity
+                onPress={() => Keyboard.dismiss()}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={[styles.doneKbChip, { backgroundColor: surfaceSoft, borderColor: borderCol }]}
+              >
+                <Text style={[styles.doneKbText, { color: accentBlue }]}>Done</Text>
+              </TouchableOpacity>
+            )}
+          </View>
 
           {Boolean(
             effectiveAdminOffer &&
@@ -629,6 +776,22 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
               onChangeText={(t) => onChangeCoupon(t.toUpperCase())}
               autoCapitalize="characters"
               autoCorrect={false}
+              returnKeyType="done"
+              blurOnSubmit={true}
+              onFocus={() => {
+                setTimeout(() => {
+                  scrollRef.current?.scrollTo({
+                    y: Math.max(0, couponCardYRef.current - 18),
+                    animated: true,
+                  });
+                }, 140);
+              }}
+              onSubmitEditing={() => {
+                Keyboard.dismiss();
+                if (coupon.trim() && !applyingCoupon) {
+                  onApplyCoupon();
+                }
+              }}
               style={[
                 styles.couponInput,
                 {
@@ -639,7 +802,10 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
               ]}
             />
             <TouchableOpacity
-              onPress={onApplyCoupon}
+              onPress={() => {
+                Keyboard.dismiss();
+                onApplyCoupon();
+              }}
               disabled={applyingCoupon || !coupon.trim()}
               activeOpacity={0.82}
               style={[
@@ -851,71 +1017,73 @@ export const CheckoutScreenNewUI: React.FC<CheckoutScreenNewUIProps> = ({
         <View style={{ height: 112 }} />
       </ScrollView>
 
-      {/* ─── Fast Sticky Bottom Order Dock ─── */}
-      <View style={[styles.bottomDock, { backgroundColor: surface, borderTopColor: borderCol }]}>
-        <View style={styles.dockLeft}>
-          <Text style={[styles.dockLabel, { color: inkMuted }]}>
-            {isFullyPaidByWallet ? 'WALLET PAID' : 'TO PAY'}
-          </Text>
-          <Text style={[styles.dockAmount, { color: inkPrimary }]}>
-            {formatCurrency(remainingPayable)}
-          </Text>
-          {totalDiscounts > 0 && (
-            <Text style={styles.dockSaved} numberOfLines={1}>
-              Saved {formatCurrency(totalDiscounts)}
+      {/* ─── Fast Sticky Bottom Order Dock (hidden while keyboard is active so inputs stay unobstructed) ─── */}
+      {!isKeyboardVisible && (
+        <View style={[styles.bottomDock, { backgroundColor: surface, borderTopColor: borderCol }]}>
+          <View style={styles.dockLeft}>
+            <Text style={[styles.dockLabel, { color: inkMuted }]}>
+              {isFullyPaidByWallet ? 'WALLET PAID' : 'TO PAY'}
             </Text>
-          )}
-        </View>
-
-        <TouchableOpacity
-          onPress={onPlaceOrder}
-          disabled={!isFormComplete || isButtonLoading}
-          activeOpacity={0.9}
-          style={[
-            styles.ctaBtn,
-            isFullyPaidByWallet && { backgroundColor: '#15803d' },
-            !isFormComplete && !isButtonLoading && { backgroundColor: isDark ? '#334155' : '#94a3b8' },
-          ]}
-        >
-          {isButtonLoading ? (
-            <View style={styles.ctaLoadingRow}>
-              <ActivityIndicator size="small" color="#ffffff" />
-              <Text style={styles.ctaLoadingText} numberOfLines={1}>
-                {checkingStock
-                  ? 'Checking stock…'
-                  : paymentProcessing
-                    ? 'Locking 2-min hold…'
-                    : validationStatusText || 'Placing order…'}
+            <Text style={[styles.dockAmount, { color: inkPrimary }]}>
+              {formatCurrency(remainingPayable)}
+            </Text>
+            {totalDiscounts > 0 && (
+              <Text style={styles.dockSaved} numberOfLines={1}>
+                Saved {formatCurrency(totalDiscounts)}
               </Text>
-            </View>
-          ) : (
-            <View style={styles.ctaContentRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.ctaTitle}>
-                  {isFullyPaidByWallet ? 'CONFIRM ORDER' : 'PLACE ORDER'}
-                </Text>
-                <Text style={styles.ctaSub} numberOfLines={1}>
-                  {!isFormComplete
-                    ? !shippingMethod
-                      ? 'Select delivery speed'
-                      : !isFullyPaidByWallet && !paymentMethod
-                        ? 'Select payment method'
-                        : 'Confirm details above'
-                    : isFullyPaidByWallet
-                      ? '100% Wallet • Instant'
-                      : paymentMethod === 'online'
-                        ? 'Razorpay Prepaid • 2-Min Hold'
-                        : 'Cash on Delivery • Verified'}
+            )}
+          </View>
+
+          <TouchableOpacity
+            onPress={onPlaceOrder}
+            disabled={!isFormComplete || isButtonLoading}
+            activeOpacity={0.9}
+            style={[
+              styles.ctaBtn,
+              isFullyPaidByWallet && { backgroundColor: '#15803d' },
+              !isFormComplete && !isButtonLoading && { backgroundColor: isDark ? '#334155' : '#94a3b8' },
+            ]}
+          >
+            {isButtonLoading ? (
+              <View style={styles.ctaLoadingRow}>
+                <ActivityIndicator size="small" color="#ffffff" />
+                <Text style={styles.ctaLoadingText} numberOfLines={1}>
+                  {checkingStock
+                    ? 'Checking stock…'
+                    : paymentProcessing
+                      ? 'Locking 2-min hold…'
+                      : validationStatusText || 'Placing order…'}
                 </Text>
               </View>
-              <View style={styles.ctaArrow}>
-                <Text style={styles.ctaArrowText}>→</Text>
+            ) : (
+              <View style={styles.ctaContentRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.ctaTitle}>
+                    {isFullyPaidByWallet ? 'CONFIRM ORDER' : 'PLACE ORDER'}
+                  </Text>
+                  <Text style={styles.ctaSub} numberOfLines={1}>
+                    {!isFormComplete
+                      ? !shippingMethod
+                        ? 'Select delivery speed'
+                        : !isFullyPaidByWallet && !paymentMethod
+                          ? 'Select payment method'
+                          : 'Confirm details above'
+                      : isFullyPaidByWallet
+                        ? '100% Wallet • Instant'
+                        : paymentMethod === 'online'
+                          ? 'Razorpay Prepaid • 2-Min Hold'
+                          : 'Cash on Delivery • Verified'}
+                  </Text>
+                </View>
+                <View style={styles.ctaArrow}>
+                  <Text style={styles.ctaArrowText}>→</Text>
+                </View>
               </View>
-            </View>
-          )}
-        </TouchableOpacity>
-      </View>
-    </View>
+            )}
+          </TouchableOpacity>
+        </View>
+      )}
+    </KeyboardAvoidingView>
   );
 };
 
@@ -1594,5 +1762,91 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '900',
+  },
+  doneKbChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  doneKbText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  blockedRoot: {
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 24,
+  },
+  blockedCard: {
+    borderRadius: 22,
+    borderWidth: 1.2,
+    padding: 24,
+    alignItems: 'center',
+    shadowColor: '#d97706',
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
+  },
+  blockedIconBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  blockedBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  blockedBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  blockedTitle: {
+    fontSize: 19,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  blockedDesc: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  blockedActions: {
+    width: '100%',
+    gap: 10,
+  },
+  blockedPrimaryBtn: {
+    height: 46,
+    borderRadius: 13,
+    backgroundColor: '#ea580c',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  blockedPrimaryText: {
+    color: '#ffffff',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  blockedSecondaryBtn: {
+    height: 44,
+    borderRadius: 13,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  blockedSecondaryText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

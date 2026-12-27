@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,53 +9,225 @@ import {
   Alert,
   ActivityIndicator,
   ScrollView,
+  Animated,
+  Easing,
+  Image,
 } from 'react-native';
-import { Order } from '@ashirwad/types';
+import { Ionicons } from '@expo/vector-icons';
+import { formatCurrency } from '@ashirwad/utils';
+import { persistentCache } from '@ashirwad/api';
+import {
+  getCurrentLiveLocation,
+  geocodeAddress,
+  calculateDistanceMeters,
+  calculateEtaMinutes,
+  formatDistance,
+  getDirectionsUrls,
+  ResolvedLocation,
+} from '../services/locationService';
 
 const COLORS = {
-  bg: '#F0F4F8',
+  bg: '#FDF4F5',
+  heroBg: '#FFF9F2',
   cardBg: '#FFFFFF',
-  primary: '#4F46E5',
-  primaryLight: '#EEF2FF',
-  saffron: '#EA580C',
-  saffronLight: '#FFF7ED',
+  surfaceSubtle: '#FFFDFB',
+  primary: '#2563EB',
+  primaryLight: '#EFF6FF',
+  pink: '#FF5C77',
+  pinkSoft: '#FFF1F2',
+  indigo: '#4F46E5',
+  indigoLight: '#EEF2FF',
+  amber: '#D97706',
+  amberLight: '#FEF3C7',
   emerald: '#059669',
   emeraldLight: '#ECFDF5',
+  danger: '#DC2626',
   textDark: '#0F172A',
+  textSecondary: '#475569',
   textMuted: '#64748B',
-  border: '#E2E8F0',
+  border: '#F0E6DE',
+  borderLight: '#F7F1EC',
+};
+
+const getExpectedCodAmount = (order: any): number => {
+  const totalAmount = Number(order?.total_amount || 0);
+  const walletUsed = Number(order?.wallet_amount_used || 0);
+  const storedRemaining = Number(order?.remaining_payable_amount ?? 0);
+  if (walletUsed > 0 && storedRemaining > 0) {
+    return storedRemaining;
+  }
+  return Math.max(0, totalAmount - walletUsed);
 };
 
 export const JourneyMapScreen: React.FC<{ route: any; navigation: any }> = ({
   route,
-  navigation,
 }) => {
   const { order } = route.params || {};
-  const [eta, setEta] = useState<string | null>(null);
 
-  const address = order?.delivery_address || order?.shipping_address?.address_line || 'Customer Delivery Location';
+  const address =
+    order?.delivery_address ||
+    order?.shipping_address?.address_line ||
+    'Customer Delivery Location';
+  const pincode = order?.delivery_pincode || order?.shipping_address?.pincode || '';
+  const district = order?.delivery_district || order?.shipping_address?.city || 'Patna';
+  const state = order?.delivery_state || order?.shipping_address?.state || 'Bihar';
+  const locationMeta = [pincode ? `PIN ${pincode}` : '', district, state]
+    .filter(Boolean)
+    .join(' • ');
+
   const customerName = order?.customer_name || 'Customer';
+  const shopName = order?.shop_name || '';
   const customerPhone = order?.customer_phone || null;
-  const orderId = order?.id?.slice(0, 8)?.toUpperCase() || '';
-  const paymentMethod = (order?.payment_method || '').toUpperCase();
-  const totalAmount = order?.total_amount || order?.remaining_payable_amount || 0;
+  const orderId = order?.id?.slice(0, 8)?.toUpperCase() || 'ORDER';
+  const paymentMethod = String(order?.payment_method || '').toUpperCase();
+  const isCod = paymentMethod === 'COD';
+  const totalAmount = Number(order?.total_amount || 0);
+  const amountToCollect = isCod ? getExpectedCodAmount(order) : totalAmount;
+  const itemsCount = Array.isArray(order?.items) ? order.items.length : 1;
+
+  // Real-time GPS state
+  const [liveLocation, setLiveLocation] = useState<ResolvedLocation | null>(null);
+  const [gpsLoading, setGpsLoading] = useState(true);
+
+  // Geocoded Destination state (checks order pin -> shipping_address pin -> customer saved address pin -> nominatim fallback)
+  const [destCoords, setDestCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    source: 'order' | 'geocoded_exact' | 'geocoded_area';
+  } | null>(() => {
+    const lat = Number(order?.delivery_latitude ?? order?.shipping_address?.latitude ?? order?.addresses?.[0]?.latitude);
+    const lng = Number(order?.delivery_longitude ?? order?.shipping_address?.longitude ?? order?.addresses?.[0]?.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+      return { latitude: lat, longitude: lng, source: 'order' };
+    }
+    return null;
+  });
+  const [geocoding, setGeocoding] = useState(!destCoords);
+
+  // Smooth radar pulse & moving dot animations
+  const pulseAnim = useRef(new Animated.Value(0)).current;
+  const dotAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    // Simulate ETA calculation
-    const minutes = Math.floor(Math.random() * 20) + 10;
-    setEta(`${minutes} min`);
+    const pulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1400,
+          easing: Easing.out(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+
+    const travelLoop = Animated.loop(
+      Animated.timing(dotAnim, {
+        toValue: 1,
+        duration: 2400,
+        easing: Easing.inOut(Easing.ease),
+        useNativeDriver: true,
+      })
+    );
+
+    pulseLoop.start();
+    travelLoop.start();
+
+    return () => {
+      pulseLoop.stop();
+      travelLoop.stop();
+    };
+  }, [pulseAnim, dotAnim]);
+
+  // Fetch partner's real GPS coordinates
+  const refreshLiveGps = useCallback(async (force = false) => {
+    setGpsLoading(true);
+    try {
+      const loc = await getCurrentLiveLocation(force);
+      setLiveLocation(loc);
+    } catch (err) {
+      console.warn('Live GPS fetch error:', err);
+    } finally {
+      setGpsLoading(false);
+    }
   }, []);
 
-  const openGoogleMaps = () => {
-    const encodedAddr = encodeURIComponent(address);
-    const url = Platform.select({
-      ios: `maps:0,0?q=${encodedAddr}`,
-      android: `geo:0,0?q=${encodedAddr}`,
-    }) || `https://www.google.com/maps/search/?api=1&query=${encodedAddr}`;
+  // Resolve accurate customer destination coordinates
+  const resolveDestination = useCallback(async () => {
+    const lat = Number(order?.delivery_latitude ?? order?.shipping_address?.latitude ?? order?.addresses?.[0]?.latitude);
+    const lng = Number(order?.delivery_longitude ?? order?.shipping_address?.longitude ?? order?.addresses?.[0]?.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+      setDestCoords({ latitude: lat, longitude: lng, source: 'order' });
+      setGeocoding(false);
+      return;
+    }
 
-    Linking.openURL(url).catch(() => {
-      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodedAddr}`);
+    setGeocoding(true);
+    try {
+      const geo = await geocodeAddress(address, pincode, district, state);
+      if (geo) {
+        setDestCoords({
+          latitude: geo.latitude,
+          longitude: geo.longitude,
+          source: geo.exact ? 'geocoded_exact' : 'geocoded_area',
+        });
+      }
+    } finally {
+      setGeocoding(false);
+    }
+  }, [order?.delivery_latitude, order?.delivery_longitude, order?.shipping_address?.latitude, order?.shipping_address?.longitude, order?.addresses, address, pincode, district, state]);
+
+  useEffect(() => {
+    refreshLiveGps(true);
+    resolveDestination();
+  }, [refreshLiveGps, resolveDestination]);
+
+  // Real Haversine distance & ETA
+  const distanceMeters =
+    liveLocation && destCoords
+      ? calculateDistanceMeters(
+          liveLocation.latitude,
+          liveLocation.longitude,
+          destCoords.latitude,
+          destCoords.longitude
+        )
+      : null;
+
+  const etaMinutes = distanceMeters !== null ? calculateEtaMinutes(distanceMeters) : null;
+  const distanceLabel = distanceMeters !== null ? formatDistance(distanceMeters) : '—';
+  const etaLabel = etaMinutes !== null ? `${etaMinutes} min` : geocoding || gpsLoading ? 'Calculating' : 'Open Maps';
+
+  const { googleMapsUrl, appleMapsUrl } = getDirectionsUrls(
+    liveLocation ? { latitude: liveLocation.latitude, longitude: liveLocation.longitude } : null,
+    destCoords ? { latitude: destCoords.latitude, longitude: destCoords.longitude } : null,
+    address
+  );
+
+  const openGoogleMaps = () => {
+    Linking.openURL(googleMapsUrl).catch(() => {
+      Alert.alert('Navigation Error', 'Unable to open Google Maps on this device.');
     });
+  };
+
+  const openAppleMaps = () => {
+    Linking.openURL(appleMapsUrl).catch(() => {
+      openGoogleMaps();
+    });
+  };
+
+  const openPreferredMaps = () => {
+    const prefs = persistentCache.getSync<{ defaultMapsApp?: 'google' | 'apple' }>(
+      'ashirwad_delivery_settings_v1'
+    );
+    if (Platform.OS === 'ios' && prefs?.defaultMapsApp === 'apple') {
+      openAppleMaps();
+    } else {
+      openGoogleMaps();
+    }
   };
 
   const callCustomer = async () => {
@@ -66,18 +238,10 @@ export const JourneyMapScreen: React.FC<{ route: any; navigation: any }> = ({
       if (supported) {
         await Linking.openURL(url);
       } else {
-        Alert.alert(
-          'Phone Call',
-          `Customer Number: ${customerPhone}\n\n(Calls cannot be placed directly in the simulator. On a physical device, this opens the Phone dialer.)`,
-          [{ text: 'OK' }]
-        );
+        Alert.alert('Phone Call', `Customer Number: ${customerPhone}`);
       }
-    } catch (_) {
-      Alert.alert(
-        'Phone Call',
-        `Customer Number: ${customerPhone}\n\n(Calls cannot be placed in the simulator.)`,
-        [{ text: 'OK' }]
-      );
+    } catch {
+      Alert.alert('Phone Call', `Customer Number: ${customerPhone}`);
     }
   };
 
@@ -89,136 +253,369 @@ export const JourneyMapScreen: React.FC<{ route: any; navigation: any }> = ({
     });
   };
 
+  const pulseScale = pulseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 2.2],
+  });
+  const pulseOpacity = pulseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.5, 0],
+  });
+  const travelX = dotAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 150],
+  });
+
+  const gpsSourceLabel =
+    liveLocation?.source === 'hardware_gps'
+      ? `Live GPS (±${liveLocation.accuracy}m)`
+      : liveLocation?.source === 'hub_geofence'
+        ? 'Hub Reference GPS'
+        : 'Acquiring GPS';
+
+  const destPrecisionLabel =
+    destCoords?.source === 'order'
+      ? 'Customer Saved Doorstep Pin'
+      : destCoords?.source === 'geocoded_exact'
+        ? 'Verified Address Pin'
+        : destCoords?.source === 'geocoded_area'
+          ? 'Area / PIN Estimate'
+          : geocoding
+            ? 'Locating...'
+            : 'Address Search';
+
+  const osmTileUrl = React.useMemo(() => {
+    if (!destCoords) return null;
+    const zoom = 16;
+    const n = Math.pow(2, zoom);
+    const latRad = (destCoords.latitude * Math.PI) / 180;
+    const x = Math.floor(((destCoords.longitude + 180) / 360) * n);
+    const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+    return `https://mt1.google.com/vt/lyrs=m&hl=en&scale=2&x=${x}&y=${y}&z=${zoom}`;
+  }, [destCoords?.latitude, destCoords?.longitude]);
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-      {/* Map Area with Gradient Overlay */}
-      <View style={styles.mapArea}>
-        <View style={styles.mapGradient}>
-          {/* Animated Route Visualization */}
-          <View style={styles.routeVizContainer}>
-            <View style={styles.routeStartDot} />
-            <View style={styles.routeLine}>
-              <View style={styles.routeLineDash} />
-              <View style={styles.routeLineDash} />
-              <View style={styles.routeLineDash} />
-              <View style={styles.routeLineDash} />
-              <View style={styles.routeLineDash} />
-              <View style={styles.routeLineDash} />
-            </View>
-            <View style={styles.routeEndDot}>
-              <Text style={styles.routeEndIcon}>📍</Text>
-            </View>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* ==================== LIGHT FESTIVE ROUTE HERO ==================== */}
+      <View style={styles.heroCard}>
+        <View style={styles.heroTopRow}>
+          <View style={styles.liveTag}>
+            <View style={styles.liveTagDot} />
+            <Text style={styles.liveTagText}>{gpsSourceLabel.toUpperCase()}</Text>
           </View>
 
-          {/* ETA Badge */}
-          {eta && (
-            <View style={styles.etaBadge}>
-              <Text style={styles.etaLabel}>ESTIMATED</Text>
-              <Text style={styles.etaValue}>{eta}</Text>
-            </View>
-          )}
+          <TouchableOpacity
+            activeOpacity={0.75}
+            style={styles.refreshGpsBtn}
+            onPress={() => {
+              refreshLiveGps(true);
+              resolveDestination();
+            }}
+            disabled={gpsLoading}
+          >
+            {gpsLoading ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <>
+                <Ionicons name="locate" size={14} color={COLORS.primary} />
+                <Text style={styles.refreshGpsText}>Sync GPS</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
 
-          <Text style={styles.mapTitle}>Route Navigation</Text>
-          <Text style={styles.mapSubtitle}>Order #{orderId}</Text>
+        <Text style={styles.heroTitle}>Smart Route Navigation</Text>
+        <Text style={styles.heroSub}>Order #{orderId} • Live turn-by-turn dispatch</Text>
+
+        {/* Animated Origin → Destination Route Visualizer */}
+        <View style={styles.routeCanvas}>
+          <View style={styles.routeEndpointsRow}>
+            {/* Origin: Live GPS */}
+            <View style={styles.endpointNode}>
+              <View style={styles.pulseWrap}>
+                <Animated.View
+                  style={[
+                    styles.pulseRing,
+                    { transform: [{ scale: pulseScale }], opacity: pulseOpacity },
+                  ]}
+                />
+                <View style={styles.originDot}>
+                  <Ionicons name="navigate" size={12} color="#FFFFFF" />
+                </View>
+              </View>
+              <Text style={styles.nodeCaption}>Your GPS</Text>
+            </View>
+
+            {/* Animated Path */}
+            <View style={styles.pathWrap}>
+              <View style={styles.pathLine} />
+              <Animated.View
+                style={[styles.movingCourierDot, { transform: [{ translateX: travelX }] }]}
+              >
+                <Ionicons name="bicycle" size={12} color="#FFFFFF" />
+              </Animated.View>
+              <View style={styles.distanceFloatingPill}>
+                <Text style={styles.distanceFloatingText}>
+                  {distanceLabel} {etaMinutes ? `• ${etaMinutes}m` : ''}
+                </Text>
+              </View>
+            </View>
+
+            {/* Destination Pin */}
+            <View style={styles.endpointNode}>
+              <View style={styles.destPin}>
+                <Ionicons name="location" size={16} color="#FFFFFF" />
+              </View>
+              <Text style={styles.nodeCaption}>Drop-off</Text>
+            </View>
+          </View>
+        </View>
+
+        {destCoords ? (
+          <TouchableOpacity
+            activeOpacity={0.9}
+            onPress={openPreferredMaps}
+            style={{
+              marginTop: 10,
+              height: 165,
+              borderRadius: 16,
+              overflow: 'hidden',
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              backgroundColor: '#E2E8F0',
+              alignItems: 'center',
+              justifyContent: 'center',
+              position: 'relative',
+            }}
+          >
+            {osmTileUrl ? (
+              <Image
+                source={{
+                  uri: osmTileUrl,
+                  headers: { 'User-Agent': 'AshirwadDelivery/3.0' },
+                }}
+                style={{ width: '100%', height: '100%' }}
+                resizeMode="cover"
+              />
+            ) : null}
+            <View
+              style={{
+                position: 'absolute',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 17,
+                  backgroundColor: '#DC2626',
+                  borderWidth: 3,
+                  borderColor: '#FFFFFF',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  shadowColor: '#000',
+                  shadowOpacity: 0.3,
+                  shadowRadius: 6,
+                  elevation: 4,
+                }}
+              >
+                <Ionicons name="location" size={18} color="#FFFFFF" />
+              </View>
+            </View>
+            <View
+              style={{
+                position: 'absolute',
+                left: 10,
+                right: 10,
+                bottom: 8,
+                backgroundColor: 'rgba(15, 23, 42, 0.84)',
+                borderRadius: 10,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+                📍 {destPrecisionLabel}: {destCoords.latitude.toFixed(5)}, {destCoords.longitude.toFixed(5)}
+              </Text>
+              <Text style={{ color: '#60A5FA', fontSize: 11, fontWeight: '800' }}>
+                Navigate ›
+              </Text>
+            </View>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      {/* ==================== LIVE ROUTE METRICS ==================== */}
+      <View style={styles.metricsRow}>
+        <View style={styles.metricCard}>
+          <View style={[styles.metricIcon, { backgroundColor: COLORS.indigoLight }]}>
+            <Ionicons name="resize-outline" size={16} color={COLORS.indigo} />
+          </View>
+          <Text style={styles.metricLabel}>DISTANCE</Text>
+          <Text style={styles.metricValue}>{distanceLabel}</Text>
+        </View>
+
+        <View style={styles.metricCard}>
+          <View style={[styles.metricIcon, { backgroundColor: COLORS.pinkSoft }]}>
+            <Ionicons name="time-outline" size={16} color={COLORS.pink} />
+          </View>
+          <Text style={styles.metricLabel}>EST. ETA</Text>
+          <Text style={styles.metricValue}>{etaLabel}</Text>
+        </View>
+
+        <View style={styles.metricCard}>
+          <View style={[styles.metricIcon, { backgroundColor: COLORS.amberLight }]}>
+            <Ionicons name="cube-outline" size={16} color={COLORS.amber} />
+          </View>
+          <Text style={styles.metricLabel}>ITEMS</Text>
+          <Text style={styles.metricValue}>
+            {itemsCount} {itemsCount === 1 ? 'pack' : 'packs'}
+          </Text>
         </View>
       </View>
 
-      {/* Destination Card */}
-      <View style={styles.destCard}>
-        <View style={styles.destHeader}>
-          <View style={styles.destAvatarCircle}>
-            <Text style={styles.destAvatarText}>
+      {/* ==================== CUSTOMER & WAYPOINTS CARD ==================== */}
+      <View style={styles.card}>
+        <View style={styles.customerHeader}>
+          <View style={styles.customerAvatar}>
+            <Text style={styles.customerAvatarText}>
               {customerName.charAt(0).toUpperCase()}
             </Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.destName}>{customerName}</Text>
-            <View style={styles.destOrderBadge}>
-              <Text style={styles.destOrderBadgeText}>#{orderId}</Text>
-              {paymentMethod ? (
-                <View style={[styles.paymentPill, paymentMethod === 'COD' ? styles.codPill : styles.onlinePill]}>
-                  <Text style={[styles.paymentPillText, paymentMethod === 'COD' ? styles.codPillText : styles.onlinePillText]}>
-                    {paymentMethod}
-                  </Text>
-                </View>
-              ) : null}
+            <Text style={styles.customerName} numberOfLines={1}>
+              {customerName}
+            </Text>
+            {shopName ? (
+              <Text style={styles.shopName} numberOfLines={1}>
+                {shopName}
+              </Text>
+            ) : null}
+            <View style={styles.orderMetaRow}>
+              <Text style={styles.orderIdText}>#{orderId}</Text>
+              <View style={[styles.payPill, isCod ? styles.codPill : styles.prepaidPill]}>
+                <Text style={[styles.payPillText, { color: isCod ? '#B45309' : COLORS.emerald }]}>
+                  {isCod ? 'CASH COD' : 'PREPAID'}
+                </Text>
+              </View>
             </View>
           </View>
-          {totalAmount > 0 && (
-            <View style={styles.amountBadge}>
-              <Text style={styles.amountLabel}>Collect</Text>
-              <Text style={styles.amountValue}>₹{totalAmount}</Text>
+          {amountToCollect > 0 && (
+            <View style={styles.amountBox}>
+              <Text style={styles.amountLbl}>{isCod ? 'TO COLLECT' : 'VALUE'}</Text>
+              <Text style={[styles.amountVal, { color: isCod ? COLORS.amber : COLORS.emerald }]}>
+                {formatCurrency(amountToCollect)}
+              </Text>
             </View>
           )}
         </View>
 
-        {/* Address Section */}
-        <View style={styles.addressSection}>
-          <View style={styles.addressIcon}>
-            <Text style={{ fontSize: 16 }}>📍</Text>
+        {/* Origin → Destination Waypoint List */}
+        <View style={styles.waypointsBox}>
+          {/* Origin */}
+          <View style={styles.waypointRow}>
+            <View style={styles.waypointTrackCol}>
+              <View style={styles.wpOriginDot} />
+              <View style={styles.wpConnector} />
+            </View>
+            <View style={styles.wpContent}>
+              <Text style={styles.wpLabel}>YOUR CURRENT LOCATION</Text>
+              <Text style={styles.wpAddress} numberOfLines={2}>
+                {gpsLoading
+                  ? 'Acquiring high-precision GPS fix...'
+                  : liveLocation?.shortAddress || 'Ashirwad Central Hub, Patna'}
+              </Text>
+              {liveLocation && (
+                <Text style={styles.wpCoords}>
+                  {liveLocation.latitude.toFixed(5)}, {liveLocation.longitude.toFixed(5)} • ±{liveLocation.accuracy}m
+                </Text>
+              )}
+            </View>
           </View>
-          <Text style={styles.addressText}>{address}</Text>
+
+          {/* Destination */}
+          <View style={styles.waypointRow}>
+            <View style={styles.waypointTrackCol}>
+              <View style={styles.wpDestDot} />
+            </View>
+            <View style={styles.wpContent}>
+              <View style={styles.wpHeaderInline}>
+                <Text style={[styles.wpLabel, { color: COLORS.pink }]}>DROP-OFF DESTINATION</Text>
+                <View style={styles.precisionChip}>
+                  <Text style={styles.precisionChipText}>{destPrecisionLabel}</Text>
+                </View>
+              </View>
+              <Text style={styles.wpAddress}>{address}</Text>
+              {locationMeta ? <Text style={styles.wpMeta}>{locationMeta}</Text> : null}
+              {destCoords ? (
+                <Text style={styles.wpCoords}>
+                  {destCoords.latitude.toFixed(5)}, {destCoords.longitude.toFixed(5)}
+                </Text>
+              ) : null}
+            </View>
+          </View>
         </View>
 
-        {/* Divider */}
-        <View style={styles.divider} />
-
-        {/* Action Buttons */}
-        <View style={styles.actionsGrid}>
+        {/* Quick Contact Actions */}
+        <View style={styles.quickRow}>
           {customerPhone ? (
-            <TouchableOpacity onPress={callCustomer} style={styles.actionBtn}>
-              <View style={[styles.actionIconBg, { backgroundColor: '#ECFDF5' }]}>
-                <Text style={{ fontSize: 18 }}>📞</Text>
+            <TouchableOpacity onPress={callCustomer} style={styles.quickBtn} activeOpacity={0.75}>
+              <View style={[styles.quickIcon, { backgroundColor: COLORS.emeraldLight }]}>
+                <Ionicons name="call" size={16} color={COLORS.emerald} />
               </View>
-              <Text style={styles.actionBtnLabel}>Call</Text>
+              <Text style={styles.quickLbl}>Call</Text>
             </TouchableOpacity>
           ) : null}
 
           {customerPhone ? (
-            <TouchableOpacity onPress={sendMessage} style={styles.actionBtn}>
-              <View style={[styles.actionIconBg, { backgroundColor: '#EEF2FF' }]}>
-                <Text style={{ fontSize: 18 }}>💬</Text>
+            <TouchableOpacity onPress={sendMessage} style={styles.quickBtn} activeOpacity={0.75}>
+              <View style={[styles.quickIcon, { backgroundColor: COLORS.indigoLight }]}>
+                <Ionicons name="chatbubble" size={15} color={COLORS.indigo} />
               </View>
-              <Text style={styles.actionBtnLabel}>Message</Text>
+              <Text style={styles.quickLbl}>SMS</Text>
             </TouchableOpacity>
           ) : null}
 
-          <TouchableOpacity onPress={openGoogleMaps} style={styles.actionBtn}>
-            <View style={[styles.actionIconBg, { backgroundColor: '#FFF7ED' }]}>
-              <Text style={{ fontSize: 18 }}>🧭</Text>
+          <TouchableOpacity onPress={openGoogleMaps} style={styles.quickBtn} activeOpacity={0.75}>
+            <View style={[styles.quickIcon, { backgroundColor: COLORS.primaryLight }]}>
+              <Ionicons name="navigate" size={16} color={COLORS.primary} />
             </View>
-            <Text style={styles.actionBtnLabel}>Directions</Text>
+            <Text style={styles.quickLbl}>Google</Text>
           </TouchableOpacity>
+
+          {Platform.OS === 'ios' && (
+            <TouchableOpacity onPress={openAppleMaps} style={styles.quickBtn} activeOpacity={0.75}>
+              <View style={[styles.quickIcon, { backgroundColor: COLORS.pinkSoft }]}>
+                <Ionicons name="map" size={16} color={COLORS.pink} />
+              </View>
+              <Text style={styles.quickLbl}>Apple Maps</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
-      {/* Navigate Button */}
-      <TouchableOpacity onPress={openGoogleMaps} style={styles.navigateBtn} activeOpacity={0.85}>
-        <Text style={styles.navigateBtnIcon}>🗺️</Text>
-        <Text style={styles.navigateBtnText}>Open in Google Maps</Text>
-        <Text style={styles.navigateBtnArrow}>→</Text>
+      {/* ==================== PRIMARY NAVIGATION BUTTONS ==================== */}
+      <TouchableOpacity onPress={openPreferredMaps} style={styles.primaryNavBtn} activeOpacity={0.85}>
+        <Ionicons name="navigate-circle" size={22} color="#FFFFFF" />
+        <Text style={styles.primaryNavText}>Start Turn-by-Turn Navigation</Text>
+        <Ionicons name="arrow-forward" size={18} color="rgba(255,255,255,0.85)" />
       </TouchableOpacity>
 
-      {/* Delivery Info Cards */}
-      <View style={styles.infoGrid}>
-        <View style={styles.infoCard}>
-          <Text style={styles.infoCardIcon}>📦</Text>
-          <Text style={styles.infoCardLabel}>Items</Text>
-          <Text style={styles.infoCardValue}>
-            {Array.isArray(order?.items) ? order.items.length : 1}
-          </Text>
-        </View>
-        <View style={styles.infoCard}>
-          <Text style={styles.infoCardIcon}>💰</Text>
-          <Text style={styles.infoCardLabel}>Payment</Text>
-          <Text style={styles.infoCardValue}>{paymentMethod || 'Online'}</Text>
-        </View>
-        <View style={styles.infoCard}>
-          <Text style={styles.infoCardIcon}>⏱️</Text>
-          <Text style={styles.infoCardLabel}>ETA</Text>
-          <Text style={styles.infoCardValue}>{eta || '—'}</Text>
-        </View>
-      </View>
+      {Platform.OS === 'ios' && (
+        <TouchableOpacity onPress={openAppleMaps} style={styles.secondaryNavBtn} activeOpacity={0.8}>
+          <Ionicons name="map-outline" size={18} color={COLORS.textDark} />
+          <Text style={styles.secondaryNavText}>Open Route in Apple Maps</Text>
+        </TouchableOpacity>
+      )}
     </ScrollView>
   );
 };
@@ -229,302 +626,444 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bg,
   },
   scrollContent: {
-    paddingBottom: 100,
+    padding: 14,
+    paddingBottom: 56,
   },
-
-  // Map Area
-  mapArea: {
-    height: 220,
-    backgroundColor: '#1E293B',
-    overflow: 'hidden',
+  // ==================== HERO CARD ====================
+  heroCard: {
+    backgroundColor: COLORS.heroBg,
+    borderRadius: 24,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#F3E5D8',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    elevation: 3,
+    marginBottom: 14,
   },
-  mapGradient: {
-    flex: 1,
-    backgroundColor: '#0F172A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  routeVizContainer: {
+  heroTopRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 20,
-    gap: 4,
+    marginBottom: 10,
   },
-  routeStartDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#4F46E5',
-    borderWidth: 2,
-    borderColor: '#818CF8',
-  },
-  routeLine: {
+  liveTag: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 8,
+    backgroundColor: COLORS.emeraldLight,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 999,
   },
-  routeLineDash: {
-    width: 16,
-    height: 3,
-    borderRadius: 1.5,
-    backgroundColor: 'rgba(99, 102, 241, 0.5)',
+  liveTagDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.25,
+    backgroundColor: COLORS.emerald,
   },
-  routeEndDot: {
+  liveTagText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: COLORS.emerald,
+    letterSpacing: 0.5,
+  },
+  refreshGpsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  refreshGpsText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  heroTitle: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: COLORS.textDark,
+    letterSpacing: -0.3,
+  },
+  heroSub: {
+    fontSize: 12.5,
+    color: COLORS.textMuted,
+    fontWeight: '600',
+    marginTop: 2,
+    marginBottom: 16,
+  },
+  routeCanvas: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  routeEndpointsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  endpointNode: {
+    alignItems: 'center',
+    width: 56,
+  },
+  pulseWrap: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  pulseRing: {
+    position: 'absolute',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: COLORS.primary,
+  },
+  originDot: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: COLORS.primary,
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 2,
+  },
+  destPin: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(234, 88, 12, 0.15)',
+    backgroundColor: COLORS.pink,
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#EA580C',
+    elevation: 2,
   },
-  routeEndIcon: {
-    fontSize: 14,
+  nodeCaption: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+    marginTop: 5,
   },
-  etaBadge: {
+  pathWrap: {
+    flex: 1,
+    height: 36,
+    justifyContent: 'center',
+    position: 'relative',
+    marginBottom: 16,
+  },
+  pathLine: {
+    height: 3,
+    backgroundColor: '#DBEAFE',
+    borderRadius: 2,
+    borderStyle: 'dashed',
+  },
+  movingCourierDot: {
     position: 'absolute',
-    top: 16,
-    right: 16,
-    backgroundColor: 'rgba(79, 70, 229, 0.9)',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    left: 0,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#2563EB',
     alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.35,
+    shadowRadius: 4,
   },
-  etaLabel: {
-    fontSize: 8,
+  distanceFloatingPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: -12,
+    backgroundColor: '#FFF1F2',
+    borderWidth: 1,
+    borderColor: '#FECDD3',
+    paddingVertical: 2,
+    paddingHorizontal: 9,
+    borderRadius: 999,
+  },
+  distanceFloatingText: {
+    fontSize: 10,
     fontWeight: '800',
-    color: 'rgba(255,255,255,0.7)',
-    letterSpacing: 1,
+    color: '#BE123C',
   },
-  etaValue: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    marginTop: 1,
+  // ==================== METRICS ====================
+  metricsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 14,
   },
-  mapTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: 0.3,
-  },
-  mapSubtitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.55)',
-    marginTop: 4,
-  },
-
-  // Destination Card
-  destCard: {
-    marginHorizontal: 16,
-    marginTop: -30,
+  metricCard: {
+    flex: 1,
     backgroundColor: COLORS.cardBg,
-    borderRadius: 20,
-    padding: 18,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    elevation: 4,
+    borderRadius: 16,
+    padding: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  destHeader: {
+  metricIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  metricLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: COLORS.textMuted,
+    letterSpacing: 0.6,
+  },
+  metricValue: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: COLORS.textDark,
+    marginTop: 2,
+  },
+  // ==================== CARD ====================
+  card: {
+    backgroundColor: COLORS.cardBg,
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 14,
+  },
+  customerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     marginBottom: 14,
   },
-  destAvatarCircle: {
+  customerAvatar: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: COLORS.primaryLight,
+    backgroundColor: COLORS.pink,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#C7D2FE',
   },
-  destAvatarText: {
+  customerAvatarText: {
     fontSize: 18,
     fontWeight: '900',
-    color: COLORS.primary,
+    color: '#FFFFFF',
   },
-  destName: {
-    fontSize: 16,
-    fontWeight: '900',
+  customerName: {
+    fontSize: 15.5,
+    fontWeight: '800',
     color: COLORS.textDark,
   },
-  destOrderBadge: {
+  shopName: {
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    fontWeight: '600',
+  },
+  orderMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     marginTop: 3,
   },
-  destOrderBadgeText: {
-    fontSize: 12,
+  orderIdText: {
+    fontSize: 11.5,
     fontWeight: '700',
     color: COLORS.textMuted,
   },
-  paymentPill: {
-    paddingHorizontal: 8,
+  payPill: {
+    paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
+    borderWidth: 1,
   },
   codPill: {
-    backgroundColor: '#FFF7ED',
-    borderWidth: 1,
-    borderColor: '#FDBA74',
+    backgroundColor: COLORS.amberLight,
+    borderColor: '#FDE68A',
   },
-  onlinePill: {
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#86EFAC',
+  prepaidPill: {
+    backgroundColor: COLORS.emeraldLight,
+    borderColor: '#A7F3D0',
   },
-  codPillText: {
-    color: '#B45309',
-  },
-  onlinePillText: {
-    color: '#059669',
-  },
-  paymentPillText: {
-    fontSize: 10,
+  payPillText: {
+    fontSize: 9.5,
     fontWeight: '800',
   },
-  amountBadge: {
+  amountBox: {
     alignItems: 'flex-end',
   },
-  amountLabel: {
-    fontSize: 10,
-    fontWeight: '700',
+  amountLbl: {
+    fontSize: 9,
+    fontWeight: '800',
     color: COLORS.textMuted,
     letterSpacing: 0.5,
   },
-  amountValue: {
-    fontSize: 18,
+  amountVal: {
+    fontSize: 16.5,
     fontWeight: '900',
-    color: COLORS.saffron,
+    marginTop: 1,
   },
-  addressSection: {
+  // ==================== WAYPOINTS ====================
+  waypointsBox: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: 14,
+    padding: 13,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    marginBottom: 14,
+  },
+  waypointRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
     gap: 10,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    padding: 12,
   },
-  addressIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    backgroundColor: '#FFF1F2',
+  waypointTrackCol: {
+    width: 14,
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingTop: 3,
   },
-  addressText: {
+  wpOriginDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: COLORS.primary,
+  },
+  wpConnector: {
+    width: 2,
     flex: 1,
-    fontSize: 13,
-    color: '#334155',
-    lineHeight: 19,
-    fontWeight: '500',
+    backgroundColor: '#CBD5E1',
+    marginVertical: 4,
+    minHeight: 28,
   },
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginVertical: 14,
+  wpDestDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 3,
+    backgroundColor: COLORS.pink,
   },
-  actionsGrid: {
+  wpContent: {
+    flex: 1,
+    paddingBottom: 12,
+  },
+  wpHeaderInline: {
     flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 24,
-  },
-  actionBtn: {
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 2,
   },
-  actionIconBg: {
-    width: 48,
-    height: 48,
+  wpLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: COLORS.primary,
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  precisionChip: {
+    backgroundColor: COLORS.pinkSoft,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+  },
+  precisionChipText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#BE123C',
+  },
+  wpAddress: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.textDark,
+    lineHeight: 18,
+  },
+  wpMeta: {
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  wpCoords: {
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  // ==================== QUICK ACTIONS ====================
+  quickRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+  },
+  quickBtn: {
+    alignItems: 'center',
+    gap: 5,
+  },
+  quickIcon: {
+    width: 44,
+    height: 44,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actionBtnLabel: {
+  quickLbl: {
     fontSize: 11,
     fontWeight: '700',
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
   },
-
-  // Navigate Button
-  navigateBtn: {
+  // ==================== CTA BUTTONS ====================
+  primaryNavBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginHorizontal: 16,
-    marginTop: 16,
+    gap: 9,
     backgroundColor: COLORS.primary,
     borderRadius: 16,
     paddingVertical: 16,
     paddingHorizontal: 20,
-    gap: 10,
     shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.25,
     shadowRadius: 10,
-    elevation: 6,
+    elevation: 4,
+    marginBottom: 10,
   },
-  navigateBtnIcon: {
-    fontSize: 18,
-  },
-  navigateBtnText: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#FFFFFF',
+  primaryNavText: {
     flex: 1,
     textAlign: 'center',
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
-  navigateBtnArrow: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: 'rgba(255,255,255,0.7)',
-  },
-
-  // Info Cards
-  infoGrid: {
+  secondaryNavBtn: {
     flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 16,
-    gap: 10,
-  },
-  infoCard: {
-    flex: 1,
-    backgroundColor: COLORS.cardBg,
-    borderRadius: 14,
-    padding: 14,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    paddingVertical: 13,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  infoCardIcon: {
-    fontSize: 20,
-    marginBottom: 6,
-  },
-  infoCardLabel: {
-    fontSize: 10,
+  secondaryNavText: {
+    fontSize: 13.5,
     fontWeight: '700',
-    color: COLORS.textMuted,
-    letterSpacing: 0.5,
-    marginBottom: 2,
-  },
-  infoCardValue: {
-    fontSize: 14,
-    fontWeight: '900',
     color: COLORS.textDark,
   },
 });

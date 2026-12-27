@@ -139,7 +139,40 @@ const getEffectiveAppBuild = (): string => {
 function MainApp() {
   const { theme, isDark } = useTheme();
   const responsive = useResponsiveLayout();
-  const { isAuthenticated, user, logout, loading, isAppLocked, isPrivacyShielded } = useAuth();
+  const { isAuthenticated, user, logout, loading, isAppLocked, isPrivacyShielded, refreshUser } = useAuth();
+  const prevVerifiedRef = useRef<boolean | undefined>(user?.is_verified);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) {
+      prevVerifiedRef.current = undefined;
+      return;
+    }
+    const nowVerified = Boolean(user.is_verified);
+    if (prevVerifiedRef.current === false && nowVerified) {
+      Alert.alert(
+        '🎉 Account Approved!',
+        'Your business profile has been verified by Ashirwad Enterprises. Wholesale ordering and checkout are now unlocked!'
+      );
+    }
+    prevVerifiedRef.current = nowVerified;
+  }, [isAuthenticated, user?.id, user?.is_verified]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id || user?.is_verified !== false) return;
+    refreshUser?.();
+    const intervalId = setInterval(() => {
+      refreshUser?.();
+    }, 20000);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshUser?.();
+      }
+    });
+    return () => {
+      clearInterval(intervalId);
+      sub.remove();
+    };
+  }, [isAuthenticated, user?.id, user?.is_verified, refreshUser]);
 
   const effectiveVersion = useMemo(() => getEffectiveAppVersion(), []);
   const effectiveBuild = useMemo(() => getEffectiveAppBuild(), []);
@@ -1259,8 +1292,10 @@ function MainApp() {
           <CartScreen
             navigation={navigation}
             items={cartItems}
+            onAddToCart={handleAddToCart}
             onUpdateQuantity={handleUpdateQuantity}
             onSetQuantity={handleSetItemQuantity}
+            onSetSlabQuantity={handleSetSlabQuantity}
             onRemoveItem={handleRemoveItem}
             onClearCart={handleClearCart}
           />

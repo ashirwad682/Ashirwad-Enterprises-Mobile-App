@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import {
   Image,
   Platform,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { formatCurrency } from '@ashirwad/utils';
 import { deliveryApi } from '@ashirwad/api';
 import { Order, DeliveryStatus } from '@ashirwad/types';
@@ -22,188 +23,64 @@ import * as SecureStore from 'expo-secure-store';
 import { DeliveryJourneyModal } from './DeliveryJourneyModal';
 import { DashboardBlockLockModal } from '../components/DashboardBlockLockModal';
 
-const FESTIVAL_COLORS = {
-  saffron: '#FF6B00',
-  saffronDark: '#EA580C',
-  saffronLight: '#FFF7ED',
-  goldenYellow: '#F59E0B',
+const COLORS = {
+  navy: '#2563EB',
+  navyLight: '#FFF9F2',
+  navyBorder: '#F2E5DA',
+  saffron: '#FF5C77',
+  saffronBright: '#FF5C77',
+  saffronSoft: '#FFF1F2',
   amber: '#D97706',
-  emerald: '#10B981',
+  amberBright: '#F59E0B',
+  emerald: '#059669',
+  emeraldBright: '#10B981',
+  emeraldSoft: '#ECFDF5',
   indigo: '#4F46E5',
+  indigoSoft: '#EEF2FF',
   purple: '#7C3AED',
-  cardBg: 'rgba(255, 255, 255, 0.88)',
-  background: '#F8FAFC',
+  pink: '#EC4899',
+  pinkSoft: '#FDF2F8',
+  danger: '#DC2626',
+  dangerSoft: '#FEF2F2',
+  bg: '#FDF4F5',
+  surface: '#FFFFFF',
+  surfaceSubtle: '#FFFDFB',
   textPrimary: '#0F172A',
-  textSecondary: '#475569',
+  textSecondary: '#64748B',
   textMuted: '#94A3B8',
-  border: 'rgba(226, 232, 240, 0.85)',
-  glassBorder: 'rgba(255, 255, 255, 0.95)',
-  glassReflection: 'rgba(255, 255, 255, 0.92)',
+  border: '#F0E6DE',
+  borderLight: '#F7F1EC',
 };
 
-// ==================== VECTOR STAGE GLYPHS ====================
-
-const StageBoxGlyph: React.FC<{ active: boolean; completed: boolean }> = ({ active, completed }) => {
-  const color = completed ? '#16A34A' : active ? '#EA580C' : '#94A3B8';
-  return (
-    <View style={stageGlyphStyles.container}>
-      <View style={[stageGlyphStyles.boxBody, { borderColor: color }]}>
-        <View style={[stageGlyphStyles.boxTapeH, { backgroundColor: color }]} />
-        <View style={[stageGlyphStyles.boxTapeV, { backgroundColor: color }]} />
-      </View>
-    </View>
-  );
-};
-
-const StageTruckGlyph: React.FC<{ active: boolean; completed: boolean }> = ({ active, completed }) => {
-  const color = completed ? '#16A34A' : active ? '#EA580C' : '#94A3B8';
-  return (
-    <View style={stageGlyphStyles.container}>
-      <View style={stageGlyphStyles.truckRow}>
-        <View style={[stageGlyphStyles.truckCargo, { borderColor: color }]} />
-        <View style={[stageGlyphStyles.truckCab, { borderColor: color }]}>
-          <View style={[stageGlyphStyles.truckWindow, { backgroundColor: color }]} />
-        </View>
-      </View>
-      <View style={stageGlyphStyles.truckWheelsRow}>
-        <View style={[stageGlyphStyles.truckWheel, { backgroundColor: color }]} />
-        <View style={[stageGlyphStyles.truckWheel, { backgroundColor: color }]} />
-      </View>
-    </View>
-  );
-};
-
-const StageScooterGlyph: React.FC<{ active: boolean; completed: boolean }> = ({ active, completed }) => {
-  const color = completed ? '#16A34A' : active ? '#EA580C' : '#94A3B8';
-  return (
-    <View style={stageGlyphStyles.container}>
-      <View style={[stageGlyphStyles.scooterBox, { borderColor: color }]} />
-      <View style={[stageGlyphStyles.scooterChassis, { backgroundColor: color }]} />
-      <View style={stageGlyphStyles.scooterWheelsRow}>
-        <View style={[stageGlyphStyles.truckWheel, { backgroundColor: color }]} />
-        <View style={[stageGlyphStyles.truckWheel, { backgroundColor: color }]} />
-      </View>
-    </View>
-  );
-};
-
-const StageCheckGlyph: React.FC<{ active: boolean; completed: boolean }> = ({ active, completed }) => {
-  const color = completed ? '#16A34A' : active ? '#EA580C' : '#94A3B8';
-  return (
-    <View style={stageGlyphStyles.container}>
-      <View style={[stageGlyphStyles.checkBadge, { borderColor: color, backgroundColor: completed ? 'rgba(22, 163, 74, 0.12)' : 'transparent' }]}>
-        <Text style={[stageGlyphStyles.checkSign, { color }]}>✓</Text>
-      </View>
-    </View>
-  );
-};
-
-const stageGlyphStyles = StyleSheet.create({
-  container: {
-    width: 26,
-    height: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  boxBody: {
-    width: 19,
-    height: 16,
-    borderRadius: 3,
-    borderWidth: 1.6,
-    position: 'relative',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  boxTapeH: {
-    position: 'absolute',
-    top: 6,
-    left: 0,
-    right: 0,
-    height: 1.3,
-  },
-  boxTapeV: {
-    position: 'absolute',
-    left: 8,
-    top: 0,
-    bottom: 0,
-    width: 1.3,
-  },
-  truckRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-  },
-  truckCargo: {
-    width: 14,
-    height: 13,
-    borderWidth: 1.6,
-    borderRadius: 2,
-  },
-  truckCab: {
-    width: 8,
-    height: 10,
-    borderWidth: 1.6,
-    borderLeftWidth: 0,
-    borderTopRightRadius: 3,
-    borderBottomRightRadius: 2,
-    padding: 1.5,
-  },
-  truckWindow: {
-    width: 3.5,
-    height: 3.5,
-    borderRadius: 1,
-  },
-  truckWheelsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    width: 18,
-    marginTop: 1.5,
-  },
-  truckWheel: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-  },
-  scooterBox: {
-    width: 9,
-    height: 8,
-    borderWidth: 1.4,
-    borderRadius: 1.5,
-    marginBottom: 1,
-  },
-  scooterChassis: {
-    width: 17,
-    height: 2,
-    borderRadius: 1,
-  },
-  scooterWheelsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    width: 16,
-    marginTop: 1.5,
-  },
-  checkBadge: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkSign: {
-    fontSize: 12,
-    fontWeight: '900',
-    marginTop: -1,
-  },
-});
+type FilterKey = 'all' | 'express' | 'cod' | 'prepaid' | 'delivered';
+type SortKey = 'smart' | 'amount' | 'stage';
 
 const DELIVERY_STAGES = [
-  { key: 'packed', label: 'Packed', glyph: StageBoxGlyph },
-  { key: 'dispatched', label: 'Dispatched', glyph: StageTruckGlyph },
-  { key: 'out_for_delivery', label: 'In Transit', glyph: StageScooterGlyph },
-  { key: 'delivered', label: 'Delivered', glyph: StageCheckGlyph },
+  { key: 'packed', label: 'Packed', icon: 'cube-outline' as const, doneIcon: 'cube' as const },
+  { key: 'dispatched', label: 'Dispatched', icon: 'bus-outline' as const, doneIcon: 'bus' as const },
+  { key: 'out_for_delivery', label: 'In Transit', icon: 'bicycle-outline' as const, doneIcon: 'bicycle' as const },
+  { key: 'delivered', label: 'Delivered', icon: 'checkmark-done-outline' as const, doneIcon: 'checkmark-done' as const },
 ];
 
 const STATUS_SEQUENCE = ['pending', 'assigned', 'packed', 'dispatched', 'out_for_delivery', 'delivered'];
+
+const STAGE_RANKS: Record<string, number> = {
+  pending: -1,
+  assigned: -1,
+  packed: 0,
+  dispatched: 1,
+  out_for_delivery: 2,
+  delivered: 3,
+};
+
+const STATUS_LABEL_MAP: Record<string, string> = {
+  pending: 'Pending',
+  assigned: 'Assigned',
+  packed: 'Packed',
+  dispatched: 'Dispatched',
+  out_for_delivery: 'Out for Delivery',
+  delivered: 'Delivered',
+};
 
 const normalizeDeliveryStatus = (status: string | undefined | null): string => {
   if (!status) return 'pending';
@@ -220,11 +97,37 @@ const getNextStatusKey = (status: string): string | null => {
   return null;
 };
 
-const STATUS_LABEL_MAP: { [key: string]: string } = {
-  packed: 'Packed',
-  dispatched: 'Dispatched',
-  out_for_delivery: 'Out for Delivery',
-  delivered: 'Delivered',
+const getExpectedCodAmount = (order: Order): number => {
+  const totalAmount = Number(order.total_amount || 0);
+  const walletUsed = Number((order as any).wallet_amount_used || 0);
+  const storedRemaining = Number((order as any).remaining_payable_amount ?? 0);
+  if (walletUsed > 0 && storedRemaining > 0) {
+    return storedRemaining;
+  }
+  return Math.max(0, totalAmount - walletUsed);
+};
+
+const isOrderExpress = (order: Order): boolean => {
+  return (order as any).shipping_method === 'express' || Number((order as any).shipping_fee || 0) > 0;
+};
+
+const isOrderCod = (order: Order): boolean => {
+  return String(order.payment_method || '').toUpperCase() === 'COD';
+};
+
+const formatMilestoneTime = (iso?: string | null): string | null => {
+  if (!iso) return null;
+  try {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return null;
+    return d.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return null;
+  }
 };
 
 export const DeliveryTasksScreen: React.FC<{
@@ -235,6 +138,7 @@ export const DeliveryTasksScreen: React.FC<{
   onOpenAttendance?: () => void;
   onLogout?: () => void;
   onActiveTasksCountChange?: (count: number) => void;
+  refreshTrigger?: number;
 }> = ({
   partner,
   navigation,
@@ -243,35 +147,55 @@ export const DeliveryTasksScreen: React.FC<{
   onOpenAttendance,
   onLogout,
   onActiveTasksCountChange,
+  refreshTrigger = 0,
 }) => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [stats, setStats] = useState<any>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<'all' | 'express' | 'cod' | 'prepaid' | 'delivered'>('all');
+  const [activeFilter, setActiveFilter] = useState<FilterKey>('all');
+  const [sortBy, setSortBy] = useState<SortKey>('smart');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showSearch, setShowSearch] = useState(false);
+  const searchInputRef = useRef<TextInput>(null);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; type: 'success' | 'info' } | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   // Modals
   const [journeyOrder, setJourneyOrder] = useState<Order | null>(null);
   const [viewProductsOrder, setViewProductsOrder] = useState<Order | null>(null);
   const [showBlockInfo, setShowBlockInfo] = useState(false);
 
-  // Product checklist state (for packing verification)
+  // Packing verification checklist
   const [checklistOrderId, setChecklistOrderId] = useState<string | null>(null);
   const [checkedProducts, setCheckedProducts] = useState<string[]>([]);
-  const [checklistSubmitted, setChecklistSubmitted] = useState<{ [orderId: string]: boolean }>({});
-  const flatListRef = useRef<FlatList>(null);
+  const [checklistSubmitting, setChecklistSubmitting] = useState(false);
 
-  const partnerId = partner?.id || '3e3ac0dc-7578-4ac6-96ae-11cf0e5a6eed';
+  const flatListRef = useRef<FlatList>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const partnerId = partner?.id || partner?.delivery_partner_id || '';
+  const displayPartnerCode = partner?.delivery_partner_id || (partnerId ? partnerId.slice(0, 12).toUpperCase() : 'PARTNER');
   const [photoUrl, setPhotoUrl] = useState<string | null>(partner?.profile_photo_url || null);
+
+  const showToast = useCallback((text: string, type: 'success' | 'info' = 'success') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ text, type });
+    toastTimerRef.current = setTimeout(() => setToast(null), 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (partner?.profile_photo_url) {
       setPhotoUrl(partner.profile_photo_url);
     }
-    const pid = partner?.delivery_partner_id || partner?.id || partnerId;
+    const pid = partner?.delivery_partner_id || partner?.id;
     if (pid) {
       deliveryApi
         .getProfilePhoto(pid)
@@ -280,9 +204,9 @@ export const DeliveryTasksScreen: React.FC<{
         })
         .catch(() => {});
     }
-  }, [partner?.delivery_partner_id, partner?.id, partner?.profile_photo_url, partnerId]);
+  }, [partner?.delivery_partner_id, partner?.id, partner?.profile_photo_url]);
 
-  // Dashboard Blocking State matching website (pepsico)
+  // Dashboard Blocking State
   const [dashboardBlocked, setDashboardBlocked] = useState(false);
   const [isBlockingEnabled, setIsBlockingEnabled] = useState(true);
   const [blockTime, setBlockTime] = useState('17:30');
@@ -291,8 +215,7 @@ export const DeliveryTasksScreen: React.FC<{
   const [remainingTime, setRemainingTime] = useState({ hours: 0, minutes: 0, isPassed: false });
   const [todayIstDate, setTodayIstDate] = useState(() => new Date().toISOString().split('T')[0]);
 
-  // Check Supabase dashboard_blocking configuration and local unlock session
-  const checkDashboardBlocking = async () => {
+  const checkDashboardBlocking = useCallback(async () => {
     try {
       const pid = partner?.delivery_partner_id || partner?.id || partnerId;
       const config = await deliveryApi.getDashboardBlockingConfig();
@@ -312,7 +235,6 @@ export const DeliveryTasksScreen: React.FC<{
 
       setDashboardBlocked(config.isBlocked);
 
-      // If blocked, check if partner has already validly unlocked for today
       if (config.isBlocked && pid) {
         const today = config.todayIst;
         const sanitizeKey = (s: string) => s.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -325,22 +247,20 @@ export const DeliveryTasksScreen: React.FC<{
               session.today === today &&
               (session.blockTime === normalizedBlockTime || session.blockTime + ':00' === config.rawBlockTime)
             ) {
-              // Valid unlock session exists - don't show lock modal
               setDashboardLocked(false);
               setDashboardBlocked(true);
               return;
             }
           }
-        } catch (_) {}
+        } catch {}
       }
 
       setDashboardLocked(config.isBlocked);
     } catch (err) {
       console.warn('Failed to check dashboard blocking:', err);
     }
-  };
+  }, [partner?.delivery_partner_id, partner?.id, partnerId]);
 
-  // Real-time second countdown in IST
   useEffect(() => {
     const timer = setInterval(() => {
       const now = new Date();
@@ -362,7 +282,6 @@ export const DeliveryTasksScreen: React.FC<{
         isPassed,
       });
 
-      // If time passed and no unlock session exists, enforce lock
       if (isBlockingEnabled && isPassed && !dashboardLocked) {
         const pid = partner?.delivery_partner_id || partner?.id || partnerId;
         const today = todayIstDate;
@@ -374,7 +293,7 @@ export const DeliveryTasksScreen: React.FC<{
               try {
                 const session = JSON.parse(stored);
                 if (session.today === today) return;
-              } catch (_) {}
+              } catch {}
             }
             setDashboardLocked(true);
           })
@@ -382,57 +301,70 @@ export const DeliveryTasksScreen: React.FC<{
             setDashboardLocked(true);
           });
       }
-    }, 1000);
+    }, 10000);
 
     return () => clearInterval(timer);
-  }, [
-    blockTime,
-    isBlockingEnabled,
-    dashboardLocked,
-    partner?.delivery_partner_id,
-    partner?.id,
-    partnerId,
-    todayIstDate,
-  ]);
+  }, [blockTime, isBlockingEnabled, dashboardLocked, partner?.delivery_partner_id, partner?.id, partnerId, todayIstDate]);
 
-  // Periodic poll of dashboard blocking configuration every 10 seconds
   useEffect(() => {
     checkDashboardBlocking();
-    const interval = setInterval(checkDashboardBlocking, 10000);
+    const interval = setInterval(checkDashboardBlocking, 15000);
     return () => clearInterval(interval);
-  }, [partner?.id, partner?.delivery_partner_id, partnerId]);
+  }, [checkDashboardBlocking]);
 
-  const blockCountdown = useMemo(() => {
-    return `${remainingTime.hours}h ${remainingTime.minutes}m`;
-  }, [remainingTime.hours, remainingTime.minutes]);
-
-  const loadData = async (forceRefresh = false) => {
-    try {
-      const [orderList, statsData] = await Promise.all([
-        deliveryApi.getAssignedOrders(partnerId, forceRefresh).catch(() => []),
-        deliveryApi.getStats(partnerId, forceRefresh).catch(() => ({})),
-      ]);
-      setOrders(orderList);
-      setStats(statsData);
-      const activePendingCount = orderList.filter((o: any) => normalizeDeliveryStatus(o.delivery_status) !== 'delivered').length;
-      onActiveTasksCountChange?.(activePendingCount);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+  const loadData = useCallback(
+    async (forceRefresh = false) => {
+      if (!partnerId) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+      try {
+        const [orderList, statsData] = await Promise.all([
+          deliveryApi.getAssignedOrders(partnerId, forceRefresh).catch(() => []),
+          deliveryApi.getStats(partnerId, forceRefresh).catch(() => ({})),
+        ]);
+        const safeList = Array.isArray(orderList) ? orderList : [];
+        setOrders(safeList);
+        setStats(statsData || {});
+        setLastSyncedAt(
+          new Date().toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+          })
+        );
+        const activePendingCount = safeList.filter(
+          (o: any) => normalizeDeliveryStatus(o.delivery_status) !== 'delivered'
+        ).length;
+        onActiveTasksCountChange?.(activePendingCount);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [partnerId, onActiveTasksCountChange]
+  );
 
   useEffect(() => {
     loadData(false);
     const interval = setInterval(() => loadData(true), 25000);
     return () => clearInterval(interval);
-  }, [partnerId]);
+  }, [loadData]);
 
+  // Trigger instant refresh when handover OTP modal completes in App.tsx
   useEffect(() => {
-    if (!loading && flatListRef.current) {
-      flatListRef.current.scrollToOffset({ offset: 0, animated: false });
+    if (refreshTrigger > 0) {
+      loadData(true);
+      showToast('Handover verified & order marked delivered', 'success');
     }
-  }, [loading]);
+  }, [refreshTrigger, loadData, showToast]);
+
+  const handleManualRefresh = () => {
+    setRefreshing(true);
+    loadData(true);
+    checkDashboardBlocking();
+  };
 
   const openPackingChecklist = (order: Order) => {
     setChecklistOrderId(order.id);
@@ -445,10 +377,47 @@ export const DeliveryTasksScreen: React.FC<{
     );
   };
 
-  const handleChecklistSubmit = (order: Order) => {
-    setChecklistSubmitted((prev) => ({ ...prev, [order.id]: true }));
-    setChecklistOrderId(null);
-    setCheckedProducts([]);
+  const handleChecklistSelectAll = (order: Order) => {
+    const items = order.items || [];
+    const allIds = items.map((prod: any, idx: number) => prod.product_id || `item-${idx}`);
+    if (checkedProducts.length === allIds.length) {
+      setCheckedProducts([]);
+    } else {
+      setCheckedProducts(allIds);
+    }
+  };
+
+  const handleChecklistConfirmAndPack = async (order: Order) => {
+    if (checklistSubmitting) return;
+    setChecklistSubmitting(true);
+    setStatusUpdatingId(order.id);
+    try {
+      await deliveryApi.updateStatus(order.id, 'packed' as DeliveryStatus, partnerId);
+      const nowIso = new Date().toISOString();
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                delivery_status: 'packed' as DeliveryStatus,
+                milestones: {
+                  ...((o as any).milestones || {}),
+                  packed_at: nowIso,
+                },
+              }
+            : o
+        )
+      );
+      setChecklistOrderId(null);
+      setCheckedProducts([]);
+      showToast('Order verified & marked as Packed', 'success');
+      loadData(true);
+    } catch (err: any) {
+      Alert.alert('Sync Error', 'Failed to mark order as packed: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setChecklistSubmitting(false);
+      setStatusUpdatingId(null);
+    }
   };
 
   const advanceStatus = async (order: Order) => {
@@ -457,27 +426,22 @@ export const DeliveryTasksScreen: React.FC<{
     const nextStatus = getNextStatusKey(currentStatus);
 
     if (!nextStatus) {
-      setSuccessMessage('This delivery has already been completed.');
-      setTimeout(() => setSuccessMessage(null), 3500);
+      showToast('This delivery is already completed', 'info');
       return;
     }
 
     if ((currentStatus === 'pending' || currentStatus === 'assigned') && nextStatus === 'packed') {
-      if (!checklistSubmitted[order.id]) {
+      const hasItems = Array.isArray(order.items) && order.items.length > 0;
+      if (hasItems) {
         openPackingChecklist(order);
         return;
       }
+      // If no line items returned, pack directly
       setStatusUpdatingId(order.id);
       try {
         await deliveryApi.updateStatus(order.id, 'packed' as DeliveryStatus, partnerId);
-        setSuccessMessage('📦 Order successfully packed.');
-        setTimeout(() => setSuccessMessage(null), 4000);
-        setChecklistSubmitted((prev) => {
-          const copy = { ...prev };
-          delete copy[order.id];
-          return copy;
-        });
-        loadData();
+        showToast('Order marked as Packed', 'success');
+        loadData(true);
       } catch (err: any) {
         Alert.alert('Error', 'Failed to update status: ' + (err?.message || 'Unknown error'));
       } finally {
@@ -487,8 +451,7 @@ export const DeliveryTasksScreen: React.FC<{
     }
 
     if (nextStatus === 'delivered') {
-      const isCod = String(order.payment_method).toUpperCase() === 'COD';
-      if (isCod) {
+      if (isOrderCod(order)) {
         onOpenCashModal(order);
       } else {
         onOpenOTPModal(order);
@@ -504,10 +467,6 @@ export const DeliveryTasksScreen: React.FC<{
         await deliveryApi.updateStatus(order.id, nextStatus as DeliveryStatus, partnerId);
       }
       const statusLabel = STATUS_LABEL_MAP[nextStatus] || nextStatus;
-      setSuccessMessage(`✓ ${statusLabel} saved to database.`);
-      setTimeout(() => setSuccessMessage(null), 4000);
-
-      // Instant optimistic UI update so user sees progress immediately
       const nowIso = new Date().toISOString();
       setOrders((prev) =>
         prev.map((o) =>
@@ -523,9 +482,8 @@ export const DeliveryTasksScreen: React.FC<{
             : o
         )
       );
-
-      // Re-fetch database to ensure 100% sync
-      loadData();
+      showToast(`${statusLabel} saved to live dispatch`, 'success');
+      loadData(true);
     } catch (err: any) {
       Alert.alert(
         'Database Sync Notice',
@@ -536,41 +494,110 @@ export const DeliveryTasksScreen: React.FC<{
     }
   };
 
-  const pendingOrders = orders.filter((o) => normalizeDeliveryStatus(o.delivery_status) !== 'delivered');
-  const deliveredOrders = orders.filter((o) => normalizeDeliveryStatus(o.delivery_status) === 'delivered');
+  // Derived metrics
+  const pendingOrders = useMemo(
+    () => orders.filter((o) => normalizeDeliveryStatus(o.delivery_status) !== 'delivered'),
+    [orders]
+  );
+  const deliveredOrders = useMemo(
+    () => orders.filter((o) => normalizeDeliveryStatus(o.delivery_status) === 'delivered'),
+    [orders]
+  );
+  const expressCount = useMemo(
+    () => pendingOrders.filter((o) => isOrderExpress(o)).length,
+    [pendingOrders]
+  );
+  const codPendingCount = useMemo(
+    () => pendingOrders.filter((o) => isOrderCod(o)).length,
+    [pendingOrders]
+  );
+  const prepaidPendingCount = useMemo(
+    () => pendingOrders.filter((o) => !isOrderCod(o)).length,
+    [pendingOrders]
+  );
 
-  const totalToCollect = orders
-    .filter((o) => normalizeDeliveryStatus(o.delivery_status) !== 'delivered' && String(o.payment_method).toUpperCase() === 'COD')
-    .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+  const totalToCollect = useMemo(
+    () =>
+      pendingOrders
+        .filter((o) => isOrderCod(o))
+        .reduce((sum, o) => sum + getExpectedCodAmount(o), 0),
+    [pendingOrders]
+  );
 
-  const codCollected = orders
-    .filter((o) => normalizeDeliveryStatus(o.delivery_status) === 'delivered' && String(o.payment_method).toUpperCase() === 'COD')
-    .reduce((sum, o) => sum + Number((o as any).cod_amount_received || o.total_amount || 0), 0);
+  const codCollected = useMemo(
+    () =>
+      deliveredOrders
+        .filter((o) => isOrderCod(o))
+        .reduce(
+          (sum, o) => sum + Number((o as any).cod_amount_received ?? getExpectedCodAmount(o)),
+          0
+        ),
+    [deliveredOrders]
+  );
 
   const filteredOrders = useMemo(() => {
-    return orders.filter((order) => {
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const idMatch = order.id.toLowerCase().includes(q);
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = orders.filter((order) => {
+      if (q) {
+        const idMatch = (order.id || '').toLowerCase().includes(q);
         const nameMatch = (order.customer_name || '').toLowerCase().includes(q);
         const shopMatch = ((order as any).shop_name || '').toLowerCase().includes(q);
+        const phoneMatch = (order.customer_phone || '').toLowerCase().includes(q);
         const addrMatch = ((order as any).delivery_address || '').toLowerCase().includes(q);
-        if (!idMatch && !nameMatch && !shopMatch && !addrMatch) return false;
+        const pinMatch = String((order as any).delivery_pincode || '').toLowerCase().includes(q);
+        if (!idMatch && !nameMatch && !shopMatch && !phoneMatch && !addrMatch && !pinMatch) {
+          return false;
+        }
       }
 
-      const isDelivered = normalizeDeliveryStatus(order.delivery_status) === 'delivered';
-      const isCod = String(order.payment_method).toUpperCase() === 'COD';
-      const isExpress = (order as any).shipping_method === 'express' || Number((order as any).shipping_fee || 0) > 0;
+      const delivered = normalizeDeliveryStatus(order.delivery_status) === 'delivered';
+      if (activeFilter === 'delivered') return delivered;
+      if (delivered) return false;
 
-      if (activeFilter === 'delivered') return isDelivered;
-      if (isDelivered) return false;
-
-      if (activeFilter === 'express') return isExpress;
-      if (activeFilter === 'cod') return isCod;
-      if (activeFilter === 'prepaid') return !isCod;
+      if (activeFilter === 'express') return isOrderExpress(order);
+      if (activeFilter === 'cod') return isOrderCod(order);
+      if (activeFilter === 'prepaid') return !isOrderCod(order);
       return true;
     });
-  }, [orders, activeFilter, searchQuery]);
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'amount') {
+        return Number(b.total_amount || 0) - Number(a.total_amount || 0);
+      }
+      if (sortBy === 'stage') {
+        const rA = STAGE_RANKS[normalizeDeliveryStatus(a.delivery_status)] ?? -1;
+        const rB = STAGE_RANKS[normalizeDeliveryStatus(b.delivery_status)] ?? -1;
+        return rB - rA;
+      }
+      // Smart sort: Express first, then furthest stage in transit, then COD
+      const expDiff = Number(isOrderExpress(b)) - Number(isOrderExpress(a));
+      if (expDiff !== 0) return expDiff;
+      const rA = STAGE_RANKS[normalizeDeliveryStatus(a.delivery_status)] ?? -1;
+      const rB = STAGE_RANKS[normalizeDeliveryStatus(b.delivery_status)] ?? -1;
+      if (rA !== rB) return rB - rA;
+      return Number(b.total_amount || 0) - Number(a.total_amount || 0);
+    });
+  }, [orders, activeFilter, searchQuery, sortBy]);
+
+  const cycleSort = () => {
+    setSortBy((prev) => (prev === 'smart' ? 'stage' : prev === 'stage' ? 'amount' : 'smart'));
+  };
+
+  const toggleSearch = useCallback(() => {
+    setShowSearch((prev) => {
+      const next = !prev;
+      if (next) {
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+        }, 80);
+      } else {
+        setSearchQuery('');
+      }
+      return next;
+    });
+  }, []);
+
+  const sortLabel = sortBy === 'smart' ? 'Priority' : sortBy === 'stage' ? 'Stage' : 'Amount';
 
   const handleCallPhone = async (phoneNumber: string) => {
     if (!phoneNumber) return;
@@ -580,13 +607,9 @@ export const DeliveryTasksScreen: React.FC<{
       if (supported) {
         await Linking.openURL(url);
       } else {
-        Alert.alert(
-          'Phone Call',
-          `Customer Number: ${phoneNumber}\n\n(Call will be placed on physical device.)`,
-          [{ text: 'OK' }]
-        );
+        Alert.alert('Phone Call', `Customer Number: ${phoneNumber}`);
       }
-    } catch (_) {
+    } catch {
       Alert.alert('Phone Call', `Customer Number: ${phoneNumber}`);
     }
   };
@@ -599,34 +622,67 @@ export const DeliveryTasksScreen: React.FC<{
       if (supported) {
         await Linking.openURL(url);
       } else {
-        Alert.alert(
-          'SMS Message',
-          `Customer Number: ${phoneNumber}\n\n(SMS will open on physical device.)`,
-          [{ text: 'OK' }]
-        );
+        Alert.alert('SMS Message', `Customer Number: ${phoneNumber}`);
       }
-    } catch (_) {
+    } catch {
       Alert.alert('SMS Message', `Customer Number: ${phoneNumber}`);
     }
   };
 
-  // ==================== HEADER: EXECUTIVE AERO-GLASS CONSOLE ====================
-  const renderHeader = () => {
-    const totalCount = orders.length || 1;
-    const progressPct = Math.round((deliveredOrders.length / totalCount) * 100);
+  // ==================== HEADER (EXECUTIVE COMMAND CONSOLE) ====================
+  const completionPct = orders.length > 0 ? Math.round((deliveredOrders.length / orders.length) * 100) : 0;
+
+  const listHeaderElement = useMemo(() => {
+    const cutoffStatusColor = !isBlockingEnabled
+      ? '#64748B'
+      : dashboardLocked
+        ? '#DC2626'
+        : dashboardBlocked
+          ? '#059669'
+          : '#92400E';
+
+    const cutoffBgColor = !isBlockingEnabled
+      ? '#F1F5F9'
+      : dashboardLocked
+        ? '#FEE2E2'
+        : dashboardBlocked
+          ? '#DCFCE7'
+          : '#FEF3C7';
+
+    const cutoffBorderColor = !isBlockingEnabled
+      ? '#E2E8F0'
+      : dashboardLocked
+        ? '#FECACA'
+        : dashboardBlocked
+          ? '#A7F3D0'
+          : '#FDE68A';
+
+    const cutoffIconName = !isBlockingEnabled
+      ? 'time-outline'
+      : dashboardLocked
+        ? 'lock-closed'
+        : dashboardBlocked
+          ? 'lock-open'
+          : 'alarm-outline';
+
+    const cutoffText = !isBlockingEnabled
+      ? `Cutoff ${blockTime} • Disabled`
+      : dashboardLocked
+        ? `Cutoff ${blockTime} • Access Locked`
+        : dashboardBlocked
+          ? `Unlocked • Next cutoff ${blockTime} (${remainingTime.hours}h ${remainingTime.minutes}m)`
+          : `Cash cutoff ${blockTime} • ${
+              remainingTime.hours > 0
+                ? `${remainingTime.hours}h ${remainingTime.minutes}m left`
+                : `${remainingTime.minutes}m left`
+            }`;
 
     return (
-      <View style={styles.headerWrapper}>
-        {/* Ambient Top Glow Layer */}
-        <View style={styles.ambientGlow} />
-
-        {/* Floating Glass Executive Card */}
-        <View style={styles.glassFlightDeck}>
-          <View style={styles.glassReflectionBar} />
-
-          {/* Top Row: Avatar + Identity + Active Duty Pill */}
-          <View style={styles.flightDeckTopRow}>
-            <View style={styles.avatarGlassRing}>
+      <View style={styles.headerContainer}>
+        {/* Light Airy Festive Hero Card */}
+        <View style={styles.heroPanel}>
+          <View style={styles.heroTopRow}>
+            <View style={styles.avatarContainer}>
               {photoUrl ? (
                 <Image
                   source={{ uri: photoUrl }}
@@ -641,44 +697,59 @@ export const DeliveryTasksScreen: React.FC<{
                   </Text>
                 </View>
               )}
-              <View style={styles.avatarActiveDot} />
+              <View style={styles.onlineIndicator} />
             </View>
 
-            <View style={styles.partnerInfoCol}>
-              <View style={styles.partnerNameRow}>
-                <Text style={styles.partnerTitle}>{partner?.name || 'Pathak'}</Text>
-                <View style={styles.verifiedGlassPill}>
-                  <Text style={styles.verifiedGlassText}>✓ Verified</Text>
-                </View>
-              </View>
-              <Text style={styles.partnerSubtitle}>
-                {partner?.delivery_partner_id || 'DP-1766754785008-1203'} • {partner?.assigned_area || 'Patna Urban'}
+            <View style={styles.identityCol}>
+              <Text style={styles.welcomeBackLabel}>Welcome back,</Text>
+              <Text style={styles.partnerNameHighlight} numberOfLines={1}>
+                {partner?.name || 'Partner'}
               </Text>
+              <Text style={styles.partnerCode} numberOfLines={1}>
+                {displayPartnerCode}
+              </Text>
+              <View style={styles.metaRow}>
+                <Ionicons name="location-outline" size={12} color="#E11D48" />
+                <Text style={styles.partnerArea} numberOfLines={1}>
+                  {partner?.assigned_area || 'Assigned Zone'}
+                </Text>
+              </View>
             </View>
 
-            {onOpenAttendance && (
+            <View style={styles.heroActionGroup}>
               <TouchableOpacity
-                activeOpacity={0.8}
-                style={styles.dutyGlassBtn}
-                onPress={onOpenAttendance}
+                activeOpacity={0.75}
+                style={[styles.heroIconBtn, showSearch && styles.heroIconBtnActive]}
+                onPress={toggleSearch}
               >
-                <View style={styles.dutyPulsingDot} />
-                <Text style={styles.dutyGlassBtnText}>ON DUTY</Text>
+                <Ionicons
+                  name={showSearch ? 'close' : 'search'}
+                  size={18}
+                  color={showSearch ? '#2563EB' : '#334155'}
+                />
               </TouchableOpacity>
-            )}
+              <TouchableOpacity
+                activeOpacity={0.75}
+                style={styles.heroIconBtn}
+                onPress={handleManualRefresh}
+                disabled={refreshing}
+              >
+                {refreshing ? (
+                  <ActivityIndicator size="small" color="#2563EB" />
+                ) : (
+                  <Ionicons name="refresh" size={18} color="#334155" />
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
 
-          {/* Quick Glass Toolstrip (Cutoff countdown + Sync + Exit) */}
-          <View style={styles.flightDeckToolsRow}>
+          {/* Full-width Cash Cutoff Strip */}
+          <View style={styles.heroStatusStrip}>
             <TouchableOpacity
-              activeOpacity={0.7}
+              activeOpacity={0.75}
               style={[
-                styles.cutoffGlassPill,
-                dashboardLocked
-                  ? styles.cutoffPillLocked
-                  : dashboardBlocked && !dashboardLocked
-                    ? styles.cutoffPillUnlocked
-                    : null,
+                styles.cutoffChip,
+                { backgroundColor: cutoffBgColor, borderColor: cutoffBorderColor },
               ]}
               onPress={() => {
                 if (dashboardLocked) {
@@ -689,519 +760,522 @@ export const DeliveryTasksScreen: React.FC<{
                 }
               }}
             >
-              <Text style={styles.cutoffPillIcon}>
-                {dashboardLocked ? '🔒' : dashboardBlocked && !dashboardLocked ? '🔓' : '⏰'}
-              </Text>
-              <Text style={styles.cutoffPillText}>
-                {!isBlockingEnabled
-                  ? `Cutoff ${blockTime} • Not Enabled`
-                  : dashboardLocked
-                    ? `Cutoff ${blockTime} • Blocked`
-                    : dashboardBlocked && !dashboardLocked
-                      ? `Cutoff ${blockTime} • Unlocked (${remainingTime.hours}h ${remainingTime.minutes}m)`
-                      : `Cutoff ${blockTime} • `}
-                {isBlockingEnabled && !dashboardLocked && !(dashboardBlocked && !dashboardLocked) && (
-                  <Text style={{ color: '#D97706', fontWeight: '900' }}>
-                    {remainingTime.hours > 0
-                      ? `${remainingTime.hours}h ${remainingTime.minutes}m left`
-                      : `${remainingTime.minutes}m left`}
-                  </Text>
-                )}
+              <Ionicons name={cutoffIconName as any} size={14} color={cutoffStatusColor} />
+              <Text style={[styles.cutoffChipText, { color: cutoffStatusColor }]} numberOfLines={1}>
+                {cutoffText}
               </Text>
             </TouchableOpacity>
+          </View>
 
-            <View style={styles.flightDeckRightActions}>
-              <TouchableOpacity
-                activeOpacity={0.7}
-                style={styles.actionGlassCircle}
-                onPress={() => {
-                  setRefreshing(true);
-                  loadData();
-                }}
-              >
-                <Text style={styles.actionGlassCircleText}>🔄</Text>
-              </TouchableOpacity>
+          {/* 2x2 Pastel KPI Cards matching the website screenshot */}
+          <View style={styles.heroKpiRow2}>
+            <View style={styles.heroKpiCard}>
+              <View style={styles.heroKpiHeader}>
+                <View style={[styles.kpiIconSquare, { backgroundColor: '#4F46E5' }]}>
+                  <Ionicons name="hourglass-outline" size={15} color="#FFFFFF" />
+                </View>
+                <Text style={[styles.heroKpiLabel, { color: '#4F46E5' }]}>LIVE STATUS</Text>
+              </View>
+              <Text style={styles.kpiCardTitle}>Pending Deliveries</Text>
+              <Text style={styles.heroKpiValue}>{pendingOrders.length}</Text>
+              <Text style={styles.heroKpiFooter}>
+                Total Assigned: {orders.length}{lastSyncedAt ? ` • ${lastSyncedAt}` : ''}
+              </Text>
+            </View>
 
-              {onLogout && (
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  style={[styles.actionGlassCircle, styles.logoutGlassCircle]}
-                  onPress={onLogout}
-                >
-                  <Text style={styles.logoutCircleText}>⎋</Text>
+            <View style={styles.heroKpiCard}>
+              <View style={styles.heroKpiHeader}>
+                <View style={[styles.kpiIconSquare, { backgroundColor: '#EC4899' }]}>
+                  <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+                </View>
+                <Text style={[styles.heroKpiLabel, { color: '#EC4899' }]}>PERFORMANCE</Text>
+              </View>
+              <Text style={styles.kpiCardTitle}>Delivered Today</Text>
+              <Text style={styles.heroKpiValue}>{deliveredOrders.length}</Text>
+              <Text style={styles.heroKpiFooter}>{completionPct}% route completed</Text>
+            </View>
+          </View>
+
+          <View style={[styles.heroKpiRow2, { marginTop: 10 }]}>
+            <View style={styles.heroKpiCard}>
+              <View style={styles.heroKpiHeader}>
+                <View style={[styles.kpiIconSquare, { backgroundColor: '#F59E0B' }]}>
+                  <Ionicons name="wallet-outline" size={15} color="#FFFFFF" />
+                </View>
+                <Text style={[styles.heroKpiLabel, { color: '#D97706' }]}>FINANCE</Text>
+              </View>
+              <Text style={styles.kpiCardTitle}>To Collect (COD)</Text>
+              <Text style={[styles.heroKpiValue, { fontSize: 19 }]} numberOfLines={1}>
+                {formatCurrency(totalToCollect)}
+              </Text>
+              <Text style={styles.heroKpiFooter}>
+                {codPendingCount} active COD {codPendingCount === 1 ? 'order' : 'orders'}
+              </Text>
+            </View>
+
+            <View style={styles.heroKpiCard}>
+              <View style={styles.heroKpiHeader}>
+                <View style={[styles.kpiIconSquare, { backgroundColor: '#059669' }]}>
+                  <Ionicons name="cash-outline" size={15} color="#FFFFFF" />
+                </View>
+                <Text style={[styles.heroKpiLabel, { color: '#059669' }]}>FINANCE</Text>
+              </View>
+              <Text style={styles.kpiCardTitle}>COD Collected</Text>
+              <Text style={[styles.heroKpiValue, { fontSize: 19, color: '#059669' }]} numberOfLines={1}>
+                {formatCurrency(codCollected)}
+              </Text>
+              <Text style={styles.heroKpiFooter}>Cutoff: {formattedBlockTime}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Collapsible Search Bar (revealed when tapping search icon in header) */}
+        {showSearch && (
+          <View style={styles.searchSortRow}>
+            <View style={styles.searchBox}>
+              <Ionicons name="search-outline" size={18} color="#2563EB" />
+              <TextInput
+                ref={searchInputRef}
+                placeholder="Search order #, customer, phone, PIN..."
+                placeholderTextColor="#94A3B8"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                style={styles.searchInput}
+                returnKeyType="search"
+                autoCorrect={false}
+              />
+              {searchQuery.length > 0 && (
+                <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Ionicons name="close-circle" size={18} color="#94A3B8" />
                 </TouchableOpacity>
               )}
             </View>
-          </View>
-        </View>
 
-        {/* Glass Shift Performance & Financial Cockpit */}
-        <View style={styles.glassCockpitGrid}>
-          {/* Active Queue Glass Capsule */}
-          <View style={[styles.glassMetricCard, styles.glassMetricActive]}>
-            <View style={styles.glassReflectionBar} />
-            <View style={styles.metricCardHeader}>
-              <View style={[styles.metricIconHalo, { backgroundColor: 'rgba(234, 88, 12, 0.12)' }]}>
-                <Text style={{ fontSize: 13, color: '#EA580C', fontWeight: '900' }}>⚡</Text>
-              </View>
-              <Text style={[styles.metricTag, { color: '#EA580C' }]}>ACTIVE ROUTE</Text>
-            </View>
-            <View style={styles.metricNumberRow}>
-              <Text style={styles.metricLargeNum}>{pendingOrders.length}</Text>
-              <Text style={styles.metricUnitText}>Orders left</Text>
-            </View>
-            {/* Smooth Glass Progress Track */}
-            <View style={styles.glassProgressTrack}>
-              <View style={[styles.glassProgressFill, { width: `${Math.max(8, progressPct)}%` }]} />
-            </View>
-            <Text style={styles.metricFooterHint}>
-              {deliveredOrders.length} delivered ({progressPct}% done)
-            </Text>
-          </View>
-
-          {/* COD Settlement Glass Capsule */}
-          <View style={[styles.glassMetricCard, styles.glassMetricCash]}>
-            <View style={styles.glassReflectionBar} />
-            <View style={styles.metricCardHeader}>
-              <View style={[styles.metricIconHalo, { backgroundColor: 'rgba(16, 185, 129, 0.12)' }]}>
-                <Text style={{ fontSize: 13, color: '#059669', fontWeight: '900' }}>₹</Text>
-              </View>
-              <Text style={[styles.metricTag, { color: '#059669' }]}>COD CASH BALANCE</Text>
-            </View>
-            <View style={styles.metricNumberRow}>
-              <Text style={[styles.metricLargeNum, { color: '#059669', fontSize: 22 }]}>
-                {formatCurrency(codCollected)}
-              </Text>
-            </View>
-            <View style={styles.cashSubRow}>
-              <Text style={styles.cashToCollectLabel}>Pending Pickup:</Text>
-              <Text style={styles.cashToCollectVal}>{formatCurrency(totalToCollect)}</Text>
-            </View>
-            <Text style={styles.metricFooterHint}>
-              Deposit before {blockTime} ({formattedBlockTime}) cutoff
-            </Text>
-          </View>
-        </View>
-
-        {/* Floating Glass Search Input */}
-        <View style={styles.glassSearchBar}>
-          <Text style={styles.glassSearchIcon}>🔍</Text>
-          <TextInput
-            placeholder="Search destination, customer, locality or order #..."
-            placeholderTextColor="#94A3B8"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            style={styles.glassSearchInput}
-          />
-          {searchQuery ? (
-            <TouchableOpacity onPress={() => setSearchQuery('')} style={styles.searchClearBtn}>
-              <Text style={styles.searchClearText}>✕</Text>
+            <TouchableOpacity activeOpacity={0.75} style={styles.sortBtn} onPress={cycleSort}>
+              <Ionicons name="swap-vertical" size={15} color={COLORS.navy} />
+              <Text style={styles.sortBtnText}>{sortLabel}</Text>
             </TouchableOpacity>
-          ) : null}
-        </View>
+          </View>
+        )}
 
-        {/* Horizontal Glass Filter Carousel */}
+        {/* Filter Pills */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterGlassPillsScroll}
+          contentContainerStyle={styles.filterRow}
         >
-          {[
-            { key: 'all', label: `All Active (${pendingOrders.length})` },
-            {
-              key: 'express',
-              label: `⚡ Priority (${pendingOrders.filter((o: any) => o.shipping_method === 'express' || Number(o.shipping_fee || 0) > 0).length})`,
-            },
-            {
-              key: 'cod',
-              label: `💵 Cash COD (${pendingOrders.filter((o) => String(o.payment_method).toUpperCase() === 'COD').length})`,
-            },
-            {
-              key: 'prepaid',
-              label: `✓ Prepaid (${pendingOrders.filter((o) => String(o.payment_method).toUpperCase() !== 'COD').length})`,
-            },
-            { key: 'delivered', label: `🎉 Done (${deliveredOrders.length})` },
-          ].map((item) => {
-            const isSelected = activeFilter === item.key;
+          {(
+            [
+              { key: 'all', label: `All Active`, count: pendingOrders.length },
+              { key: 'express', label: `Priority`, count: expressCount },
+              { key: 'cod', label: `Cash COD`, count: codPendingCount },
+              { key: 'prepaid', label: `Prepaid`, count: prepaidPendingCount },
+              { key: 'delivered', label: `Completed`, count: deliveredOrders.length },
+            ] as { key: FilterKey; label: string; count: number }[]
+          ).map((tab) => {
+            const selected = activeFilter === tab.key;
             return (
               <TouchableOpacity
-                key={item.key}
-                activeOpacity={0.7}
-                onPress={() => setActiveFilter(item.key as any)}
-                style={[styles.filterGlassPill, isSelected && styles.filterGlassPillActive]}
+                key={tab.key}
+                activeOpacity={0.75}
+                onPress={() => setActiveFilter(tab.key)}
+                style={[styles.filterPill, selected && styles.filterPillActive]}
               >
-                <Text style={[styles.filterGlassPillText, isSelected && styles.filterGlassPillTextActive]}>
-                  {item.label}
+                <Text style={[styles.filterPillText, selected && styles.filterPillTextActive]}>
+                  {tab.label}
                 </Text>
+                <View style={[styles.filterCountBadge, selected && styles.filterCountBadgeActive]}>
+                  <Text style={[styles.filterCountText, selected && styles.filterCountTextActive]}>
+                    {tab.count}
+                  </Text>
+                </View>
               </TouchableOpacity>
             );
           })}
+          {!showSearch && (
+            <TouchableOpacity activeOpacity={0.75} style={styles.sortPill} onPress={cycleSort}>
+              <Ionicons name="swap-vertical" size={13} color={COLORS.navy} />
+              <Text style={styles.sortBtnText}>{sortLabel}</Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
+
+        {/* Section Header */}
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>
+            {activeFilter === 'delivered' ? 'Completed Deliveries' : 'Assigned Dispatch Queue'}
+          </Text>
+          <Text style={styles.sectionCount}>
+            {filteredOrders.length} {filteredOrders.length === 1 ? 'order' : 'orders'}
+          </Text>
+        </View>
       </View>
     );
-  };
+  }, [
+    isBlockingEnabled,
+    dashboardLocked,
+    dashboardBlocked,
+    blockTime,
+    formattedBlockTime,
+    remainingTime,
+    photoUrl,
+    partner?.name,
+    partner?.assigned_area,
+    displayPartnerCode,
+    refreshing,
+    onLogout,
+    onOpenAttendance,
+    pendingOrders.length,
+    orders.length,
+    completionPct,
+    lastSyncedAt,
+    codCollected,
+    totalToCollect,
+    activeFilter,
+    expressCount,
+    codPendingCount,
+    prepaidPendingCount,
+    deliveredOrders.length,
+    searchQuery,
+    showSearch,
+    toggleSearch,
+    sortLabel,
+    filteredOrders.length,
+    checkDashboardBlocking,
+  ]);
 
-  // ==================== BRAND NEW AERO-GLASS ORDER TICKET ====================
+  // ==================== ORDER CARD ====================
   const renderOrderItem = ({ item }: { item: Order }) => {
-    const isCod = String(item.payment_method).toUpperCase() === 'COD';
-    const rawStatus = normalizeDeliveryStatus(item.delivery_status);
-    const isExpress = (item as any).shipping_method === 'express' || Number((item as any).shipping_fee || 0) > 0;
+    const cod = isOrderCod(item);
+    const express = isOrderExpress(item);
+    const status = normalizeDeliveryStatus(item.delivery_status);
+    const isDelivered = status === 'delivered';
     const isUpdating = statusUpdatingId === item.id;
-    const customerName = item.customer_name || (item as any).users?.full_name || 'Valued Customer';
+
+    const customerName = item.customer_name || (item as any).users?.full_name || 'Customer';
+    const shopName = (item as any).shop_name || '';
     const customerPhone = item.customer_phone || (item as any).users?.phone || '';
-    const customerEmail = (item as any).customer_email || (item as any).users?.email || '';
     const itemsCount = item.items?.length || 0;
+    const expectedCod = getExpectedCodAmount(item);
+    const walletUsed = Number((item as any).wallet_amount_used || 0);
+    const codReceived = Number((item as any).cod_amount_received || 0);
 
     const locationMeta = [
-      (item as any).delivery_pincode ? `PIN: ${(item as any).delivery_pincode}` : '',
+      (item as any).delivery_pincode ? `PIN ${(item as any).delivery_pincode}` : '',
       (item as any).delivery_district,
       (item as any).delivery_state,
-    ].filter(Boolean).join(' • ');
+    ]
+      .filter(Boolean)
+      .join(' • ');
 
-    const stageRanks: { [key: string]: number } = {
-      pending: -1,
-      assigned: -1,
-      packed: 0,
-      dispatched: 1,
-      out_for_delivery: 2,
-      delivered: 3,
-    };
-    const status = rawStatus;
-    const currentRank = stageRanks[status] ?? 0;
+    const currentRank = STAGE_RANKS[status] ?? -1;
     const milestoneRank = Math.max(0, currentRank);
-    const isFullyDelivered = status === 'delivered';
-
     const nextStatus = getNextStatusKey(status);
     const isPackingPhase = (status === 'pending' || status === 'assigned') && nextStatus === 'packed';
-    const hasChecklistSubmitted = checklistSubmitted[item.id] || false;
     const isFinalAction = nextStatus === 'delivered';
 
     let actionLabel = '';
-    let actionBg = '#2563EB';
-    if (isPackingPhase && !hasChecklistSubmitted) {
-      actionLabel = '📋 Verify Products & Pack';
-      actionBg = '#F59E0B';
-    } else if (isPackingPhase && hasChecklistSubmitted) {
-      actionLabel = '📦 Confirm Order Packed';
-      actionBg = '#F59E0B';
+    let actionIcon: keyof typeof Ionicons.glyphMap = 'arrow-forward-circle';
+    let actionBg = COLORS.navy;
+
+    if (isPackingPhase) {
+      actionLabel = itemsCount > 0 ? 'Verify Items & Pack' : 'Mark Order Packed';
+      actionIcon = 'checkbox-outline';
+      actionBg = COLORS.amber;
     } else if (nextStatus === 'dispatched') {
-      actionLabel = '🚚 Mark as Dispatched';
-      actionBg = '#EA580C';
+      actionLabel = 'Mark as Dispatched';
+      actionIcon = 'bus-outline';
+      actionBg = COLORS.saffron;
     } else if (nextStatus === 'out_for_delivery') {
-      actionLabel = '🛵 Out for Delivery →';
-      actionBg = '#7C3AED';
+      actionLabel = 'Start Out for Delivery';
+      actionIcon = 'bicycle-outline';
+      actionBg = COLORS.purple;
     } else if (isFinalAction) {
-      actionLabel = isCod ? `💵 Collect Cash & Complete Handover` : '🎉 Complete Handover (OTP)';
-      actionBg = '#FF6B00';
+      actionLabel = cod ? 'Collect Cash & Handover' : 'Verify OTP & Handover';
+      actionIcon = cod ? 'cash-outline' : 'shield-checkmark-outline';
+      actionBg = COLORS.emerald;
     }
 
-    return (
-      <View style={[styles.glassOrderTicket, isExpress && styles.glassOrderTicketExpress]}>
-        {/* Specular Light Reflection at Top of Glass Ticket */}
-        <View style={styles.glassReflectionBar} />
+    const accentColor = isDelivered ? COLORS.emeraldBright : express ? COLORS.amberBright : COLORS.indigo;
 
-        {/* Top Header Strip: Priority Badge + Order Token + Payment Tag */}
-        <View style={styles.ticketTopHeader}>
-          <View style={styles.ticketHeaderLeft}>
-            {isExpress ? (
-              <View style={styles.expressGlowTag}>
-                <Text style={styles.expressGlowText}>⚡ PRIORITY EXPRESS</Text>
+    return (
+      <View style={styles.orderCard}>
+        {/* Top Accent Strip */}
+        <View style={[styles.cardAccentBar, { backgroundColor: accentColor }]} />
+
+        <View style={styles.cardBody}>
+          {/* Top Metadata Row */}
+          <View style={styles.cardTopRow}>
+            <View style={styles.cardTopLeft}>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() => setViewProductsOrder(item)}
+                style={styles.orderIdPill}
+              >
+                <Text style={styles.orderIdText}>#{item.id.slice(0, 8).toUpperCase()}</Text>
+              </TouchableOpacity>
+
+              {express ? (
+                <View style={styles.expressBadge}>
+                  <Ionicons name="flash" size={10} color="#92400E" />
+                  <Text style={styles.expressBadgeText}>EXPRESS</Text>
+                </View>
+              ) : (
+                <View style={styles.standardBadge}>
+                  <Text style={styles.standardBadgeText}>STANDARD</Text>
+                </View>
+              )}
+            </View>
+
+            <View style={[styles.paymentBadge, cod ? styles.paymentCod : styles.paymentPrepaid]}>
+              <Ionicons
+                name={cod ? 'cash-outline' : 'checkmark-circle'}
+                size={12}
+                color={cod ? COLORS.danger : COLORS.emerald}
+              />
+              <Text style={[styles.paymentBadgeText, { color: cod ? COLORS.danger : COLORS.emerald }]}>
+                {cod ? 'COD' : 'PREPAID'}
+              </Text>
+            </View>
+          </View>
+
+          {/* Customer & Destination Block */}
+          <View style={styles.destinationBox}>
+            <View style={styles.customerRow}>
+              <View style={styles.customerAvatarMini}>
+                <Ionicons name="storefront-outline" size={16} color={COLORS.navy} />
               </View>
-            ) : (
-              <View style={styles.standardGlowTag}>
-                <Text style={styles.standardGlowText}>📦 STANDARD ROUTE</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.customerName} numberOfLines={1}>
+                  {customerName}
+                </Text>
+                {shopName ? (
+                  <Text style={styles.shopName} numberOfLines={1}>
+                    {shopName}
+                  </Text>
+                ) : null}
+              </View>
+              <View style={styles.statusTag}>
+                <Text style={styles.statusTagText}>{STATUS_LABEL_MAP[status] || status}</Text>
+              </View>
+            </View>
+
+            <View style={styles.addressRow}>
+              <Ionicons name="location-outline" size={14} color={COLORS.saffron} style={{ marginTop: 2 }} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.addressText}>
+                  {(item as any).delivery_address || 'Address on file with depot'}
+                </Text>
+                {locationMeta ? <Text style={styles.locationMeta}>{locationMeta}</Text> : null}
+                {(() => {
+                  const pinLat = Number((item as any).delivery_latitude ?? (item as any).shipping_address?.latitude ?? (item as any).addresses?.[0]?.latitude);
+                  const pinLng = Number((item as any).delivery_longitude ?? (item as any).shipping_address?.longitude ?? (item as any).addresses?.[0]?.longitude);
+                  if (!Number.isFinite(pinLat) || !Number.isFinite(pinLng) || pinLat === 0 || pinLng === 0) return null;
+                  return (
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: COLORS.emerald, marginTop: 3 }}>
+                      📌 Exact Doorstep Pin: {pinLat.toFixed(5)}, {pinLng.toFixed(5)}
+                    </Text>
+                  );
+                })()}
+              </View>
+            </View>
+          </View>
+
+          {/* Quick Actions Bar */}
+          <View style={styles.quickActionsBar}>
+            {customerPhone ? (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={styles.quickActionBtn}
+                onPress={() => handleCallPhone(customerPhone)}
+              >
+                <Ionicons name="call-outline" size={15} color={COLORS.textPrimary} />
+                <Text style={styles.quickActionText}>Call</Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {customerPhone ? (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={styles.quickActionBtn}
+                onPress={() => handleSendSms(customerPhone)}
+              >
+                <Ionicons name="chatbubble-outline" size={15} color={COLORS.textPrimary} />
+                <Text style={styles.quickActionText}>SMS</Text>
+              </TouchableOpacity>
+            ) : null}
+
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={[styles.quickActionBtn, styles.quickActionNav]}
+              onPress={() => navigation.navigate('Route', { order: item })}
+            >
+              <Ionicons name="navigate-outline" size={15} color={COLORS.indigo} />
+              <Text style={[styles.quickActionText, { color: COLORS.indigo }]}>Route</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.quickActionBtn}
+              onPress={() => setViewProductsOrder(item)}
+            >
+              <Ionicons name="receipt-outline" size={15} color={COLORS.textPrimary} />
+              <Text style={styles.quickActionText}>{itemsCount} Items</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Financial Summary Row */}
+          <View style={styles.financeRow}>
+            <View>
+              <Text style={styles.financeLabel}>ORDER VALUE</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+                <Text style={styles.financeAmount}>{formatCurrency(item.total_amount)}</Text>
+                {walletUsed > 0 && (
+                  <Text style={styles.walletChipText}>Wallet -{formatCurrency(walletUsed)}</Text>
+                )}
+              </View>
+            </View>
+
+            {cod && !isDelivered && (
+              <View style={styles.codDueBox}>
+                <Text style={styles.codDueLabel}>COLLECT CASH</Text>
+                <Text style={styles.codDueValue}>{formatCurrency(expectedCod)}</Text>
               </View>
             )}
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => setViewProductsOrder(item)}
-              style={styles.orderTokenPill}
-            >
-              <Text style={styles.orderTokenText}>#{item.id.slice(0, 8).toUpperCase()}</Text>
-            </TouchableOpacity>
+
+            {cod && isDelivered && (
+              <View style={styles.codDoneBox}>
+                <Text style={styles.codDoneLabel}>CASH RECEIVED</Text>
+                <Text style={styles.codDoneValue}>
+                  {formatCurrency(codReceived || expectedCod)}
+                </Text>
+              </View>
+            )}
+
+            {!cod && (
+              <View style={styles.prepaidOkBox}>
+                <Ionicons name="shield-checkmark" size={13} color={COLORS.emerald} />
+                <Text style={styles.prepaidOkText}>Paid Online</Text>
+              </View>
+            )}
           </View>
 
-          <View
-            style={[
-              styles.paymentGlassBadge,
-              isCod ? styles.paymentGlassBadgeCod : styles.paymentGlassBadgePrepaid,
-            ]}
-          >
-            <Text
-              style={[
-                styles.paymentGlassBadgeText,
-                isCod ? { color: '#DC2626' } : { color: '#16A34A' },
-              ]}
-            >
-              {isCod ? '💵 COD' : '✓ PREPAID'}
-            </Text>
-          </View>
-        </View>
-
-        {/* Customer & Route Destination Card */}
-        <View style={styles.routeWaypointCard}>
-          {/* Waypoint Indicator Track */}
-          <View style={styles.waypointTrackCol}>
-            <View style={styles.waypointDotCustomer} />
-            <View style={styles.waypointConnectingLine} />
-            <View style={styles.waypointDotDestination} />
-          </View>
-
-          <View style={styles.waypointDetailsCol}>
-            {/* Customer Details */}
-            <View style={styles.customerHeaderRow}>
-              <Text style={styles.customerNameText}>{customerName}</Text>
-              {customerPhone ? (
-                <View style={styles.phoneGlassChip}>
-                  <Text style={styles.phoneGlassChipText}>📞 {customerPhone.slice(-4)}</Text>
-                </View>
-              ) : null}
-            </View>
-
-            {/* Destination Address */}
-            <View style={styles.destinationAddressRow}>
-              <Text style={styles.destinationAddressText}>
-                {(item as any).delivery_address || 'Address on file with depot'}
+          {/* 4-Stage Milestone Stepper */}
+          <View style={styles.stepperBox}>
+            <View style={styles.stepperHeader}>
+              <Text style={styles.stepperTitle}>DELIVERY PROGRESS</Text>
+              <Text style={styles.stepperCount}>
+                {isDelivered ? '4 / 4 Complete' : currentRank < 0 ? 'Awaiting Pack' : `Stage ${milestoneRank + 1} / 4`}
               </Text>
             </View>
 
-            {locationMeta ? (
-              <Text style={styles.destinationMetaText}>📍 {locationMeta}</Text>
-            ) : null}
-          </View>
-        </View>
+            <View style={styles.stepperTrackWrap}>
+              <View style={styles.stepperBgLine}>
+                <View
+                  style={[
+                    styles.stepperActiveLine,
+                    {
+                      width: isDelivered
+                        ? '100%'
+                        : currentRank < 0
+                          ? '0%'
+                          : `${Math.max(0, Math.min(100, (milestoneRank / 3) * 100))}%`,
+                    },
+                  ]}
+                />
+              </View>
 
-        {/* Direct Action Quick-Tools Toolbar (Call, Message, Navigate) */}
-        <View style={styles.glassQuickToolbar}>
-          {customerPhone ? (
-            <TouchableOpacity
-              activeOpacity={0.7}
-              style={styles.glassToolBtn}
-              onPress={() => handleCallPhone(customerPhone)}
-            >
-              <Text style={styles.glassToolBtnIcon}>📞</Text>
-              <Text style={styles.glassToolBtnText}>Call</Text>
-            </TouchableOpacity>
-          ) : null}
+              <View style={styles.stepperNodes}>
+                {DELIVERY_STAGES.map((st, idx) => {
+                  const isCompleted = isDelivered || idx < currentRank;
+                  const isCurrent = !isDelivered && idx === currentRank;
 
-          {customerPhone ? (
-            <TouchableOpacity
-              activeOpacity={0.7}
-              style={styles.glassToolBtn}
-              onPress={() => handleSendSms(customerPhone)}
-            >
-              <Text style={styles.glassToolBtnIcon}>💬</Text>
-              <Text style={styles.glassToolBtnText}>Message</Text>
-            </TouchableOpacity>
-          ) : null}
+                  const m = (item as any).milestones;
+                  const milestoneIso =
+                    st.key === 'packed'
+                      ? m?.packed_at
+                      : st.key === 'dispatched'
+                        ? m?.dispatched_at
+                        : st.key === 'out_for_delivery'
+                          ? m?.out_for_delivery_at
+                          : m?.delivered_at;
+                  const reachedTime = formatMilestoneTime(milestoneIso);
 
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={[styles.glassToolBtn, styles.glassToolBtnNav]}
-            onPress={() => navigation.navigate('Route', { order: item })}
-          >
-            <Text style={styles.glassToolBtnIcon}>🧭</Text>
-            <Text style={[styles.glassToolBtnText, { color: '#1D4ED8', fontWeight: '900' }]}>
-              Map Route
-            </Text>
-          </TouchableOpacity>
-        </View>
+                  const iconColor = isCompleted
+                    ? COLORS.emerald
+                    : isCurrent
+                      ? COLORS.saffron
+                      : '#94A3B8';
 
-        {/* Parcel Items Manifest Preview Bar */}
-        <TouchableOpacity
-          activeOpacity={0.75}
-          onPress={() => setViewProductsOrder(item)}
-          style={styles.parcelSnippetGlassBar}
-        >
-          <View style={styles.parcelSnippetLeft}>
-            <Text style={styles.parcelSnippetIcon}>📦</Text>
-            <Text style={styles.parcelSnippetText} numberOfLines={1}>
-              <Text style={{ fontWeight: '800' }}>
-                {itemsCount} {itemsCount === 1 ? 'Package' : 'Packages'}:{' '}
-              </Text>
-              {item.items && item.items.length > 0
-                ? item.items.map((i: any) => `${i.product_name || i.name || 'Item'} (x${i.quantity || 1})`).join(', ')
-                : 'Sealed distribution package'}
-            </Text>
-          </View>
-          <Text style={styles.parcelSnippetArrow}>Manifest ↗</Text>
-        </TouchableOpacity>
-
-        {/* Order Amount & Cash Settlement Highlight Strip */}
-        <View style={styles.financialGlassStrip}>
-          <View>
-            <Text style={styles.financeTotalLabel}>TOTAL PAYABLE</Text>
-            <Text style={styles.financeTotalVal}>{formatCurrency(item.total_amount)}</Text>
-          </View>
-
-          {isCod && !(item as any).cod_amount_received && (
-            <View style={styles.cashCollectGlassPill}>
-              <Text style={styles.cashCollectPillSub}>TO COLLECT IN CASH</Text>
-              <Text style={styles.cashCollectPillAmount}>{formatCurrency(item.total_amount)}</Text>
-            </View>
-          )}
-
-          {isCod && (item as any).cod_amount_received && (
-            <View style={styles.cashCollectedGlassPill}>
-              <Text style={styles.cashCollectedPillSub}>COLLECTED IN HAND</Text>
-              <Text style={styles.cashCollectedPillAmount}>
-                ✓ {formatCurrency((item as any).cod_amount_received)}
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* Modern Vector Milestone Stepper */}
-        <View style={styles.glassMilestoneModule}>
-          <View style={styles.milestoneHeaderRow}>
-            <View style={styles.milestoneTitleBadge}>
-              <View style={styles.milestoneHeaderDot} />
-              <Text style={styles.milestoneModuleTitle}>DELIVERY MILESTONES</Text>
-            </View>
-            <Text style={styles.milestoneStageProgressText}>
-              Stage {isFullyDelivered ? 4 : milestoneRank + 1} of 4
-            </Text>
-          </View>
-
-          {/* Stepper Timeline with Connecting Rails */}
-          <View style={styles.stepperContainer}>
-            {/* Background Rail */}
-            <View style={styles.stepperRailBg}>
-              <View
-                style={[
-                  styles.stepperRailFill,
-                  {
-                    width: isFullyDelivered
-                      ? '100%'
-                      : `${Math.max(0, Math.min(100, (milestoneRank / 3) * 100))}%`,
-                  },
-                ]}
-              />
-            </View>
-
-            {/* 4 Connected Nodes */}
-            <View style={styles.stepperNodesRow}>
-              {DELIVERY_STAGES.map((st, idx) => {
-                const isPast = idx < milestoneRank || isFullyDelivered;
-                const isCurrent = idx === milestoneRank && !isFullyDelivered;
-                const GlyphComp = st.glyph;
-
-                // Real database milestone timestamp
-                const m = (item as any).milestones;
-                let milestoneIso: string | null | undefined = null;
-                if (st.key === 'packed') milestoneIso = m?.packed_at;
-                else if (st.key === 'dispatched') milestoneIso = m?.dispatched_at;
-                else if (st.key === 'out_for_delivery') milestoneIso = m?.out_for_delivery_at;
-                else if (st.key === 'delivered') milestoneIso = m?.delivered_at;
-
-                let reachedTime: string | null = null;
-                if (milestoneIso) {
-                  try {
-                    const d = new Date(milestoneIso);
-                    if (!isNaN(d.getTime())) {
-                      reachedTime = d.toLocaleTimeString('en-IN', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: true,
-                      });
-                    }
-                  } catch (_) {}
-                }
-
-                const statusLabel = isCurrent
-                  ? reachedTime ? `Active ${reachedTime}` : 'CURRENT'
-                  : isPast
-                  ? reachedTime ? `✓ ${reachedTime}` : 'DONE'
-                  : 'PENDING';
-
-                return (
-                  <View key={st.key} style={styles.stepperNodeCol}>
-                    {/* Node Glass Bubble */}
-                    <View
-                      style={[
-                        styles.stepperNodeBubble,
-                        isCurrent && styles.stepperNodeBubbleCurrent,
-                        isPast && styles.stepperNodeBubblePast,
-                      ]}
-                    >
-                      <GlyphComp active={isCurrent} completed={isPast} />
-                    </View>
-
-                    {/* Stage Label */}
-                    <Text
-                      style={[
-                        styles.stepperNodeLabel,
-                        isCurrent && styles.stepperNodeLabelCurrent,
-                        isPast && styles.stepperNodeLabelPast,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {st.label}
-                    </Text>
-
-                    {/* Status Pill Tag with Real Database Time */}
-                    <View
-                      style={[
-                        styles.stepperStatusPill,
-                        isCurrent && styles.stepperStatusPillCurrent,
-                        isPast && styles.stepperStatusPillPast,
-                      ]}
-                    >
+                  return (
+                    <View key={st.key} style={styles.stepNodeCol}>
+                      <View
+                        style={[
+                          styles.stepCircle,
+                          isCompleted && styles.stepCircleDone,
+                          isCurrent && styles.stepCircleActive,
+                        ]}
+                      >
+                        <Ionicons
+                          name={isCompleted ? st.doneIcon : st.icon}
+                          size={16}
+                          color={iconColor}
+                        />
+                      </View>
                       <Text
                         style={[
-                          styles.stepperStatusPillText,
-                          isCurrent && styles.stepperStatusPillTextCurrent,
-                          isPast && styles.stepperStatusPillTextPast,
+                          styles.stepLabel,
+                          isCompleted && styles.stepLabelDone,
+                          isCurrent && styles.stepLabelActive,
                         ]}
                         numberOfLines={1}
                       >
-                        {statusLabel}
+                        {st.label}
+                      </Text>
+                      <Text style={styles.stepTime} numberOfLines={1}>
+                        {reachedTime || (isCompleted ? 'Done' : isCurrent ? 'Active' : '—')}
                       </Text>
                     </View>
-                  </View>
-                );
-              })}
+                  );
+                })}
+              </View>
             </View>
           </View>
-        </View>
 
-        {/* Primary Action aligned below Milestones */}
-        <View style={styles.ticketFooterRow}>
-          <TouchableOpacity
-            activeOpacity={0.7}
-            style={styles.logsGlassBtn}
-            onPress={() => setJourneyOrder(item)}
-          >
-            <Text style={styles.logsGlassBtnText}>📜 Logs</Text>
-          </TouchableOpacity>
-
-          {status !== 'delivered' && nextStatus ? (
+          {/* Footer Action Row */}
+          <View style={styles.cardFooterRow}>
             <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => advanceStatus(item)}
-              disabled={isUpdating}
-              style={[
-                styles.primaryGlassActionBtn,
-                { backgroundColor: actionBg },
-                isUpdating && { opacity: 0.6 },
-              ]}
+              activeOpacity={0.75}
+              style={styles.logsBtn}
+              onPress={() => setJourneyOrder(item)}
             >
-              {isUpdating ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
-              ) : (
-                <View style={{ alignItems: 'center' }}>
-                  <Text style={styles.primaryActionBtnText}>{actionLabel}</Text>
-                  <Text style={{ fontSize: 9, color: 'rgba(255,255,255,0.7)', fontWeight: '700', marginTop: 2 }}>
-                    Step {isFullyDelivered ? 4 : milestoneRank + 1} → {isFullyDelivered ? 4 : Math.min(4, milestoneRank + 2)} of 4
-                  </Text>
-                </View>
-              )}
+              <Ionicons name="time-outline" size={16} color={COLORS.textSecondary} />
+              <Text style={styles.logsBtnText}>Logs</Text>
             </TouchableOpacity>
-          ) : status === 'delivered' ? (
-            <View style={styles.completedHandoverBadge}>
-              <Text style={styles.completedHandoverText}>✓ Handover Completed</Text>
-            </View>
-          ) : null}
+
+            {!isDelivered && nextStatus ? (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => advanceStatus(item)}
+                disabled={isUpdating}
+                style={[styles.primaryCta, { backgroundColor: actionBg }, isUpdating && { opacity: 0.7 }]}
+              >
+                {isUpdating ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <>
+                    <Ionicons name={actionIcon} size={17} color="#FFFFFF" />
+                    <Text style={styles.primaryCtaText}>{actionLabel}</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.completedPill}>
+                <Ionicons name="checkmark-done-circle" size={18} color={COLORS.emerald} />
+                <Text style={styles.completedPillText}>Handover Completed</Text>
+              </View>
+            )}
+          </View>
         </View>
       </View>
     );
@@ -1210,40 +1284,64 @@ export const DeliveryTasksScreen: React.FC<{
   return (
     <View style={styles.container}>
       {loading ? (
-        <View style={styles.centerLoading}>
-          <ActivityIndicator size="large" color={FESTIVAL_COLORS.saffron} />
-          <Text style={styles.loadingTitle}>Connecting to Live Dispatch System...</Text>
-          <Text style={styles.loadingSub}>Syncing assigned orders, route manifests & COD balances</Text>
+        <View style={styles.loadingWrap}>
+          <View style={styles.loadingCard}>
+            <ActivityIndicator size="large" color={COLORS.saffron} />
+            <Text style={styles.loadingTitle}>Syncing Dispatch Console</Text>
+            <Text style={styles.loadingSub}>Fetching live orders, routes & COD balances...</Text>
+          </View>
         </View>
       ) : (
         <FlatList
           ref={flatListRef}
           data={filteredOrders}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderHeader}
+          ListHeaderComponent={listHeaderElement}
           renderItem={renderOrderItem}
-          contentContainerStyle={styles.listContainer}
+          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={5}
+          maxToRenderPerBatch={6}
+          windowSize={7}
+          updateCellsBatchingPeriod={40}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                loadData(true);
-              }}
-              colors={[FESTIVAL_COLORS.saffron]}
+              onRefresh={handleManualRefresh}
+              tintColor={COLORS.saffron}
+              colors={[COLORS.saffron]}
             />
           }
           ListEmptyComponent={
-            <View style={styles.glassEmptyCard}>
-              <Text style={{ fontSize: 40, marginBottom: 10 }}>📭</Text>
+            <View style={styles.emptyCard}>
+              <View style={styles.emptyIconCircle}>
+                <Ionicons
+                  name={searchQuery ? 'search-outline' : 'cube-outline'}
+                  size={28}
+                  color="#64748B"
+                />
+              </View>
               <Text style={styles.emptyTitle}>
-                {searchQuery ? 'No orders match your query' : 'No deliveries in this section'}
+                {searchQuery ? 'No matching orders found' : 'No deliveries in this queue'}
               </Text>
               <Text style={styles.emptySub}>
                 {searchQuery
-                  ? 'Try searching by a customer name, shop or phone number.'
-                  : 'Assigned deliveries will appear here automatically in real time.'}
+                  ? 'Try searching by customer name, phone number, PIN code, or order ID.'
+                  : 'New assigned deliveries will appear here automatically. Pull down to refresh.'}
               </Text>
+              {(searchQuery || activeFilter !== 'all') && (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  style={styles.emptyResetBtn}
+                  onPress={() => {
+                    setSearchQuery('');
+                    setActiveFilter('all');
+                  }}
+                >
+                  <Text style={styles.emptyResetText}>Reset Filters</Text>
+                </TouchableOpacity>
+              )}
             </View>
           }
         />
@@ -1256,53 +1354,67 @@ export const DeliveryTasksScreen: React.FC<{
         onClose={() => setJourneyOrder(null)}
       />
 
-      {/* Product List Modal (Manifest View) */}
-      <Modal visible={viewProductsOrder !== null} transparent animationType="fade">
+      {/* Order Items Manifest Modal */}
+      <Modal
+        visible={viewProductsOrder !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setViewProductsOrder(null)}
+      >
         <View style={styles.modalBackdrop}>
-          <View style={styles.glassModalCard}>
-            <View style={styles.glassReflectionBar} />
-            <View style={styles.modalHeaderRow}>
-              <View>
-                <Text style={styles.modalHeaderTitle}>Order Items Manifest</Text>
-                <Text style={styles.modalHeaderSub}>
-                  Order #{viewProductsOrder?.id.slice(0, 8).toUpperCase()} • {viewProductsOrder?.customer_name}
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>Order Manifest</Text>
+                <Text style={styles.modalSubtitle}>
+                  #{viewProductsOrder?.id.slice(0, 8).toUpperCase()} • {viewProductsOrder?.customer_name || 'Customer'}
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setViewProductsOrder(null)} style={styles.modalCloseCircle}>
-                <Text style={styles.modalCloseText}>✕</Text>
+              <TouchableOpacity
+                onPress={() => setViewProductsOrder(null)}
+                style={styles.modalCloseBtn}
+              >
+                <Ionicons name="close" size={18} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 320, marginVertical: 14 }}>
+            <ScrollView style={{ maxHeight: 340, marginVertical: 12 }} showsVerticalScrollIndicator={false}>
               {viewProductsOrder?.items && viewProductsOrder.items.length > 0 ? (
                 viewProductsOrder.items.map((prod: any, idx: number) => (
-                  <View key={idx} style={styles.productRowGlass}>
+                  <View key={idx} style={styles.manifestRow}>
+                    <View style={styles.manifestIndex}>
+                      <Text style={styles.manifestIndexText}>{idx + 1}</Text>
+                    </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.prodName}>{prod.product_name || prod.name || 'Beverage Pack'}</Text>
-                      <Text style={styles.prodPrice}>
-                        MRP: {formatCurrency(prod.price || prod.unit_price || 20)}
+                      <Text style={styles.manifestProdName}>
+                        {prod.product_name || prod.name || 'Product Item'}
+                      </Text>
+                      <Text style={styles.manifestProdMeta}>
+                        Unit: {formatCurrency(prod.unit_price || prod.price || 0)}
                       </Text>
                     </View>
-                    <View style={styles.qtyGlassBadge}>
-                      <Text style={styles.qtyGlassBadgeText}>Qty: {prod.quantity || 1}</Text>
+                    <View style={styles.manifestQtyBadge}>
+                      <Text style={styles.manifestQtyText}>x{prod.quantity || 1}</Text>
                     </View>
                   </View>
                 ))
               ) : (
-                <View style={styles.productRowGlass}>
+                <View style={styles.manifestRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.prodName}>Assorted Beverages & Snacks</Text>
-                    <Text style={styles.prodPrice}>Total: {formatCurrency(viewProductsOrder?.total_amount)}</Text>
+                    <Text style={styles.manifestProdName}>Sealed Distribution Package</Text>
+                    <Text style={styles.manifestProdMeta}>
+                      Total: {formatCurrency(viewProductsOrder?.total_amount)}
+                    </Text>
                   </View>
-                  <View style={styles.qtyGlassBadge}>
-                    <Text style={styles.qtyGlassBadgeText}>Qty: 1 Package</Text>
+                  <View style={styles.manifestQtyBadge}>
+                    <Text style={styles.manifestQtyText}>x1</Text>
                   </View>
                 </View>
               )}
             </ScrollView>
 
             <TouchableOpacity
-              activeOpacity={0.8}
+              activeOpacity={0.85}
               onPress={() => setViewProductsOrder(null)}
               style={styles.modalPrimaryBtn}
             >
@@ -1312,56 +1424,64 @@ export const DeliveryTasksScreen: React.FC<{
         </View>
       </Modal>
 
-      {/* Daily Settlement Blocking Info Modal */}
-      <Modal visible={showBlockInfo} transparent animationType="fade">
+      {/* Settlement Cutoff Policy Modal */}
+      <Modal
+        visible={showBlockInfo}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowBlockInfo(false)}
+      >
         <View style={styles.modalBackdrop}>
-          <View style={styles.glassModalCard}>
-            <View style={styles.glassReflectionBar} />
-            <View style={styles.blockInfoIconCircle}>
-              <Text style={{ fontSize: 28 }}>{dashboardBlocked && !dashboardLocked ? '🔓' : '💰'}</Text>
+          <View style={styles.modalCard}>
+            <View
+              style={[
+                styles.policyIconCircle,
+                {
+                  backgroundColor: dashboardBlocked && !dashboardLocked ? '#ECFDF5' : '#FEF3C7',
+                },
+              ]}
+            >
+              <Ionicons
+                name={dashboardBlocked && !dashboardLocked ? 'lock-open' : 'alarm'}
+                size={26}
+                color={dashboardBlocked && !dashboardLocked ? COLORS.emerald : COLORS.amber}
+              />
             </View>
-            <Text style={styles.modalHeaderTitle}>
+            <Text style={[styles.modalTitle, { textAlign: 'center' }]}>
               {dashboardBlocked && !dashboardLocked
                 ? 'Dashboard Unlocked for Today'
-                : 'Daily Cutoff Settlement Policy'}
+                : 'Daily Settlement Cutoff'}
             </Text>
-            <Text style={styles.blockInfoDesc}>
+            <Text style={styles.policyDesc}>
               {dashboardBlocked && !dashboardLocked
-                ? `You have successfully verified your access key for today. Your dispatch privileges remain active until tomorrow's ${blockTime} (${formattedBlockTime}) cutoff.`
-                : `The delivery system requires physical COD cash settlement every evening at ${blockTime} (${formattedBlockTime}).`}
+                ? `Access key verified for today. Your dispatch console remains active until tomorrow's ${blockTime} (${formattedBlockTime}) cutoff.`
+                : `All physical COD cash must be settled at the depot before ${blockTime} (${formattedBlockTime}) IST each day.`}
             </Text>
-            <View style={styles.blockInfoGlassCountdown}>
-              <Text style={styles.blockInfoCountdownLabel}>
-                {dashboardBlocked && !dashboardLocked ? 'Access Status:' : 'Time Remaining Until Block:'}
+            <View style={styles.policyCountdownBox}>
+              <Text style={styles.policyCountdownLabel}>
+                {dashboardBlocked && !dashboardLocked ? 'ACTIVE UNTIL NEXT CUTOFF' : 'TIME REMAINING'}
               </Text>
               <Text
                 style={[
-                  styles.blockInfoCountdownValue,
-                  dashboardBlocked && !dashboardLocked ? { color: '#059669' } : null,
+                  styles.policyCountdownVal,
+                  dashboardBlocked && !dashboardLocked && { color: COLORS.emerald },
                 ]}
               >
-                {dashboardBlocked && !dashboardLocked
-                  ? `Active • Unlocked (${remainingTime.hours}h ${remainingTime.minutes}m)`
-                  : remainingTime.hours > 0
-                    ? `${remainingTime.hours}h ${remainingTime.minutes}m`
-                    : `${remainingTime.minutes}m`}
+                {remainingTime.hours}h {remainingTime.minutes}m
               </Text>
             </View>
-            <Text style={styles.blockInfoDepotHint}>
-              Deposit collected cash at the Patna Central Depot before the cutoff to maintain active dispatch privilege.
-            </Text>
             <TouchableOpacity
-              activeOpacity={0.8}
+              activeOpacity={0.85}
               onPress={() => setShowBlockInfo(false)}
               style={styles.modalPrimaryBtn}
             >
-              <Text style={styles.modalPrimaryBtnText}>Understood</Text>
+              <Text style={styles.modalPrimaryBtnText}>Got It</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      {/* Full-screen Access Restricted Lock Modal matching website */}
+      {/* Full-screen Dashboard Lock Modal */}
       <DashboardBlockLockModal
         isBlocked={dashboardLocked}
         blockTime={blockTime}
@@ -1374,105 +1494,127 @@ export const DeliveryTasksScreen: React.FC<{
         }}
       />
 
-      {/* Product Packing Checklist Modal */}
-      <Modal visible={checklistOrderId !== null} transparent animationType="slide">
+      {/* Packing Verification Checklist Modal */}
+      <Modal
+        visible={checklistOrderId !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!checklistSubmitting) {
+            setChecklistOrderId(null);
+          }
+        }}
+      >
         <View style={styles.modalBackdrop}>
-          <View style={styles.glassModalCard}>
-            <View style={styles.glassReflectionBar} />
+          <View style={styles.modalCard}>
             {(() => {
               const checklistOrder = orders.find((o) => o.id === checklistOrderId);
               if (!checklistOrder) return null;
               const productItems = checklistOrder.items || [];
-              const allChecked = productItems.length > 0 && checkedProducts.length === productItems.length;
+              const allChecked =
+                productItems.length > 0 && checkedProducts.length === productItems.length;
 
               return (
                 <>
-                  <View style={styles.modalHeaderRow}>
-                    <View>
-                      <Text style={styles.modalHeaderTitle}>📋 Packing Verification</Text>
-                      <Text style={styles.modalHeaderSub}>
-                        Order #{checklistOrder.id.slice(0, 8).toUpperCase()} • Verify all parcel items
+                  <View style={styles.modalHeader}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.modalTitle}>Packing Verification</Text>
+                      <Text style={styles.modalSubtitle}>
+                        Order #{checklistOrder.id.slice(0, 8).toUpperCase()} • Check all items to pack
                       </Text>
                     </View>
                     <TouchableOpacity
                       onPress={() => {
-                        setChecklistOrderId(null);
-                        setCheckedProducts([]);
+                        if (!checklistSubmitting) {
+                          setChecklistOrderId(null);
+                          setCheckedProducts([]);
+                        }
                       }}
-                      style={styles.modalCloseCircle}
+                      style={styles.modalCloseBtn}
                     >
-                      <Text style={styles.modalCloseText}>✕</Text>
+                      <Ionicons name="close" size={18} color={COLORS.textSecondary} />
                     </TouchableOpacity>
                   </View>
 
-                  <ScrollView style={{ maxHeight: 340, marginVertical: 12 }}>
-                    {productItems.length > 0 ? (
-                      productItems.map((prod: any, idx: number) => {
-                        const prodId = prod.product_id || `item-${idx}`;
-                        const isChecked = checkedProducts.includes(prodId);
-                        return (
-                          <TouchableOpacity
-                            key={prodId}
-                            activeOpacity={0.7}
-                            style={[
-                              styles.checklistItemGlassRow,
-                              isChecked && styles.checklistItemGlassRowChecked,
-                            ]}
-                            onPress={() => handleChecklistProductToggle(prodId)}
-                          >
-                            <View
-                              style={[
-                                styles.checklistGlassCheckbox,
-                                isChecked && styles.checklistGlassCheckboxChecked,
-                              ]}
-                            >
-                              {isChecked && <Text style={styles.checklistCheckmark}>✓</Text>}
-                            </View>
-                            <View style={{ flex: 1 }}>
-                              <Text style={styles.checklistProdName}>
-                                {prod.product_name || prod.name || 'Product'}
-                              </Text>
-                              <Text style={styles.checklistProdMeta}>
-                                Qty: {prod.quantity || 1} • {formatCurrency(prod.unit_price || prod.price || 0)}
-                              </Text>
-                            </View>
-                          </TouchableOpacity>
-                        );
-                      })
-                    ) : (
-                      <View style={{ padding: 20, alignItems: 'center' }}>
-                        <Text style={{ color: '#64748B', fontSize: 14 }}>No items found in this order</Text>
-                      </View>
-                    )}
+                  {productItems.length > 0 && (
+                    <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPress={() => handleChecklistSelectAll(checklistOrder)}
+                      style={styles.selectAllBtn}
+                    >
+                      <Ionicons
+                        name={allChecked ? 'checkbox' : 'square-outline'}
+                        size={17}
+                        color={allChecked ? COLORS.emerald : COLORS.textSecondary}
+                      />
+                      <Text style={styles.selectAllText}>
+                        {allChecked ? 'Uncheck All Items' : `Verify All ${productItems.length} Items`}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
+                  <ScrollView style={{ maxHeight: 320, marginVertical: 10 }} showsVerticalScrollIndicator={false}>
+                    {productItems.map((prod: any, idx: number) => {
+                      const prodId = prod.product_id || `item-${idx}`;
+                      const isChecked = checkedProducts.includes(prodId);
+                      return (
+                        <TouchableOpacity
+                          key={prodId}
+                          activeOpacity={0.75}
+                          style={[styles.checkRow, isChecked && styles.checkRowActive]}
+                          onPress={() => handleChecklistProductToggle(prodId)}
+                        >
+                          <View style={[styles.checkboxBox, isChecked && styles.checkboxBoxActive]}>
+                            {isChecked && <Ionicons name="checkmark" size={15} color="#FFFFFF" />}
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.checkProdName}>
+                              {prod.product_name || prod.name || 'Product'}
+                            </Text>
+                            <Text style={styles.checkProdMeta}>
+                              Qty: {prod.quantity || 1} • {formatCurrency(prod.unit_price || prod.price || 0)}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </ScrollView>
 
-                  <View style={styles.checklistFooter}>
-                    <Text style={styles.checklistProgressText}>
+                  <View style={styles.checkFooter}>
+                    <Text style={styles.checkProgressText}>
                       {checkedProducts.length} of {productItems.length} items verified
                     </Text>
-                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={styles.checkBtnRow}>
                       <TouchableOpacity
-                        activeOpacity={0.7}
-                        style={styles.checklistCancelBtn}
+                        activeOpacity={0.75}
+                        style={styles.checkCancelBtn}
+                        disabled={checklistSubmitting}
                         onPress={() => {
                           setChecklistOrderId(null);
                           setCheckedProducts([]);
                         }}
                       >
-                        <Text style={styles.checklistCancelBtnText}>Cancel</Text>
+                        <Text style={styles.checkCancelText}>Cancel</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         activeOpacity={0.85}
                         style={[
-                          styles.checklistConfirmBtn,
-                          !allChecked && styles.checklistConfirmBtnDisabled,
+                          styles.checkConfirmBtn,
+                          (!allChecked || checklistSubmitting) && styles.checkConfirmDisabled,
                         ]}
-                        disabled={!allChecked}
-                        onPress={() => handleChecklistSubmit(checklistOrder)}
+                        disabled={!allChecked || checklistSubmitting}
+                        onPress={() => handleChecklistConfirmAndPack(checklistOrder)}
                       >
-                        <Text style={styles.checklistConfirmBtnText}>
-                          {allChecked ? '✓ Confirm All Packed' : `Verify All (${productItems.length})`}
-                        </Text>
+                        {checklistSubmitting ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <>
+                            <Ionicons name="checkmark-done" size={16} color="#FFFFFF" />
+                            <Text style={styles.checkConfirmText}>
+                              {allChecked ? 'Verify & Mark Packed' : `Check All (${productItems.length})`}
+                            </Text>
+                          </>
+                        )}
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -1483,1198 +1625,1249 @@ export const DeliveryTasksScreen: React.FC<{
         </View>
       </Modal>
 
-      {/* Floating Glass Toast Notification */}
-      {successMessage && (
-        <View style={styles.glassSuccessToast}>
-          <Text style={styles.glassSuccessToastText}>{successMessage}</Text>
+      {/* Toast Notification */}
+      {toast && (
+        <View
+          style={[
+            styles.toastBar,
+            { backgroundColor: toast.type === 'success' ? COLORS.navy : '#334155' },
+          ]}
+        >
+          <Ionicons
+            name={toast.type === 'success' ? 'checkmark-circle' : 'information-circle'}
+            size={18}
+            color={toast.type === 'success' ? '#34D399' : '#60A5FA'}
+          />
+          <Text style={styles.toastText}>{toast.text}</Text>
         </View>
       )}
     </View>
   );
 };
 
-// ==================== STYLESHEET WITH TRUE GLASSMORPHISM ====================
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: COLORS.bg,
   },
-  listContainer: {
-    padding: 16,
-    paddingBottom: 130,
+  listContent: {
+    paddingBottom: 110,
   },
-  centerLoading: {
+  loadingWrap: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
   },
+  loadingCard: {
+    backgroundColor: COLORS.surface,
+    paddingVertical: 28,
+    paddingHorizontal: 32,
+    borderRadius: 20,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
   loadingTitle: {
     marginTop: 14,
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
+    color: COLORS.textPrimary,
   },
   loadingSub: {
     marginTop: 4,
-    fontSize: 12,
-    color: '#64748B',
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
     textAlign: 'center',
   },
-  headerWrapper: {
-    marginBottom: 16,
-    position: 'relative',
+  // ==================== HERO PANEL (LIGHT PASTEL WEBSITE STYLE) ====================
+  headerContainer: {
+    marginBottom: 4,
   },
-  ambientGlow: {
-    position: 'absolute',
-    top: -20,
-    left: '20%',
-    right: '20%',
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: 'rgba(255, 107, 0, 0.08)',
-  },
-  // Floating Glass Reflection Line
-  glassReflectionBar: {
-    position: 'absolute',
-    top: 0,
-    left: 18,
-    right: 18,
-    height: 1.2,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    borderRadius: 1,
-    zIndex: 10,
-  },
-  // Executive Glass Flight Deck
-  glassFlightDeck: {
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-    borderRadius: 26,
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
-    borderTopColor: '#FFFFFF',
-    borderBottomColor: 'rgba(226, 232, 240, 0.75)',
-    padding: 18,
-    marginBottom: 14,
+  heroPanel: {
+    backgroundColor: '#FFF9F2',
+    marginHorizontal: 14,
+    marginTop: 10,
+    padding: 16,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#F3E5D8',
     shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
-    shadowRadius: 20,
-    elevation: 8,
-    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    elevation: 3,
   },
-  flightDeckTopRow: {
+  heroPortalRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 6,
+    marginBottom: 10,
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFF1F2',
+    paddingVertical: 3.5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
   },
-  avatarGlassRing: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+  heroPortalDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#E11D48',
+  },
+  heroPortalText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#BE123C',
+    letterSpacing: 0.7,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+  },
+  avatarContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 2,
     borderColor: '#FFFFFF',
-    backgroundColor: '#FF6B00',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#FF6B00',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
     position: 'relative',
+    shadowColor: '#FF5C77',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 3,
   },
   avatarImage: {
     width: '100%',
     height: '100%',
-    borderRadius: 26,
+    borderRadius: 24,
   },
   avatarFallback: {
     width: '100%',
     height: '100%',
-    borderRadius: 26,
+    borderRadius: 24,
+    backgroundColor: '#FF5C77',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FF6B00',
   },
   avatarFallbackText: {
     color: '#FFFFFF',
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
   },
-  avatarActiveDot: {
+  onlineIndicator: {
     position: 'absolute',
     bottom: -1,
     right: -1,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#16A34A',
-    borderWidth: 2.2,
-    borderColor: '#FFFFFF',
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    backgroundColor: '#10B981',
+    borderWidth: 2,
+    borderColor: '#FFF9F2',
   },
-  partnerInfoCol: {
+  identityCol: {
     flex: 1,
   },
-  partnerNameRow: {
+  nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
-  partnerTitle: {
+  welcomeBackLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#64748B',
+    lineHeight: 15,
+  },
+  partnerNameHighlight: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#FF5C77',
+    letterSpacing: -0.3,
+    lineHeight: 24,
+  },
+  partnerName: {
     fontSize: 18,
     fontWeight: '900',
     color: '#0F172A',
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
   },
-  verifiedGlassPill: {
-    backgroundColor: 'rgba(34, 197, 94, 0.12)',
-    paddingVertical: 2,
-    paddingHorizontal: 7,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.25)',
-  },
-  verifiedGlassText: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: '#15803D',
-  },
-  partnerSubtitle: {
-    fontSize: 12,
-    color: '#64748B',
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  dutyGlassBtn: {
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    gap: 4,
+    marginTop: 2,
+  },
+  partnerCode: {
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '700',
+  },
+  metaSep: {
+    fontSize: 11,
+    color: '#CBD5E1',
+  },
+  partnerArea: {
+    fontSize: 11,
+    color: '#475569',
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  heroActionGroup: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  heroIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroIconBtnActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  heroLogoutBtn: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  heroStatusStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 12,
+    marginBottom: 14,
+  },
+  cutoffChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+  },
+  cutoffChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  dutyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#2563EB',
+    borderRadius: 10,
     paddingVertical: 7,
     paddingHorizontal: 12,
-    borderRadius: 999,
-    gap: 6,
-    borderWidth: 1.2,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
-    shadowColor: '#10B981',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
   },
-  dutyPulsingDot: {
+  dutyDot: {
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: '#10B981',
+    backgroundColor: '#FFFFFF',
   },
-  dutyGlassBtnText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: '#065F46',
-    letterSpacing: 0.5,
-  },
-  flightDeckToolsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(226, 232, 240, 0.7)',
-  },
-  cutoffGlassPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.08)',
-    borderColor: 'rgba(245, 158, 11, 0.25)',
-    borderWidth: 1,
-    paddingVertical: 5,
-    paddingHorizontal: 11,
-    borderRadius: 12,
-    gap: 5,
-  },
-  cutoffPillLocked: {
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
-    borderColor: 'rgba(239, 68, 68, 0.35)',
-  },
-  cutoffPillUnlocked: {
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-    borderColor: 'rgba(16, 185, 129, 0.35)',
-  },
-  cutoffPillIcon: {
-    fontSize: 12,
-  },
-  cutoffPillText: {
+  dutyPillText: {
     fontSize: 11.5,
-    color: '#92400E',
-    fontWeight: '700',
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
-  flightDeckRightActions: {
+  heroKpiRow2: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
   },
-  actionGlassCircle: {
+  heroKpiGrid: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
+  heroKpiCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 13,
+    borderWidth: 1,
+    borderColor: '#F3EAE2',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 8,
+    elevation: 1,
+  },
+  heroKpiHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  kpiIconSquare: {
     width: 32,
     height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    borderWidth: 1.2,
-    borderColor: 'rgba(226, 232, 240, 0.85)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-  },
-  actionGlassCircleText: {
-    fontSize: 12,
-  },
-  logoutGlassCircle: {
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
-    borderColor: 'rgba(239, 68, 68, 0.2)',
-  },
-  logoutCircleText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#DC2626',
-    marginTop: -1,
-  },
-  // Shift Performance & Financial Cockpit
-  glassCockpitGrid: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 14,
-  },
-  glassMetricCard: {
-    flex: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-    borderRadius: 22,
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
-    borderTopColor: '#FFFFFF',
-    borderBottomColor: 'rgba(226, 232, 240, 0.75)',
-    padding: 14,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.06,
-    shadowRadius: 16,
-    elevation: 4,
-    overflow: 'hidden',
-  },
-  glassMetricActive: {
-    borderLeftWidth: 4,
-    borderLeftColor: '#EA580C',
-  },
-  glassMetricCash: {
-    borderLeftWidth: 4,
-    borderLeftColor: '#10B981',
-  },
-  metricCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 6,
-  },
-  metricIconHalo: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  metricTag: {
-    fontSize: 9.5,
-    fontWeight: '900',
+  kpiCardTitle: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#475569',
+    marginBottom: 2,
+  },
+  heroKpiLabel: {
+    fontSize: 8.5,
+    fontWeight: '800',
     letterSpacing: 0.5,
   },
-  metricNumberRow: {
+  heroKpiValueRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 5,
   },
-  metricLargeNum: {
-    fontSize: 26,
+  heroKpiValue: {
+    fontSize: 23,
     fontWeight: '900',
     color: '#0F172A',
+    letterSpacing: -0.4,
   },
-  metricUnitText: {
-    fontSize: 12,
-    fontWeight: '700',
+  heroKpiSub: {
+    fontSize: 11.5,
     color: '#64748B',
+    fontWeight: '600',
   },
-  glassProgressTrack: {
+  heroProgressTrack: {
     height: 5,
-    backgroundColor: 'rgba(226, 232, 240, 0.8)',
-    borderRadius: 2.5,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 3,
     overflow: 'hidden',
-    marginTop: 8,
+    marginTop: 9,
     marginBottom: 6,
   },
-  glassProgressFill: {
+  heroProgressFill: {
     height: '100%',
-    backgroundColor: '#EA580C',
-    borderRadius: 2.5,
+    backgroundColor: '#2563EB',
+    borderRadius: 3,
   },
-  cashSubRow: {
+  codPendingRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
     marginTop: 6,
     marginBottom: 4,
   },
-  cashToCollectLabel: {
-    fontSize: 11,
+  codPendingLabel: {
+    fontSize: 10.5,
     color: '#64748B',
     fontWeight: '600',
   },
-  cashToCollectVal: {
-    fontSize: 12,
-    color: '#B45309',
+  codPendingVal: {
+    fontSize: 11.5,
+    color: '#D97706',
     fontWeight: '800',
   },
-  metricFooterHint: {
+  heroKpiFooter: {
     fontSize: 10,
     color: '#94A3B8',
     fontWeight: '600',
+    marginTop: 3,
   },
-  // Floating Glass Search Bar
-  glassSearchBar: {
+  // ==================== QUICK STATS RIBBON ====================
+  quickStatsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 16,
+    marginTop: 14,
+  },
+  quickStatCard: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-    borderRadius: 20,
+    gap: 9,
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 11,
     borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
-    borderTopColor: '#FFFFFF',
-    borderBottomColor: 'rgba(226, 232, 240, 0.8)',
-    paddingHorizontal: 16,
-    height: 48,
-    marginBottom: 12,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 10,
-    elevation: 3,
+    borderColor: COLORS.border,
   },
-  glassSearchIcon: {
-    fontSize: 15,
-    marginRight: 8,
+  quickStatCardActiveAmber: {
+    borderColor: '#F59E0B',
+    backgroundColor: '#FFFBEB',
   },
-  glassSearchInput: {
-    flex: 1,
-    fontSize: 13,
-    color: '#0F172A',
+  quickStatCardActiveRed: {
+    borderColor: '#EF4444',
+    backgroundColor: '#FEF2F2',
+  },
+  quickStatCardActiveGreen: {
+    borderColor: '#10B981',
+    backgroundColor: '#ECFDF5',
+  },
+  quickStatIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickStatValue: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: COLORS.textPrimary,
+    lineHeight: 18,
+  },
+  quickStatLabel: {
+    fontSize: 10.5,
     fontWeight: '600',
+    color: COLORS.textSecondary,
   },
-  searchClearBtn: {
-    padding: 4,
-  },
-  searchClearText: {
-    fontSize: 14,
-    color: '#94A3B8',
-    fontWeight: '800',
-  },
-  // Glass Filter Pills
-  filterGlassPillsScroll: {
+  // ==================== SEARCH & FILTERS ====================
+  searchSortRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
-    paddingBottom: 4,
+    paddingHorizontal: 16,
+    marginTop: 14,
   },
-  filterGlassPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
-    paddingVertical: 7,
-    paddingHorizontal: 15,
-    borderRadius: 999,
-    borderWidth: 1.2,
-    borderColor: 'rgba(226, 232, 240, 0.85)',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 12,
+    height: 44,
   },
-  filterGlassPillActive: {
-    backgroundColor: 'rgba(255, 107, 0, 0.12)',
-    borderColor: '#EA580C',
-    shadowColor: '#EA580C',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
+  searchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    fontWeight: '500',
   },
-  filterGlassPillText: {
+  sortBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  sortBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#64748B',
+    color: COLORS.navy,
   },
-  filterGlassPillTextActive: {
-    color: '#EA580C',
-    fontWeight: '900',
+  sortPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
   },
-  // ==================== BRAND NEW AERO-GLASS ORDER TICKET ====================
-  glassOrderTicket: {
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-    borderRadius: 26,
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
-    borderTopColor: '#FFFFFF',
-    borderBottomColor: 'rgba(226, 232, 240, 0.8)',
-    padding: 18,
-    marginBottom: 16,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.07,
-    shadowRadius: 20,
-    elevation: 5,
+  filterRow: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    gap: 8,
+  },
+  filterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.surface,
+    paddingVertical: 7,
+    paddingLeft: 12,
+    paddingRight: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  filterPillActive: {
+    backgroundColor: COLORS.navy,
+    borderColor: COLORS.navy,
+  },
+  filterPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  filterPillTextActive: {
+    color: '#FFFFFF',
+  },
+  filterCountBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: COLORS.borderLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  filterCountBadgeActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+  },
+  filterCountText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: COLORS.textSecondary,
+  },
+  filterCountTextActive: {
+    color: '#FFFFFF',
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  sectionTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    letterSpacing: -0.1,
+  },
+  sectionCount: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  // ==================== ORDER CARD ====================
+  orderCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    marginHorizontal: 16,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     overflow: 'hidden',
-    position: 'relative',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    elevation: 3,
   },
-  glassOrderTicketExpress: {
-    borderLeftWidth: 4.5,
-    borderLeftColor: '#F59E0B',
+  cardAccentBar: {
+    height: 4,
+    width: '100%',
   },
-  ticketTopHeader: {
+  cardBody: {
+    padding: 15,
+  },
+  cardTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 12,
   },
-  ticketHeaderLeft: {
+  cardTopLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  expressGlowTag: {
-    backgroundColor: '#F59E0B',
-    paddingVertical: 3.5,
-    paddingHorizontal: 8,
-    borderRadius: 7,
-    shadowColor: '#F59E0B',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
+  orderIdPill: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
   },
-  expressGlowText: {
-    color: '#FFFFFF',
+  orderIdText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: COLORS.navy,
+    letterSpacing: 0.3,
+  },
+  expressBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#FEF3C7',
+    paddingVertical: 4,
+    paddingHorizontal: 7,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  expressBadgeText: {
     fontSize: 9.5,
     fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  standardGlowTag: {
-    backgroundColor: 'rgba(100, 116, 139, 0.1)',
-    paddingVertical: 3.5,
-    paddingHorizontal: 8,
-    borderRadius: 7,
-  },
-  standardGlowText: {
-    color: '#475569',
-    fontSize: 9.5,
-    fontWeight: '800',
+    color: '#92400E',
     letterSpacing: 0.4,
   },
-  orderTokenPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.9)',
-    borderRadius: 8,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
+  standardBadge: {
+    backgroundColor: COLORS.borderLight,
+    paddingVertical: 4,
+    paddingHorizontal: 7,
+    borderRadius: 7,
   },
-  orderTokenText: {
-    fontSize: 11.5,
-    fontWeight: '900',
-    color: '#0F172A',
-    letterSpacing: 0.2,
+  standardBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.4,
   },
-  paymentGlassBadge: {
-    paddingVertical: 3.5,
+  paymentBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
     paddingHorizontal: 9,
     borderRadius: 8,
     borderWidth: 1,
   },
-  paymentGlassBadgeCod: {
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-    borderColor: 'rgba(239, 68, 68, 0.25)',
+  paymentCod: {
+    backgroundColor: COLORS.dangerSoft,
+    borderColor: '#FECACA',
   },
-  paymentGlassBadgePrepaid: {
-    backgroundColor: 'rgba(34, 197, 94, 0.1)',
-    borderColor: 'rgba(34, 197, 94, 0.25)',
+  paymentPrepaid: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderColor: '#A7F3D0',
   },
-  paymentGlassBadgeText: {
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 0.3,
-  },
-  // Route Waypoint Section
-  routeWaypointCard: {
-    flexDirection: 'row',
-    backgroundColor: 'rgba(248, 250, 252, 0.75)',
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.75)',
-    marginBottom: 12,
-  },
-  waypointTrackCol: {
-    width: 20,
-    alignItems: 'center',
-    paddingTop: 3,
-  },
-  waypointDotCustomer: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#FF6B00',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  waypointConnectingLine: {
-    width: 2,
-    flex: 1,
-    backgroundColor: 'rgba(203, 213, 225, 0.8)',
-    marginVertical: 4,
-  },
-  waypointDotDestination: {
-    width: 10,
-    height: 10,
-    borderRadius: 2,
-    backgroundColor: '#4F46E5',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  waypointDetailsCol: {
-    flex: 1,
-    paddingLeft: 10,
-  },
-  customerHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  customerNameText: {
-    fontSize: 14.5,
-    fontWeight: '900',
-    color: '#0F172A',
-  },
-  phoneGlassChip: {
-    backgroundColor: 'rgba(255, 107, 0, 0.08)',
-    paddingVertical: 2,
-    paddingHorizontal: 7,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.2)',
-  },
-  phoneGlassChipText: {
-    fontSize: 11,
+  paymentBadgeText: {
+    fontSize: 10.5,
     fontWeight: '800',
-    color: '#EA580C',
+    letterSpacing: 0.4,
   },
-  destinationAddressRow: {
-    marginTop: 4,
-  },
-  destinationAddressText: {
-    fontSize: 13,
-    color: '#334155',
-    fontWeight: '600',
-    lineHeight: 18,
-  },
-  destinationMetaText: {
-    fontSize: 11,
-    color: '#64748B',
-    fontWeight: '600',
-    marginTop: 4,
-  },
-  // Glass Quick Tools (Call, SMS, Map Route)
-  glassQuickToolbar: {
-    flexDirection: 'row',
-    gap: 8,
+  destinationBox: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
     marginBottom: 12,
   },
-  glassToolBtn: {
+  customerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 9,
+  },
+  customerAvatarMini: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  customerName: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  shopName: {
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  statusTag: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 7,
+    paddingVertical: 3,
+    paddingHorizontal: 7,
+  },
+  statusTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.textSecondary,
+  },
+  addressRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  addressText: {
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    fontWeight: '500',
+    lineHeight: 17,
+  },
+  locationMeta: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  quickActionsBar: {
+    flexDirection: 'row',
+    gap: 7,
+    marginBottom: 12,
+  },
+  quickActionBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    borderWidth: 1.2,
-    borderColor: 'rgba(226, 232, 240, 0.9)',
-    borderRadius: 12,
-    paddingVertical: 8,
     gap: 5,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.02,
-    shadowRadius: 3,
-  },
-  glassToolBtnNav: {
-    backgroundColor: 'rgba(79, 70, 229, 0.08)',
-    borderColor: 'rgba(79, 70, 229, 0.22)',
-  },
-  glassToolBtnIcon: {
-    fontSize: 12,
-  },
-  glassToolBtnText: {
-    fontSize: 11.5,
-    fontWeight: '800',
-    color: '#334155',
-  },
-  // Parcel Manifest Preview Bar
-  parcelSnippetGlassBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 247, 237, 0.65)',
+    backgroundColor: COLORS.surfaceSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(254, 215, 170, 0.75)',
-    borderRadius: 12,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    marginBottom: 12,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    paddingVertical: 8,
   },
-  parcelSnippetLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    gap: 6,
-    marginRight: 8,
+  quickActionNav: {
+    backgroundColor: COLORS.indigoSoft,
+    borderColor: '#C7D2FE',
   },
-  parcelSnippetIcon: {
-    fontSize: 13,
+  quickActionText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
   },
-  parcelSnippetText: {
-    fontSize: 12,
-    color: '#9A3412',
-    flex: 1,
-  },
-  parcelSnippetArrow: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#EA580C',
-  },
-  // Financial Highlight Strip
-  financialGlassStrip: {
+  financeRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(241, 245, 249, 0.85)',
+    borderTopColor: COLORS.borderLight,
     marginBottom: 12,
   },
-  financeTotalLabel: {
+  financeLabel: {
     fontSize: 9.5,
-    color: '#94A3B8',
     fontWeight: '800',
-    letterSpacing: 0.5,
+    color: COLORS.textMuted,
+    letterSpacing: 0.6,
   },
-  financeTotalVal: {
+  financeAmount: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#0F172A',
-    marginTop: 2,
+    color: COLORS.textPrimary,
+    marginTop: 1,
   },
-  cashCollectGlassPill: {
-    backgroundColor: 'rgba(254, 226, 226, 0.8)',
+  walletChipText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: COLORS.emerald,
+  },
+  codDueBox: {
+    backgroundColor: COLORS.dangerSoft,
     borderWidth: 1,
-    borderColor: 'rgba(252, 165, 165, 0.9)',
+    borderColor: '#FECACA',
     borderRadius: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     paddingHorizontal: 10,
     alignItems: 'flex-end',
   },
-  cashCollectPillSub: {
+  codDueLabel: {
     fontSize: 8.5,
     fontWeight: '800',
     color: '#991B1B',
+    letterSpacing: 0.4,
   },
-  cashCollectPillAmount: {
-    fontSize: 13,
+  codDueValue: {
+    fontSize: 13.5,
     fontWeight: '900',
-    color: '#DC2626',
-    marginTop: 1,
+    color: COLORS.danger,
   },
-  cashCollectedGlassPill: {
-    backgroundColor: 'rgba(220, 252, 231, 0.8)',
+  codDoneBox: {
+    backgroundColor: COLORS.emeraldSoft,
     borderWidth: 1,
-    borderColor: 'rgba(134, 239, 172, 0.9)',
+    borderColor: '#A7F3D0',
     borderRadius: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     paddingHorizontal: 10,
     alignItems: 'flex-end',
   },
-  cashCollectedPillSub: {
+  codDoneLabel: {
     fontSize: 8.5,
     fontWeight: '800',
-    color: '#166534',
+    color: '#065F46',
+    letterSpacing: 0.4,
   },
-  cashCollectedPillAmount: {
-    fontSize: 13,
+  codDoneValue: {
+    fontSize: 13.5,
     fontWeight: '900',
-    color: '#15803D',
-    marginTop: 1,
+    color: COLORS.emerald,
   },
-  // Modern Milestone Stepper Module
-  glassMilestoneModule: {
-    backgroundColor: 'rgba(248, 250, 252, 0.7)',
-    borderRadius: 20,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
+  prepaidOkBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.emeraldSoft,
+    borderRadius: 9,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  prepaidOkText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: COLORS.emerald,
+  },
+  // ==================== MILESTONE STEPPER ====================
+  stepperBox: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
     borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.75)',
-    marginBottom: 14,
+    borderColor: COLORS.borderLight,
+    marginBottom: 12,
   },
-  milestoneHeaderRow: {
+  stepperHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 10,
+    paddingHorizontal: 4,
   },
-  milestoneTitleBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  milestoneHeaderDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#FF6B00',
-  },
-  milestoneModuleTitle: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: '#0F172A',
+  stepperTitle: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: COLORS.textSecondary,
     letterSpacing: 0.6,
   },
-  milestoneStageProgressText: {
-    fontSize: 11,
+  stepperCount: {
+    fontSize: 10.5,
     fontWeight: '700',
-    color: '#64748B',
+    color: COLORS.textMuted,
   },
-  stepperContainer: {
+  stepperTrackWrap: {
     position: 'relative',
-    paddingVertical: 4,
   },
-  stepperRailBg: {
+  stepperBgLine: {
     position: 'absolute',
-    top: 24,
-    left: '12%',
-    right: '12%',
+    top: 17,
+    left: '13%',
+    right: '13%',
     height: 2.5,
-    backgroundColor: 'rgba(226, 232, 240, 0.9)',
-    borderRadius: 1.5,
-    zIndex: 0,
+    backgroundColor: '#E2E8F0',
+    borderRadius: 2,
   },
-  stepperRailFill: {
+  stepperActiveLine: {
     height: '100%',
-    backgroundColor: '#16A34A',
-    borderRadius: 1.5,
+    backgroundColor: COLORS.emeraldBright,
+    borderRadius: 2,
   },
-  stepperNodesRow: {
+  stepperNodes: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    zIndex: 1,
   },
-  stepperNodeCol: {
+  stepNodeCol: {
     flex: 1,
     alignItems: 'center',
   },
-  stepperNodeBubble: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+  stepCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
-    borderColor: 'rgba(203, 213, 225, 0.9)',
+    borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 5,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
   },
-  stepperNodeBubbleCurrent: {
-    borderColor: '#EA580C',
+  stepCircleActive: {
+    borderColor: COLORS.saffron,
     borderWidth: 2,
-    backgroundColor: '#FFF7ED',
-    shadowColor: '#EA580C',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
+    backgroundColor: COLORS.saffronSoft,
   },
-  stepperNodeBubblePast: {
-    borderColor: '#16A34A',
+  stepCircleDone: {
+    borderColor: COLORS.emeraldBright,
     borderWidth: 2,
-    backgroundColor: '#F0FDF4',
+    backgroundColor: COLORS.emeraldSoft,
   },
-  stepperNodeLabel: {
-    fontSize: 10.5,
+  stepLabel: {
+    fontSize: 10,
     fontWeight: '700',
-    color: '#64748B',
-    textAlign: 'center',
+    color: COLORS.textMuted,
   },
-  stepperNodeLabelCurrent: {
-    color: '#0F172A',
-    fontWeight: '900',
-  },
-  stepperNodeLabelPast: {
-    color: '#15803D',
+  stepLabelActive: {
+    color: COLORS.saffron,
     fontWeight: '800',
   },
-  stepperStatusPill: {
-    backgroundColor: 'rgba(241, 245, 249, 0.8)',
-    borderRadius: 999,
-    paddingVertical: 2,
-    paddingHorizontal: 5,
-    marginTop: 2,
-  },
-  stepperStatusPillCurrent: {
-    backgroundColor: 'rgba(255, 107, 0, 0.12)',
-  },
-  stepperStatusPillPast: {
-    backgroundColor: 'rgba(22, 163, 74, 0.12)',
-  },
-  stepperStatusPillText: {
-    fontSize: 7.5,
+  stepLabelDone: {
+    color: COLORS.emerald,
     fontWeight: '800',
-    color: '#64748B',
   },
-  stepperStatusPillTextCurrent: {
-    color: '#C2410C',
+  stepTime: {
+    fontSize: 8.5,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    marginTop: 1,
   },
-  stepperStatusPillTextPast: {
-    color: '#15803D',
-  },
-  // Ticket Footer Actions
-  ticketFooterRow: {
+  // ==================== CARD FOOTER ====================
+  cardFooterRow: {
     flexDirection: 'row',
     gap: 10,
     alignItems: 'center',
   },
-  logsGlassBtn: {
-    paddingVertical: 13,
+  logsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 12,
     paddingHorizontal: 14,
-    borderRadius: 16,
-    borderWidth: 1.2,
-    borderColor: 'rgba(226, 232, 240, 0.9)',
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
   },
-  logsGlassBtnText: {
+  logsBtnText: {
     fontSize: 12.5,
-    fontWeight: '800',
-    color: '#334155',
+    fontWeight: '700',
+    color: COLORS.textSecondary,
   },
-  primaryGlassActionBtn: {
+  primaryCta: {
     flex: 1,
-    paddingVertical: 14,
-    borderRadius: 16,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-    elevation: 4,
+    gap: 7,
+    paddingVertical: 13,
+    borderRadius: 13,
   },
-  primaryActionBtnText: {
+  primaryCtaText: {
     color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '900',
-    letterSpacing: 0.3,
-  },
-  completedHandoverBadge: {
-    flex: 1,
-    paddingVertical: 14,
-    backgroundColor: 'rgba(220, 252, 231, 0.85)',
-    borderRadius: 16,
-    alignItems: 'center',
-    borderWidth: 1.2,
-    borderColor: 'rgba(134, 239, 172, 0.9)',
-  },
-  completedHandoverText: {
-    color: '#059669',
     fontSize: 13.5,
-    fontWeight: '900',
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
-  // Empty State
-  glassEmptyCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-    borderRadius: 24,
-    padding: 36,
+  completedPill: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.2,
-    borderColor: 'rgba(226, 232, 240, 0.8)',
-    marginTop: 20,
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 13,
+    backgroundColor: COLORS.emeraldSoft,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  completedPillText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.emerald,
+  },
+  // ==================== EMPTY STATE ====================
+  emptyCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 32,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  emptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
   },
   emptyTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
-    marginBottom: 4,
+    color: COLORS.textPrimary,
+    marginBottom: 5,
     textAlign: 'center',
   },
   emptySub: {
-    fontSize: 12,
-    color: '#64748B',
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
     textAlign: 'center',
     lineHeight: 18,
   },
-  // Glass Modal Styles
+  emptyResetBtn: {
+    marginTop: 14,
+    paddingVertical: 9,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    backgroundColor: COLORS.navy,
+  },
+  emptyResetText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  // ==================== MODALS ====================
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    backgroundColor: 'rgba(11, 19, 43, 0.65)',
     justifyContent: 'center',
     padding: 20,
   },
-  glassModalCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.97)',
-    borderRadius: 28,
-    padding: 22,
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.95)',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 16 },
-    shadowOpacity: 0.25,
-    shadowRadius: 30,
-    elevation: 12,
-    overflow: 'hidden',
-    position: 'relative',
+  modalCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  modalHeaderRow: {
+  modalHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
     marginBottom: 8,
   },
-  modalHeaderTitle: {
+  modalTitle: {
     fontSize: 18,
-    fontWeight: '900',
-    color: '#0F172A',
+    fontWeight: '800',
+    color: COLORS.textPrimary,
   },
-  modalHeaderSub: {
+  modalSubtitle: {
     fontSize: 12,
-    color: '#64748B',
+    color: COLORS.textSecondary,
     marginTop: 2,
-    fontWeight: '600',
+    fontWeight: '500',
   },
-  modalCloseCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(241, 245, 249, 0.9)',
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.bg,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modalCloseText: {
-    fontSize: 14,
-    color: '#64748B',
-    fontWeight: '800',
-  },
-  productRowGlass: {
+  manifestRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
+    gap: 10,
+    paddingVertical: 11,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(241, 245, 249, 0.9)',
+    borderBottomColor: COLORS.borderLight,
   },
-  prodName: {
-    fontSize: 14,
+  manifestIndex: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: COLORS.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  manifestIndexText: {
+    fontSize: 11,
     fontWeight: '800',
-    color: '#0F172A',
+    color: COLORS.textSecondary,
   },
-  prodPrice: {
-    fontSize: 12,
-    color: '#64748B',
+  manifestProdName: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  manifestProdMeta: {
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
-  qtyGlassBadge: {
-    backgroundColor: 'rgba(239, 246, 255, 0.9)',
+  manifestQtyBadge: {
+    backgroundColor: COLORS.indigoSoft,
     paddingVertical: 4,
     paddingHorizontal: 9,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(191, 219, 254, 0.8)',
   },
-  qtyGlassBadgeText: {
+  manifestQtyText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#1D4ED8',
+    color: COLORS.indigo,
   },
   modalPrimaryBtn: {
-    backgroundColor: FESTIVAL_COLORS.saffron,
+    backgroundColor: COLORS.navy,
     paddingVertical: 14,
-    borderRadius: 16,
+    borderRadius: 13,
     alignItems: 'center',
-    shadowColor: FESTIVAL_COLORS.saffron,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
   },
   modalPrimaryBtnText: {
     color: '#FFFFFF',
-    fontSize: 14.5,
+    fontSize: 14,
     fontWeight: '800',
   },
-  blockInfoIconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: 'rgba(254, 243, 199, 0.9)',
+  policyIconCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
     marginBottom: 12,
   },
-  blockInfoDesc: {
+  policyDesc: {
     fontSize: 13,
-    color: '#475569',
+    color: COLORS.textSecondary,
     textAlign: 'center',
-    lineHeight: 18,
+    lineHeight: 19,
     marginVertical: 10,
   },
-  blockInfoGlassCountdown: {
-    backgroundColor: 'rgba(255, 247, 237, 0.9)',
+  policyCountdownBox: {
+    backgroundColor: COLORS.surfaceSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(254, 215, 170, 0.9)',
-    borderRadius: 16,
+    borderColor: COLORS.border,
+    borderRadius: 14,
     padding: 14,
     alignItems: 'center',
     marginVertical: 10,
-  },
-  blockInfoCountdownLabel: {
-    fontSize: 11,
-    color: '#9A3412',
-    fontWeight: '700',
-  },
-  blockInfoCountdownValue: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: '#C2410C',
-    marginTop: 3,
-  },
-  blockInfoDepotHint: {
-    fontSize: 11,
-    color: '#94A3B8',
-    textAlign: 'center',
     marginBottom: 16,
   },
-  // Checklist Modal Rows
-  checklistItemGlassRow: {
+  policyCountdownLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.textMuted,
+    letterSpacing: 0.6,
+  },
+  policyCountdownVal: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: COLORS.amber,
+    marginTop: 3,
+  },
+  // ==================== CHECKLIST ====================
+  selectAllBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 14,
+    gap: 7,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginTop: 4,
+  },
+  selectAllText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  checkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: COLORS.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     marginBottom: 8,
-    backgroundColor: 'rgba(248, 250, 252, 0.85)',
-    borderWidth: 1.2,
-    borderColor: 'rgba(226, 232, 240, 0.9)',
-    gap: 12,
   },
-  checklistItemGlassRowChecked: {
-    backgroundColor: 'rgba(236, 253, 245, 0.9)',
-    borderColor: '#10B981',
+  checkRowActive: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderColor: COLORS.emeraldBright,
   },
-  checklistGlassCheckbox: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
+  checkboxBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
     borderWidth: 2,
     borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
   },
-  checklistGlassCheckboxChecked: {
-    backgroundColor: '#10B981',
-    borderColor: '#10B981',
+  checkboxBoxActive: {
+    backgroundColor: COLORS.emeraldBright,
+    borderColor: COLORS.emeraldBright,
   },
-  checklistCheckmark: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  checklistProdName: {
-    fontSize: 14,
+  checkProdName: {
+    fontSize: 13.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: COLORS.textPrimary,
   },
-  checklistProdMeta: {
+  checkProdMeta: {
     fontSize: 11.5,
-    fontWeight: '600',
-    color: '#64748B',
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
-  checklistFooter: {
+  checkFooter: {
     borderTopWidth: 1,
-    borderTopColor: 'rgba(226, 232, 240, 0.85)',
+    borderTopColor: COLORS.borderLight,
     paddingTop: 12,
     gap: 10,
   },
-  checklistProgressText: {
-    fontSize: 12.5,
+  checkProgressText: {
+    fontSize: 12,
     fontWeight: '700',
-    color: '#64748B',
+    color: COLORS.textSecondary,
     textAlign: 'center',
   },
-  checklistCancelBtn: {
+  checkBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  checkCancelBtn: {
     flex: 1,
     paddingVertical: 13,
-    borderRadius: 14,
-    borderWidth: 1.2,
-    borderColor: 'rgba(203, 213, 225, 0.9)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
   },
-  checklistCancelBtnText: {
-    fontSize: 14,
+  checkCancelText: {
+    fontSize: 13.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: COLORS.textPrimary,
   },
-  checklistConfirmBtn: {
+  checkConfirmBtn: {
     flex: 2,
-    paddingVertical: 13,
-    borderRadius: 14,
+    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F59E0B',
-    shadowColor: '#F59E0B',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 13,
+    borderRadius: 12,
+    backgroundColor: COLORS.emerald,
   },
-  checklistConfirmBtnDisabled: {
-    backgroundColor: '#CBD5E1',
-    shadowOpacity: 0,
+  checkConfirmDisabled: {
+    backgroundColor: '#94A3B8',
   },
-  checklistConfirmBtnText: {
-    fontSize: 14,
+  checkConfirmText: {
+    fontSize: 13.5,
     fontWeight: '800',
     color: '#FFFFFF',
   },
-  // Toast
-  glassSuccessToast: {
+  // ==================== TOAST ====================
+  toastBar: {
     position: 'absolute',
-    bottom: 85,
-    left: 20,
-    right: 20,
-    backgroundColor: 'rgba(5, 150, 105, 0.95)',
+    bottom: Platform.OS === 'ios' ? 92 : 84,
+    left: 16,
+    right: 16,
+    borderRadius: 14,
     paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 16,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
     alignItems: 'center',
-    shadowColor: '#059669',
+    gap: 9,
+    shadowColor: '#020617',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.22,
     shadowRadius: 12,
     elevation: 8,
   },
-  glassSuccessToastText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-    textAlign: 'center',
+  toastText: {
+    flex: 1,
+    color: '#F8FAFC',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

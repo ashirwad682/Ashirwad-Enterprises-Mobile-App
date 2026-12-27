@@ -1045,22 +1045,35 @@ export const LoginScreen: React.FC<{
 
       if (!dbUser && authUser?.id) {
         try {
-          await fetch(`${API_BASE_URL}/api/auth/profile`, {
+          const profileRes = await fetch(`${API_BASE_URL}/api/auth/profile`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               id: authUser.id,
               email: userEmail,
               full_name: googleName,
+              source: 'google_oauth',
+              profile_photo_url: googlePhoto || undefined,
+              send_welcome_email: true,
             }),
-          }).catch(() => {});
+          }).catch(() => null);
 
-          const { data: createdRow } = await supabase
-            .from('users')
-            .select('*')
-            .eq('id', authUser.id)
-            .maybeSingle();
-          dbUser = createdRow;
+          if (profileRes?.ok) {
+            const createdPayload = await profileRes.json().catch(() => null);
+            const createdObj = Array.isArray(createdPayload) ? createdPayload[0] : createdPayload;
+            if (createdObj?.id) {
+              dbUser = createdObj;
+            }
+          }
+
+          if (!dbUser) {
+            const { data: createdRow } = await supabase
+              .from('users')
+              .select('*')
+              .eq('id', authUser.id)
+              .maybeSingle();
+            dbUser = createdRow;
+          }
 
           if (!dbUser) {
             const { data: upserted } = await supabase
